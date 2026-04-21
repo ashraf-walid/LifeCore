@@ -4,7 +4,8 @@
 
 ## Overview
 
-Life Core is a Progressive Web App (PWA) designed to run primarily on mobile phones. As the name suggests, the goal of this application is to help organize and manage the core areas of my life in one place.
+Life Core is a Progressive Web App (PWA) designed to run primarily on mobile phones. As the name suggests, 
+the goal of this application is to help organize and manage the core areas of my life in one place.
 
 ## Tech Stack
 
@@ -57,6 +58,7 @@ Next.js does not include a built-in Service Worker. You'll need a dedicated PWA 
 - Tailwind CSS v4 supports logical properties (e.g. `ms-`, `me-`, `ps-`, `pe-`) which are RTL-aware out of the box — use these instead of `ml-`, `mr-`, `pl-`, `pr-`.
 - Set `<html dir="rtl" lang="ar">` in your root `layout.tsx`. This is the single most important step.
 - Choose an Arabic-friendly font (e.g. **Noto Kufi Arabic**, **Cairo**, **Tajawal**) and load it via `next/font`.
+- Common mistakes: Using left/right instead of start/end
 
 ### 3. IndexedDB Abstraction
 Raw IndexedDB has a verbose, callback-based API. Consider using a wrapper library like **`idb`** (a tiny, promise-based wrapper by Jake Archibald) to keep your data layer clean and maintainable.
@@ -86,3 +88,6 @@ Enable `"strict": true` in `tsconfig.json` from day one. It's much harder to add
 
 ### 7. State Management
 Since all data lives in IndexedDB (no backend), decide early how you'll manage app state. Options range from React Context (simple) to **Zustand** (lightweight, great for this scale) to **TanStack Query** with a custom IndexedDB adapter.
+
+IndexedDB = source of truth
+Zustand = cache in memory
