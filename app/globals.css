@@ -2,32 +2,66 @@
 
 /* =========================
    🎨 THEME SYSTEM
+
+   Priority order (highest wins):
+   1. data-theme="dark"  on <html>  → always dark
+   2. data-theme="light" on <html>  → always light
+   3. prefers-color-scheme: dark    → OS dark
+   4. (default / OS light)          → light
 ========================= */
 
-/* 🌙 Dark Theme (Default) */
+/* ☀️ Light Theme — default (OS light or no preference) */
 :root {
-  --bg: #0f172a;
-  --surface: #1e293b;
-  --border: #334155;
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --border: #e2e8f0;
 
-  --text-main: #e2e8f0;
-  --text-muted: #94a3b8;
+    --text-main: #0f172a;
+    --text-muted: #64748b;
 
-  --primary: #3b82f6;
-  --primary-soft: #1d4ed8;
+    --primary: #2563eb;
+    --primary-soft: #1d4ed8;
 }
 
-/* ☀️ Light Theme */
+/* 🌙 Dark Theme — OS preference */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0f172a;
+        --surface: #1e293b;
+        --border: #334155;
+
+        --text-main: #e2e8f0;
+        --text-muted: #94a3b8;
+
+        --primary: #3b82f6;
+        --primary-soft: #1d4ed8;
+    }
+}
+
+/* ☀️ Manual override — force light */
 :root[data-theme="light"] {
-  --bg: #f8fafc;
-  --surface: #ffffff;
-  --border: #e2e8f0;
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --border: #e2e8f0;
 
-  --text-main: #0f172a;
-  --text-muted: #64748b;
+    --text-main: #0f172a;
+    --text-muted: #64748b;
 
-  --primary: #2563eb;
-  --primary-soft: #1d4ed8;
+    --primary: #2563eb;
+    --primary-soft: #1d4ed8;
+}
+
+/* 🌙 Manual override — force dark */
+:root[data-theme="dark"] {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --border: #334155;
+
+    --text-main: #e2e8f0;
+    --text-muted: #94a3b8;
+
+    --primary: #3b82f6;
+    --primary-soft: #1d4ed8;
 }
 
 /* =========================
@@ -35,15 +69,15 @@
 ========================= */
 
 @theme inline {
-  --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-border: var(--border);
+    --color-bg: var(--bg);
+    --color-surface: var(--surface);
+    --color-border: var(--border);
 
-  --color-text: var(--text-main);
-  --color-text-muted: var(--text-muted);
+    --color-text: var(--text-main);
+    --color-text-muted: var(--text-muted);
 
-  --color-primary: var(--primary);
-  --color-primary-soft: var(--primary-soft);
+    --color-primary: var(--primary);
+    --color-primary-soft: var(--primary-soft);
 }
 
 /* =========================
@@ -51,17 +85,17 @@
 ========================= */
 
 html {
-  direction: rtl;
+    direction: rtl;
 }
 
 body {
-  background: var(--bg);
-  color: var(--text-main);
-  font-family: system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text-main);
+    font-family: var(--font-cairo), system-ui, sans-serif;
 
-  /* Safe areas */
-  padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
+    /* Safe areas */
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* =========================
@@ -69,20 +103,20 @@ body {
 ========================= */
 
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1rem;
 }
 
 .btn {
-  background: var(--surface);
-  border-radius: 0.75rem;
-  padding: 0.75rem;
-  font-size: 0.875rem;
+    background: var(--surface);
+    border-radius: 0.75rem;
+    padding: 0.75rem;
+    font-size: 0.875rem;
 }
 
 .btn-primary {
-  background: var(--primary);
-  color: white;
+    background: var(--primary);
+    color: white;
 }

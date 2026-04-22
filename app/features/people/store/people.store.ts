@@ -1,0 +1,40 @@
+// features/people/store/people.store.ts
+
+import { create } from 'zustand';
+import { Person, PersonRelation } from '../types';
+import { createPerson, getAllPeople, deletePerson } from '../db/people.repo';
+
+interface PeopleState {
+  people: Person[];
+  loading: boolean;
+  loadPeople: () => Promise<void>;
+  addPerson: (name: string, relation: PersonRelation, phone?: string, notes?: string) => Promise<void>;
+  removePerson: (id: string) => Promise<void>;
+}
+
+export const usePeopleStore = create<PeopleState>((set) => ({
+  people: [],
+  loading: false,
+  loadPeople: async () => {
+    set({ loading: true });
+    try {
+      const people = await getAllPeople();
+      set({ people, loading: false });
+    } catch (error) {
+      set({ loading: false });
+      console.error('Failed to load people:', error);
+    }
+  },
+  addPerson: async (name, relation, phone, notes) => {
+    const newPerson = await createPerson(name, relation, phone, notes);
+    set((state) => ({
+      people: [newPerson, ...state.people],
+    }));
+  },
+  removePerson: async (id) => {
+    await deletePerson(id);
+    set((state) => ({
+      people: state.people.filter((p) => p.id !== id),
+    }));
+  },
+}));
