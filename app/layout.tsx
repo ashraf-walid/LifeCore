@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { Cairo } from "next/font/google";
-import Script from "next/script";
 import "./globals.css";
 import ThemeProvider from "@/components/ThemeProvider";
 
@@ -39,24 +38,22 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <Script
-          id="theme-init"
-          strategy="beforeInteractive"
+        {/*
+          Runs synchronously before first paint.
+          Reads the new 'theme-preference' key ('light' | 'dark' | 'system').
+          Falls back to the legacy 'theme' key written by older versions.
+          Defaults to the OS preference when nothing is stored.
+          Sets data-theme on <html> so CSS variables resolve immediately.
+        */}
+        <script
           dangerouslySetInnerHTML={{
-            __html: `
-              (function () {
-                try {
-                  var stored = localStorage.getItem('theme');
-                  var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                  var theme = stored === 'light' || stored === 'dark'
-                    ? stored
-                    : (prefersDark ? 'dark' : 'light');
-                  if (theme === 'light') {
-                    document.documentElement.setAttribute('data-theme', 'light');
-                  }
-                } catch (e) {}
-              })();
-            `,
+            __html: `(function(){try{
+  var p=localStorage.getItem('theme-preference');
+  if(!p){var l=localStorage.getItem('theme');if(l==='light'||l==='dark'){p=l;}}
+  var dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
+  var t=(p==='light'||p==='dark')?p:(dark?'dark':'light');
+  document.documentElement.setAttribute('data-theme',t);
+}catch(e){}})();`,
           }}
         />
       </head>

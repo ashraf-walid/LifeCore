@@ -92,10 +92,6 @@ body {
     background: var(--bg);
     color: var(--text-main);
     font-family: var(--font-cairo), system-ui, sans-serif;
-
-    /* Safe areas */
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* =========================

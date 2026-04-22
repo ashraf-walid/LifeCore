@@ -3,13 +3,15 @@
 import { dbPromise } from "@/lib/db";
 import { Person, PersonRelation } from "../types";
 
-export const createPerson = async (
+const STORE = "people";
+
+export async function createPerson(
   name: string,
   relation: PersonRelation,
   phone?: string,
   notes?: string,
-  tags: string[] = []
-): Promise<Person> => {
+  tags: string[] = [],
+): Promise<Person> {
   const db = await dbPromise;
   const person: Person = {
     id: crypto.randomUUID(),
@@ -21,26 +23,25 @@ export const createPerson = async (
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
-
-  await db.add('people', person);
+  if (!db) return person;
+  await db.put(STORE, person);
   return person;
-};
+}
 
-export const getAllPeople = async (): Promise<Person[]> => {
+export async function getAllPeople(): Promise<Person[]> {
   const db = await dbPromise;
-  return db.getAllFromIndex('people', 'createdAt');
-};
+  if (!db) return [];
+  return db.getAllFromIndex(STORE, "createdAt");
+}
 
-export const deletePerson = async (id: string): Promise<void> => {
+export async function deletePerson(id: string): Promise<void> {
   const db = await dbPromise;
-  await db.delete('people', id);
-};
+  if (!db) return;
+  await db.delete(STORE, id);
+}
 
-export const updatePerson = async (person: Person): Promise<void> => {
+export async function updatePerson(person: Person): Promise<void> {
   const db = await dbPromise;
-  const updatedPerson = {
-    ...person,
-    updatedAt: Date.now(),
-  };
-  await db.put('people', updatedPerson);
-};
+  if (!db) return;
+  await db.put(STORE, { ...person, updatedAt: Date.now() });
+}

@@ -31,9 +31,10 @@ The goal is not just storing data — but building a living system that helps yo
 - [x] CSS custom properties defined for both light and dark themes
 - [x] Theme priority: `data-theme` manual override → `prefers-color-scheme` OS preference → light default
 - [x] Inline script in `<head>` applies the correct theme before first paint (no flash)
-- [x] `ThemeProvider` client component syncs theme with `localStorage` and listens for OS changes
-- [x] `useTheme()` hook exposes `theme`, `setTheme()`, and `toggleTheme()` to any component
-- [x] `ThemeToggle` button component — sun/moon SVG icons, wired to `useTheme()`
+- [x] `ThemeProvider` — three-way preference (`'light' | 'dark' | 'system'`), stored in `localStorage` under `theme-preference`, live OS-change listener, migration from legacy `theme` key
+- [x] `useTheme()` hook exposes `theme` (resolved), `preference` (stored), `setPreference()`, and `toggleTheme()`
+- [x] `ThemeToggle` button — sun/moon SVG icons, uses `useSyncExternalStore` for hydration-safe mounting (no cascading setState)
+- [x] Inline `<head>` script updated to read `theme-preference` key and handle `'system'` value
 - [x] `themeColor` meta tag responds to both light and dark OS preferences
 - [x] Tailwind theme mapped to CSS variables via `@theme inline`
 - [x] Base RTL direction set on `<html dir="rtl" lang="ar">`
@@ -42,38 +43,67 @@ The goal is not just storing data — but building a living system that helps yo
 - [x] `viewport-fit=cover` set for iPhone X notch support
 
 ### Layout
-- [x] `AppShell` wraps all pages — flex column, `<main>` grows, safe-area-aware bottom padding
+- [x] `AppShell` wraps all pages — flex column, `<main>` grows, safe-area-aware top and bottom padding
 - [x] `BottomNav` — 5 items with inline SVG icons + Arabic labels, design token colors, safe-area bottom padding
-- [x] Home page — theme toggle in header, full Arabic date, bordered cards, Quick Actions linked to routes
+- [x] Home page — full Arabic date, bordered cards, Quick Actions linked to routes (ThemeToggle moved to Settings)
 
 ### Data Layer
-- [x] `lib/db.types.ts` — `LifeCoreDB` interface extends `DBSchema` for fully typed `idb` usage
-- [x] `lib/db.ts` — IndexedDB opened with `openDB<LifeCoreDB>`, no `any` types, SSR-safe
-- [x] `notes` object store with `createdAt` and `updatedAt` indexes
-- [x] `Note` type defined (`features/notes/types.ts`)
-- [x] Notes repository (`features/notes/db/notes.repo.ts`) — `createNote`, `getAllNotes`, `deleteNote`
-- [x] Zustand notes store (`features/notes/store/notes.store.ts`) — `loadNotes`, `addNote`, `removeNote`
+- [x] `lib/db.types.ts` — `LifeCoreDB` interface extends `DBSchema` for fully typed `idb` usage (version 3)
+- [x] `lib/db.ts` — IndexedDB opened with `openDB<LifeCoreDB>`, no `any` types, SSR-safe null guards
+- [x] `notes` store — `createdAt`, `updatedAt` indexes
+- [x] `people` store — `createdAt`, `updatedAt`, `relation` indexes
+- [x] `links` store — `createdAt`, `updatedAt`, `category` indexes
 
-### Pages
-- [x] `/` — Home page (Arabic UI, theme toggle, linked quick actions)
-- [x] `/notes` — Notes page — fully styled, Arabic, add form with Ctrl+Enter shortcut, relative timestamps, two-tap delete confirmation, empty state
-- [x] `/offline` — Offline fallback page (Arabic)
+### Features — Notes ✅
+- [x] `Note` type (`features/notes/types.ts`)
+- [x] Repository — `createNote`, `getAllNotes`, `deleteNote`
+- [x] Zustand store — `loadNotes`, `addNote`, `removeNote`
+- [x] `/notes` page — add form (Ctrl+Enter shortcut, disabled until title filled), note cards, relative timestamps, two-tap delete confirmation, empty state, note count in header
+
+### Features — People ✅
+- [x] `Person` type with `PersonRelation` union (`features/people/types.ts`)
+- [x] Repository — `createPerson`, `getAllPeople`, `deletePerson`, `updatePerson` (all SSR-safe)
+- [x] Zustand store — `loadPeople`, `addPerson`, `removePerson`, loading state
+- [x] `/people` page — collapsible add form, relation selector, phone + notes fields, avatar icon, clickable phone link, two-tap delete, empty state, person count in header
+
+### Features — Links ✅
+- [x] `Link` type with `LinkCategory` union (`features/links/types.ts`)
+- [x] Repository — `createLink`, `getAllLinks`, `deleteLink`, `updateLink` (all SSR-safe)
+- [x] Zustand store — `loadLinks`, `addLink`, `removeLink`
+- [x] `/links` page — collapsible add form, 6-category grid selector, favicon via Google S2 API with emoji fallback, external open button, filter bar (only shows populated categories), two-tap delete, empty state, link count in header
+
+### Features — Settings ✅
+- [x] `/settings` page — iOS-style grouped sections with dividers
+- [x] **Appearance** section — three-way theme selector (☀️ فاتح / 🌙 داكن / ⚙️ تلقائي) with radio-style checkmark indicator, wired to `setPreference()`
+- [x] **Data** section — storage info row (IndexedDB badge) + clear-all-data with a three-state confirmation flow (idle → confirming inline prompt → clearing → done → redirect to `/`)
+- [x] **Notifications** section — placeholder row for future push notification support
+- [x] **About** section — app name, description, version, platform, storage, and font info rows
+- [x] **PWA** section — offline status (مفعّل badge) and Service Worker info row
 
 ---
 
 ## ⚡ Next Step
 
-**Build the People module** — following the exact same architecture pattern established by Notes.
+**Build the Missions module** — tasks and goals with optional due dates and completion tracking.
 
-The People module stores contacts: family members, friends, and coworkers. It is the second simplest module (no reminders yet) and will validate that the feature architecture scales cleanly.
+This is the first module that introduces **state** beyond creation and deletion. A mission can be: pending, completed, or overdue. This sets the foundation for the Reminders system later.
 
 ### Tasks
 
-1. **Type** — create `features/people/types.ts` with a `Person` type
-2. **DB** — add the `people` object store to `lib/db.types.ts` and `lib/db.ts` (bump `DB_VERSION` to 2)
-3. **Repository** — create `features/people/db/people.repo.ts` with `createPerson`, `getAllPeople`, `deletePerson`
-4. **Store** — create `features/people/store/people.store.ts` with Zustand (`loadPeople`, `addPerson`, `removePerson`)
-5. **Page** — create `app/people/page.tsx` — styled to the design contract, fully Arabic, with add form, cards list, empty state, and two-tap delete confirmation
+1. **Type** — create `features/missions/types.ts` with a `Mission` type
+   - Fields: `id`, `title`, `description?`, `dueDate?` (timestamp), `completedAt?` (timestamp), `priority: 'low' | 'medium' | 'high'`, `tags`, `createdAt`, `updatedAt`
+2. **DB** — add `missions` object store to `lib/db.types.ts` and `lib/db.ts` (bump `DB_VERSION` to 4)
+   - Indexes: `createdAt`, `completedAt`, `dueDate`, `priority`
+3. **Repository** — `features/missions/db/missions.repo.ts`
+   - `createMission`, `getAllMissions`, `updateMission` (for toggling completion), `deleteMission`
+4. **Store** — `features/missions/store/missions.store.ts`
+   - `loadMissions`, `addMission`, `toggleMission`, `removeMission`
+5. **Page** — `app/missions/page.tsx`
+   - Two tabs/sections: **مستمرة** (pending) and **مكتملة** (completed)
+   - Tap a mission card to toggle completion (with strikethrough + checkmark)
+   - Priority badge on each card
+   - Overdue indicator (red date) when `dueDate` has passed
+   - Empty state for both sections
 
 ---
 
@@ -98,7 +128,7 @@ UI Components     (app/[route]/page.tsx)
 ```
 app/
 ├── components/
-│   ├── ThemeProvider.tsx      ✅ done
+│   ├── ThemeProvider.tsx      ✅ done  (three-way preference)
 │   ├── ThemeToggle.tsx        ✅ done
 │   └── layout/
 │       ├── AppShell.tsx       ✅ done
@@ -110,18 +140,30 @@ app/
 │   │   ├── store/
 │   │   │   └── notes.store.ts ✅ done
 │   │   └── types.ts           ✅ done
-│   └── people/
+│   ├── people/
+│   │   ├── db/
+│   │   │   └── people.repo.ts ✅ done
+│   │   ├── store/
+│   │   │   └── people.store.ts✅ done
+│   │   └── types.ts           ✅ done
+│   └── links/
 │       ├── db/
-│       │   └── people.repo.ts ⬜ next
+│       │   └── links.repo.ts  ✅ done
 │       ├── store/
-│       │   └── people.store.ts⬜ next
-│       └── types.ts           ⬜ next
+│       │   └── links.store.ts ✅ done
+│       └── types.ts           ✅ done
 ├── lib/
-│   ├── db.ts                  ✅ done
+│   ├── db.ts                  ✅ done  (DB_VERSION 3)
 │   └── db.types.ts            ✅ done
 ├── notes/
 │   └── page.tsx               ✅ done
 ├── people/
+│   └── page.tsx               ✅ done
+├── links/
+│   └── page.tsx               ✅ done
+├── settings/
+│   └── page.tsx               ✅ done
+├── missions/
 │   └── page.tsx               ⬜ next
 ├── offline/
 │   └── page.tsx               ✅ done
@@ -141,7 +183,7 @@ public/
 
 ## 🧩 Core Data Types
 
-### Implemented
+### Notes
 
 ```ts
 type Note = {
@@ -155,15 +197,37 @@ type Note = {
 };
 ```
 
-### Planned — People
+### People
 
 ```ts
+type PersonRelation = 'family' | 'friend' | 'coworker' | 'other';
+
 type Person = {
   id: string;
   name: string;
-  relation: 'family' | 'friend' | 'coworker' | 'other';
+  relation: PersonRelation;
   phone?: string;
   notes?: string;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+};
+```
+
+### Links
+
+```ts
+type LinkCategory =
+  | 'article' | 'video' | 'tool'
+  | 'reference' | 'social' | 'other';
+
+type Link = {
+  id: string;
+  url: string;
+  title: string;
+  description?: string;
+  category: LinkCategory;
+  favicon?: string;
   tags: string[];
   createdAt: number;
   updatedAt: number;
@@ -216,30 +280,30 @@ type Reminder = {
 
 ### Design Contract
 
-| Rule          | Value                                            |
-|---------------|--------------------------------------------------|
-| Theme         | Light & Dark 🌙☀️ (OS default + manual toggle)  |
-| Language      | Arabic Only (RTL)                                |
-| Navigation    | Full Bottom Nav (5 items with icons)             |
-| Quick Actions | Direct buttons (no single FAB)                   |
-| Layout        | Cards-based                                      |
-| Density       | Comfortable                                      |
-| Identity      | Calm, minimal                                    |
-| Notifications | In-App + Push (push is future)                   |
+| Rule          | Value                                           |
+|---------------|-------------------------------------------------|
+| Theme         | Light & Dark 🌙☀️ (OS default + manual toggle) |
+| Language      | Arabic Only (RTL)                               |
+| Navigation    | Full Bottom Nav (5 items with icons)            |
+| Quick Actions | Direct buttons (no single FAB)                  |
+| Layout        | Cards-based                                     |
+| Density       | Comfortable                                     |
+| Identity      | Calm, minimal                                   |
+| Notifications | In-App + Push (push is future)                  |
 
 ---
 
 ## 📦 Tech Stack
 
-| Concern       | Solution                          |
-|---------------|-----------------------------------|
-| Framework     | Next.js 16 (App Router)           |
-| Language      | TypeScript (strict mode)          |
-| Styling       | Tailwind CSS v4                   |
-| State         | Zustand                           |
-| Local Storage | IndexedDB via `idb`               |
-| Offline / PWA | `@ducanh2912/next-pwa` (Workbox)  |
-| Font          | Cairo (Arabic) via `next/font`    |
+| Concern       | Solution                         |
+|---------------|----------------------------------|
+| Framework     | Next.js 16 (App Router)          |
+| Language      | TypeScript (strict mode)         |
+| Styling       | Tailwind CSS v4                  |
+| State         | Zustand                          |
+| Local Storage | IndexedDB via `idb`              |
+| Offline / PWA | `@ducanh2912/next-pwa` (Workbox) |
+| Font          | Cairo (Arabic) via `next/font`   |
 
 ---
 
@@ -255,12 +319,32 @@ Primary design target: **iPhone X**
 
 ## 🗺️ Life Areas (Modules)
 
-| Module        | Status       |
-|---------------|--------------|
-| 📝 Notes      | ✅ Done       |
-| 👥 People     | ⬜ Next       |
-| 🔗 Links      | ⬜ Planned    |
-| ✅ Missions   | ⬜ Planned    |
-| 💼 Work       | ⬜ Planned    |
-| 💻 Programming| ⬜ Planned    |
-| 🕌 Worship    | ⬜ Planned    |
+| Module         | Status      |
+|----------------|------------ |
+| 📝 Notes       | ✅ Done    |
+| 👥 People      | ✅ Done    |
+| 🔗 Links       | ✅ Done    |
+| ⚙️ Settings    | ✅ Done    |
+| ✅ Missions    | ⬜ Next     |
+| 💼 Work        | ⬜ Planned  |
+| 💻 Programming | ⬜ Planned  |
+| 🕌 Worship     | ⬜ Planned  |
+
+### Settings — Planned Features
+
+#### 📲 Install Button ("Add to Home Screen")
+
+#### 🌐 PWA Explanation — How Pages Load
+
+Add an informational card or expandable row in the **PWA** section that explains how the app works offline. This helps users understand why some pages might show stale content or why a new version requires reopening the app.
+
+**Arabic text to display (suggested):**
+
+> **كيف يعمل التطبيق؟**
+>
+> هذا التطبيق يعمل عبر تقنية PWA — مما يعني أنه يُحفظ في متصفحك ويعمل بدون إنترنت.
+>
+> - **أول تشغيل:** تحتاج إلى اتصال بالإنترنت لتحميل التطبيق لأول مرة.
+> - **بعد ذلك:** الصفحات تُحمَّل فوراً من الذاكرة المحلية، حتى بدون إنترنت.
+> - **تحديث جديد:** إذا صدر إصدار جديد، يعمل التطبيق في الخلفية على تنزيله. أغلق التطبيق وأعد فتحه لتطبيق التحديث.
+> - **صفحة غير مزارة:** إذا فتحت رابطاً لم تزره من قبل وأنت غير متصل، ستظهر صفحة "غير متصل".

@@ -1,26 +1,22 @@
 // app/page.tsx
 
 import AppShell from "@/components/layout/AppShell";
-import ThemeToggle from "@/components/ThemeToggle";
 
 export default function HomePage() {
   return (
     <AppShell>
       <div className="p-4 space-y-4 max-w-lg mx-auto">
         {/* Header */}
-        <div className="flex items-center justify-between pt-1">
-          <div>
-            <h1 className="text-xl font-bold">مرحبًا 👋</h1>
-            <p className="text-sm text-text-muted">
-              {new Date().toLocaleDateString("ar-EG", {
-                weekday: "long",
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-              })}
-            </p>
-          </div>
-          <ThemeToggle />
+        <div className="pt-1">
+          <h1 className="text-xl font-bold">مرحبًا 👋</h1>
+          <p className="text-sm text-text-muted">
+            {new Date().toLocaleDateString("ar-EG", {
+              weekday: "long",
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+            })}
+          </p>
         </div>
 
         {/* Today Card */}

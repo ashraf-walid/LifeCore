@@ -1,0 +1,480 @@
+// app/links/page.tsx
+
+"use client";
+
+import { useEffect, useState, useRef } from "react";
+import { useLinksStore } from "@/features/links/store/links.store";
+import AppShell from "@/components/layout/AppShell";
+import { Link, LinkCategory } from "@/features/links/types";
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+
+const CATEGORIES_MAP: Record<LinkCategory, { label: string; icon: string }> = {
+  article:   { label: "مقال",     icon: "📄" },
+  video:     { label: "فيديو",    icon: "🎬" },
+  tool:      { label: "أداة",     icon: "🔧" },
+  reference: { label: "مرجع",     icon: "📚" },
+  social:    { label: "تواصل",    icon: "🌐" },
+  other:     { label: "أخرى",     icon: "🔗" },
+};
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function getDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function getFaviconUrl(url: string): string {
+  try {
+    const { origin } = new URL(url);
+    return `https://www.google.com/s2/favicons?domain=${origin}&sz=32`;
+  } catch {
+    return "";
+  }
+}
+
+function formatDate(ts: number): string {
+  const now = Date.now();
+  const diff = now - ts;
+  const minutes = Math.floor(diff / 60_000);
+  const hours = Math.floor(diff / 3_600_000);
+  const days = Math.floor(diff / 86_400_000);
+
+  if (minutes < 1) return "الآن";
+  if (minutes < 60) return `منذ ${minutes} دقيقة`;
+  if (hours < 24) return `منذ ${hours} ساعة`;
+  if (days < 7) return `منذ ${days} يوم`;
+
+  return new Date(ts).toLocaleDateString("ar-EG", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function normalizeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+// ─── Empty State ─────────────────────────────────────────────────────────────
+
+function EmptyState() {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 text-text-muted select-none">
+      <span className="text-5xl mb-4">🔗</span>
+      <p className="text-base font-medium">لا توجد روابط محفوظة</p>
+      <p className="text-sm mt-1 opacity-70">احفظ الروابط المهمة في مكان واحد</p>
+    </div>
+  );
+}
+
+// ─── Link Card ────────────────────────────────────────────────────────────────
+
+interface LinkCardProps {
+  link: Link;
+  onDelete: (id: string) => void;
+}
+
+function LinkCard({ link, onDelete }: LinkCardProps) {
+  const [confirming, setConfirming] = useState(false);
+  const [faviconError, setFaviconError] = useState(false);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleDeletePress = () => {
+    if (confirming) {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+      onDelete(link.id);
+    } else {
+      setConfirming(true);
+      confirmTimer.current = setTimeout(() => setConfirming(false), 3000);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+    };
+  }, []);
+
+  const cat = CATEGORIES_MAP[link.category];
+  const domain = getDomain(link.url);
+  const faviconSrc = getFaviconUrl(link.url);
+
+  return (
+    <div className="bg-surface border border-border rounded-2xl p-4 transition-colors">
+      {/* Top row — favicon + title + delete */}
+      <div className="flex items-start gap-3">
+        {/* Favicon / fallback */}
+        <div className="shrink-0 mt-0.5 w-9 h-9 rounded-xl bg-border flex items-center justify-center overflow-hidden">
+          {faviconSrc && !faviconError ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={faviconSrc}
+              alt=""
+              width={20}
+              height={20}
+              onError={() => setFaviconError(true)}
+              className="w-5 h-5 object-contain"
+            />
+          ) : (
+            <span className="text-base">{cat.icon}</span>
+          )}
+        </div>
+
+        {/* Title + domain */}
+        <div className="flex-1 min-w-0">
+          <a
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-bold text-sm leading-snug line-clamp-2 hover:text-primary transition-colors"
+          >
+            {link.title}
+          </a>
+          <p className="text-[11px] text-text-muted mt-0.5 truncate">{domain}</p>
+        </div>
+
+        {/* Delete button */}
+        <button
+          onClick={handleDeletePress}
+          aria-label={confirming ? "تأكيد الحذف" : "حذف الرابط"}
+          className={`shrink-0 text-xs px-3 py-1 rounded-lg font-medium transition-colors ${
+            confirming
+              ? "bg-red-500 text-white"
+              : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
+          }`}
+        >
+          {confirming ? "تأكيد؟" : "حذف"}
+        </button>
+      </div>
+
+      {/* Description */}
+      {link.description && (
+        <p className="mt-3 text-text-muted text-sm leading-relaxed line-clamp-3">
+          {link.description}
+        </p>
+      )}
+
+      {/* Footer — category badge + date + open button */}
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-[11px] bg-border px-2 py-0.5 rounded-full text-text-muted font-medium">
+            {cat.icon} {cat.label}
+          </span>
+          <span className="text-[11px] text-text-muted/50">
+            {formatDate(link.createdAt)}
+          </span>
+        </div>
+
+        <a
+          href={link.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="فتح الرابط"
+          className="text-primary text-[11px] font-semibold hover:underline flex items-center gap-1"
+        >
+          فتح
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="11"
+            height="11"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </a>
+      </div>
+    </div>
+  );
+}
+
+// ─── Add Link Form ────────────────────────────────────────────────────────────
+
+interface AddLinkFormProps {
+  onAdd: (
+    url: string,
+    title: string,
+    category: LinkCategory,
+    description?: string,
+  ) => Promise<void>;
+}
+
+function AddLinkForm({ onAdd }: AddLinkFormProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState<LinkCategory>("other");
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
+  const urlRef = useRef<HTMLInputElement>(null);
+
+  const canSave = url.trim().length > 0 && title.trim().length > 0;
+
+  const handleOpen = () => {
+    setIsOpen(true);
+    // Focus URL input after animation
+    setTimeout(() => urlRef.current?.focus(), 50);
+  };
+
+  const handleClose = () => {
+    setIsOpen(false);
+    setUrl("");
+    setTitle("");
+    setCategory("other");
+    setDescription("");
+  };
+
+  const handleSave = async () => {
+    if (!canSave || saving) return;
+    setSaving(true);
+    try {
+      await onAdd(
+        normalizeUrl(url),
+        title.trim(),
+        category,
+        description.trim() || undefined,
+      );
+      handleClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleSave();
+    if (e.key === "Escape") handleClose();
+  };
+
+  if (!isOpen) {
+    return (
+      <button
+        onClick={handleOpen}
+        className="w-full py-4 rounded-2xl border-2 border-dashed border-border text-text-muted hover:border-primary/50 hover:text-primary transition-all font-medium"
+      >
+        ➕ إضافة رابط جديد
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className="bg-surface border border-border rounded-2xl p-4 space-y-4"
+      onKeyDown={handleKeyDown}
+    >
+      {/* URL */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-text-muted px-1">
+          الرابط
+        </label>
+        <input
+          ref={urlRef}
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://example.com"
+          dir="ltr"
+          className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary text-start"
+          autoComplete="off"
+          autoCapitalize="none"
+        />
+      </div>
+
+      {/* Title */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-text-muted px-1">
+          العنوان
+        </label>
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="مثلاً: مقالة رائعة عن البرمجة"
+          className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary"
+          autoComplete="off"
+        />
+      </div>
+
+      {/* Category */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-text-muted px-1">
+          التصنيف
+        </label>
+        <div className="grid grid-cols-3 gap-2">
+          {(Object.entries(CATEGORIES_MAP) as [LinkCategory, { label: string; icon: string }][]).map(
+            ([key, val]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setCategory(key)}
+                className={`flex flex-col items-center gap-1 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                  category === key
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border text-text-muted hover:border-primary/40"
+                }`}
+              >
+                <span className="text-lg">{val.icon}</span>
+                <span>{val.label}</span>
+              </button>
+            ),
+          )}
+        </div>
+      </div>
+
+      {/* Description — optional */}
+      <div className="space-y-1.5">
+        <label className="text-xs font-bold text-text-muted px-1">
+          وصف قصير{" "}
+          <span className="font-normal opacity-60">(اختياري)</span>
+        </label>
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="لماذا حفظت هذا الرابط؟"
+          rows={2}
+          className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary resize-none"
+        />
+      </div>
+
+      {/* Actions */}
+      <div className="flex gap-2 pt-1">
+        <button
+          onClick={handleSave}
+          disabled={!canSave || saving}
+          className="flex-1 bg-primary text-white py-3 rounded-xl text-sm font-semibold transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {saving ? "جارٍ الحفظ..." : "حفظ الرابط"}
+        </button>
+        <button
+          onClick={handleClose}
+          className="px-5 bg-border text-text-muted py-3 rounded-xl text-sm font-semibold transition-colors hover:text-text"
+        >
+          إلغاء
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── Filter Bar ───────────────────────────────────────────────────────────────
+
+interface FilterBarProps {
+  active: LinkCategory | "all";
+  onChange: (cat: LinkCategory | "all") => void;
+  counts: Partial<Record<LinkCategory | "all", number>>;
+}
+
+function FilterBar({ active, onChange, counts }: FilterBarProps) {
+  const all: { key: LinkCategory | "all"; label: string; icon: string }[] = [
+    { key: "all", label: "الكل", icon: "🔍" },
+    ...( Object.entries(CATEGORIES_MAP) as [LinkCategory, { label: string; icon: string }][]).map(
+      ([key, val]) => ({ key, ...val }),
+    ),
+  ];
+
+  return (
+    <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none -mx-4 px-4">
+      {all.map(({ key, label, icon }) => {
+        const count = counts[key] ?? 0;
+        if (key !== "all" && count === 0) return null;
+        return (
+          <button
+            key={key}
+            onClick={() => onChange(key)}
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors border ${
+              active === key
+                ? "bg-primary text-white border-primary"
+                : "bg-surface border-border text-text-muted hover:border-primary/40"
+            }`}
+          >
+            <span>{icon}</span>
+            <span>{label}</span>
+            {count > 0 && (
+              <span
+                className={`text-[10px] font-bold ${
+                  active === key ? "opacity-80" : "opacity-50"
+                }`}
+              >
+                {count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export default function LinksPage() {
+  const { links, loadLinks, addLink, removeLink } = useLinksStore();
+  const [filter, setFilter] = useState<LinkCategory | "all">("all");
+
+  useEffect(() => {
+    loadLinks();
+  }, [loadLinks]);
+
+  const filtered =
+    filter === "all" ? links : links.filter((l) => l.category === filter);
+
+  const counts: Partial<Record<LinkCategory | "all", number>> = {
+    all: links.length,
+  };
+  for (const link of links) {
+    counts[link.category] = (counts[link.category] ?? 0) + 1;
+  }
+
+  return (
+    <AppShell>
+      <div className="p-4 space-y-4 max-w-lg mx-auto">
+        {/* Page header */}
+        <div className="pt-1">
+          <h1 className="text-xl font-bold">الروابط</h1>
+          {links.length > 0 && (
+            <p className="text-sm text-text-muted mt-0.5">
+              {links.length} {links.length === 1 ? "رابط" : "روابط"}
+            </p>
+          )}
+        </div>
+
+        {/* Add form */}
+        <AddLinkForm onAdd={addLink} />
+
+        {/* Filter bar — only when there are links */}
+        {links.length > 0 && (
+          <FilterBar active={filter} onChange={setFilter} counts={counts} />
+        )}
+
+        {/* Links list */}
+        {links.length === 0 ? (
+          <EmptyState />
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-10 text-text-muted">
+            <p>لا توجد روابط في هذا التصنيف</p>
+          </div>
+        ) : (
+          <div className="space-y-3 pb-4">
+            {filtered.map((link) => (
+              <LinkCard key={link.id} link={link} onDelete={removeLink} />
+            ))}
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}
