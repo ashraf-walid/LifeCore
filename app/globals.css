@@ -1,26 +1,88 @@
 @import "tailwindcss";
 
+/* =========================
+   🎨 THEME SYSTEM
+========================= */
+
+/* 🌙 Dark Theme (Default) */
 :root {
-  --background: #ffffff;
-  --foreground: #747474;
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --border: #334155;
+
+  --text-main: #e2e8f0;
+  --text-muted: #94a3b8;
+
+  --primary: #3b82f6;
+  --primary-soft: #1d4ed8;
 }
+
+/* ☀️ Light Theme */
+:root[data-theme="light"] {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --border: #e2e8f0;
+
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+
+  --primary: #2563eb;
+  --primary-soft: #1d4ed8;
+}
+
+/* =========================
+   🧱 Tailwind Theme Mapping
+========================= */
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+
+  --color-text: var(--text-main);
+  --color-text-muted: var(--text-muted);
+
+  --color-primary: var(--primary);
+  --color-primary-soft: var(--primary-soft);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #9f9f9f;
-    --foreground: #ededed;
-  }
+/* =========================
+   📱 Base Styles
+========================= */
+
+html {
+  direction: rtl;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text-main);
+  font-family: system-ui, sans-serif;
+
+  /* Safe areas */
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* =========================
+   🧩 Reusable Classes
+========================= */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1rem;
+}
+
+.btn {
+  background: var(--surface);
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: white;
 }

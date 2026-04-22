@@ -13,10 +13,11 @@ const geistMono = Geist_Mono({
 });
 
 export const viewport: Viewport = {
-  themeColor: '#000000', // It controls the color of the browser interface surrounding your site (especially on mobile
-  width: 'device-width', // Make the website width equal to the device screen width
-  initialScale: 1, // Set the initial zoom level to 100%
-  maximumScale: 1, // Prevent the user from zooming in or out
+  themeColor: '#0f172a',
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: 'cover',
 }
 
 export const metadata: Metadata = {
@@ -33,9 +34,11 @@ export default function RootLayout({
   return (
     <html
       dir="rtl" lang="ar"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} bg-[#0f172a] text-[#e2e8f0] h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        {children}
+      </body>
     </html>
   );
 }

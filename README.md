@@ -4,8 +4,15 @@
 
 ## Overview
 
-Life Core is a Progressive Web App (PWA) designed to run primarily on mobile phones. As the name suggests, 
-the goal of this application is to help organize and manage the core areas of my life in one place.
+Life Core is a personal offline-first system to capture, organize,
+and recall all important aspects of life.
+
+## Core Concepts
+
+- Entities:  can be anything (people, places, things, ideas, etc.)
+- Tags:      used to categorize entities
+- Relations: used to link entities together
+- Reminders: used to remind you of things
 
 ## Tech Stack
 
@@ -83,5 +90,25 @@ Enable `"strict": true` in `tsconfig.json` from day one. It's much harder to add
 ### 5. State Management
 Since all data lives in IndexedDB (no backend), decide early how you'll manage app state. Options range from React Context (simple) to **Zustand** (lightweight, great for this scale) to **TanStack Query** with a custom IndexedDB adapter.
 
-IndexedDB = source of truth
-Zustand = cache in memory
+IndexedDB = Source of truth
+Zustand = Runtime state
+
+## Design Principles
+
+- Offline-first
+- Mobile-first
+- Arabic-first (RTL)
+- Extensible system
+
+## Design Contract
+
+- Dark Mode Only 🌙
+- Arabic Only (RTL)
+- Full Bottom Nav (5 elements)
+- Quick Actions Direct (Not a single FAB)
+- Home = Balanced
+- UI = Cards
+- Density = Comfortable
+- Identity = Calm
+- Notifications = In-App + Push
+- Future-proof = Yes
