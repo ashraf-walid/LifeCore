@@ -14,11 +14,18 @@ export async function createNote(note: Note) {
 export async function getAllNotes(): Promise<Note[]> {
   const db = await dbPromise;
   if (!db) return [];
-  return db.getAll(STORE);
+  const notes = await db.getAllFromIndex(STORE, "createdAt");
+  return notes.reverse();
 }
 
 export async function deleteNote(id: string) {
   const db = await dbPromise;
   if (!db) return;
   await db.delete(STORE, id);
+}
+
+export async function updateNote(note: Note) {
+  const db = await dbPromise;
+  if (!db) return;
+  await db.put(STORE, { ...note, updatedAt: Date.now() });
 }

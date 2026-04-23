@@ -6,18 +6,27 @@ import * as repo from '../db/notes.repo';
 
 type NotesState = {
   notes: Note[];
+  loading: boolean;
 
   loadNotes: () => Promise<void>;
   addNote: (title: string, content: string) => Promise<void>;
+  updateNote: (note: Note) => Promise<void>;
   removeNote: (id: string) => Promise<void>;
 };
 
 export const useNotesStore = create<NotesState>((set) => ({
   notes: [],
+  loading: true, // Start as true
 
   loadNotes: async () => {
-    const notes = await repo.getAllNotes();
-    set({ notes });
+    set({ loading: true });
+    try {
+      const notes = await repo.getAllNotes();
+      set({ notes, loading: false });
+    } catch (error) {
+      console.error("Failed to load notes:", error);
+      set({ loading: false });
+    }
   },
 
   addNote: async (title, content) => {
@@ -36,6 +45,18 @@ export const useNotesStore = create<NotesState>((set) => ({
 
     set((state) => ({
       notes: [note, ...state.notes],
+    }));
+  },
+
+  updateNote: async (note) => {
+    const updatedNote = {
+      ...note,
+      searchText: `${note.title} ${note.content}`,
+      updatedAt: Date.now(),
+    };
+    await repo.updateNote(updatedNote);
+    set((state) => ({
+      notes: state.notes.map((n) => (n.id === note.id ? updatedNote : n)),
     }));
   },
 

@@ -85,6 +85,25 @@ const items = [
         ),
     },
     {
+        href: "/missions",
+        label: "المهام",
+        icon: (active: boolean) => (
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={active ? 2.2 : 1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-6 h-6"
+            >
+                <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+                <path d="m9 12 2 2 4-4" />
+            </svg>
+        ),
+    },
+    {
         href: "/notes",
         label: "الملاحظات",
         icon: (active: boolean) => (
@@ -116,7 +135,7 @@ export default function BottomNav() {
             className="fixed bottom-0 inset-x-0 bg-surface border-t border-border z-50"
             style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         >
-            <div className="grid grid-cols-5">
+            <div className="flex items-center justify-between px-0.5">
                 {items.map((item) => {
                     const active = pathname === item.href;
                     return (
@@ -124,13 +143,15 @@ export default function BottomNav() {
                             key={item.href}
                             href={item.href}
                             className={`
-                flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-medium
-                transition-colors duration-150
-                ${active ? "text-primary" : "text-text-muted"}
+                flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-[9px] font-bold tracking-tight
+                transition-all duration-200 active:scale-95
+                ${active ? "text-primary bg-primary/5 rounded-xl my-0.5" : "text-text-muted"}
               `}
                         >
-                            {item.icon(active)}
-                            <span>{item.label}</span>
+                            <div className={active ? "scale-105 transition-transform" : "scale-95 transition-transform"}>
+                                {item.icon(active)}
+                            </div>
+                            <span className="line-clamp-1 truncate w-full text-center px-0.5">{item.label}</span>
                         </Link>
                     );
                 })}

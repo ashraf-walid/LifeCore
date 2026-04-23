@@ -90,8 +90,24 @@ function resolveTheme(pref: ThemePreference): Theme {
   return pref;
 }
 
+const THEME_COLORS: Record<Theme, string> = {
+  dark: "#0f172a",
+  light: "#f8fafc",
+};
+
+function syncThemeColor(theme: Theme): void {
+  // Update every <meta name="theme-color"> tag so the notch/status-bar
+  // always matches the currently applied theme, regardless of the OS setting.
+  document
+    .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+    .forEach((el) => {
+      el.setAttribute("content", THEME_COLORS[theme]);
+    });
+}
+
 function applyTheme(theme: Theme): void {
   document.documentElement.setAttribute("data-theme", theme);
+  syncThemeColor(theme);
 }
 
 /**

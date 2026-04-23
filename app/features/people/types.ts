@@ -7,6 +7,7 @@ export interface Person {
   name: string;
   relation: PersonRelation;
   phone?: string;
+  birthDate?: string;
   notes?: string;
   tags: string[];
   createdAt: number;

@@ -4,6 +4,7 @@ import { DBSchema } from "idb";
 import { Note } from "@/features/notes/types";
 import { Person } from "@/features/people/types";
 import { Link } from "@/features/links/types";
+import { Mission } from "@/features/missions/types";
 
 export interface LifeCoreDB extends DBSchema {
   notes: {
@@ -30,6 +31,17 @@ export interface LifeCoreDB extends DBSchema {
       createdAt: number;
       updatedAt: number;
       category: string;
+    };
+  };
+  missions: {
+    key: string;
+    value: Mission;
+    indexes: {
+      createdAt: number;
+      updatedAt: number;
+      priority: string;
+      dueDate: number;
+      completedAt: number;
     };
   };
 }

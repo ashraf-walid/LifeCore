@@ -9,6 +9,7 @@ export async function createPerson(
   name: string,
   relation: PersonRelation,
   phone?: string,
+  birthDate?: string,
   notes?: string,
   tags: string[] = [],
 ): Promise<Person> {
@@ -18,6 +19,7 @@ export async function createPerson(
     name,
     relation,
     phone,
+    birthDate,
     notes,
     tags,
     createdAt: Date.now(),
@@ -31,7 +33,8 @@ export async function createPerson(
 export async function getAllPeople(): Promise<Person[]> {
   const db = await dbPromise;
   if (!db) return [];
-  return db.getAllFromIndex(STORE, "createdAt");
+  const people = await db.getAllFromIndex(STORE, "createdAt");
+  return people.reverse();
 }
 
 export async function deletePerson(id: string): Promise<void> {

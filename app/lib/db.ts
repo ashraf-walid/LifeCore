@@ -4,12 +4,13 @@ import { openDB, IDBPDatabase } from "idb";
 import { LifeCoreDB } from "./db.types";
 
 export const DB_NAME = "life_core_db";
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
-export const dbPromise: Promise<IDBPDatabase<LifeCoreDB>> =
+export const dbPromise: Promise<IDBPDatabase<LifeCoreDB> | null> =
   typeof window !== "undefined"
     ? openDB<LifeCoreDB>(DB_NAME, DB_VERSION, {
-        upgrade(db) {
+        upgrade(db, oldVersion, newVersion ) {
+          console.log(`Upgrading DB from ${oldVersion} to ${newVersion}`);
           if (!db.objectStoreNames.contains("notes")) {
             const notesStore = db.createObjectStore("notes", {
               keyPath: "id",
@@ -35,6 +36,29 @@ export const dbPromise: Promise<IDBPDatabase<LifeCoreDB>> =
             linksStore.createIndex("updatedAt", "updatedAt");
             linksStore.createIndex("category", "category");
           }
+
+          if (!db.objectStoreNames.contains("missions")) {
+            const missionsStore = db.createObjectStore("missions", {
+              keyPath: "id",
+            });
+            missionsStore.createIndex("createdAt", "createdAt");
+            missionsStore.createIndex("updatedAt", "updatedAt");
+            missionsStore.createIndex("priority", "priority");
+            missionsStore.createIndex("dueDate", "dueDate");
+            missionsStore.createIndex("completedAt", "completedAt");
+          }
         },
+        blocked() {
+          console.warn("IndexedDB open blocked: Close other tabs!");
+        },
+        blocking() {
+          console.warn("IndexedDB blocking: DB version change pending.");
+        },
+        terminated() {
+          console.error("IndexedDB terminated unexpectedly.");
+        },
+      }).catch((err) => {
+        console.error("Failed to open IndexedDB:", err);
+        return null;
       })
-    : (Promise.resolve(null) as unknown as Promise<IDBPDatabase<LifeCoreDB>>);
+    : Promise.resolve(null);

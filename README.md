@@ -325,26 +325,8 @@ Primary design target: **iPhone X**
 | 👥 People      | ✅ Done    |
 | 🔗 Links       | ✅ Done    |
 | ⚙️ Settings    | ✅ Done    |
-| ✅ Missions    | ⬜ Next     |
+| ✅ Missions    | ✅ Done    |
 | 💼 Work        | ⬜ Planned  |
 | 💻 Programming | ⬜ Planned  |
 | 🕌 Worship     | ⬜ Planned  |
 
-### Settings — Planned Features
-
-#### 📲 Install Button ("Add to Home Screen")
-
-#### 🌐 PWA Explanation — How Pages Load
-
-Add an informational card or expandable row in the **PWA** section that explains how the app works offline. This helps users understand why some pages might show stale content or why a new version requires reopening the app.
-
-**Arabic text to display (suggested):**
-
-> **كيف يعمل التطبيق؟**
->
-> هذا التطبيق يعمل عبر تقنية PWA — مما يعني أنه يُحفظ في متصفحك ويعمل بدون إنترنت.
->
-> - **أول تشغيل:** تحتاج إلى اتصال بالإنترنت لتحميل التطبيق لأول مرة.
-> - **بعد ذلك:** الصفحات تُحمَّل فوراً من الذاكرة المحلية، حتى بدون إنترنت.
-> - **تحديث جديد:** إذا صدر إصدار جديد، يعمل التطبيق في الخلفية على تنزيله. أغلق التطبيق وأعد فتحه لتطبيق التحديث.
-> - **صفحة غير مزارة:** إذا فتحت رابطاً لم تزره من قبل وأنت غير متصل، ستظهر صفحة "غير متصل".

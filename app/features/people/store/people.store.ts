@@ -8,7 +8,7 @@ interface PeopleState {
   people: Person[];
   loading: boolean;
   loadPeople: () => Promise<void>;
-  addPerson: (name: string, relation: PersonRelation, phone?: string, notes?: string) => Promise<void>;
+  addPerson: (name: string, relation: PersonRelation, phone?: string, birthDate?: string, notes?: string) => Promise<void>;
   removePerson: (id: string) => Promise<void>;
 }
 
@@ -25,8 +25,8 @@ export const usePeopleStore = create<PeopleState>((set) => ({
       console.error('Failed to load people:', error);
     }
   },
-  addPerson: async (name, relation, phone, notes) => {
-    const newPerson = await createPerson(name, relation, phone, notes);
+  addPerson: async (name, relation, phone, birthDate, notes) => {
+    const newPerson = await createPerson(name, relation, phone, birthDate, notes);
     set((state) => ({
       people: [newPerson, ...state.people],
     }));

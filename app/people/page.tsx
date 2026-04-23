@@ -83,11 +83,19 @@ function PersonCard({ person, onDelete }: PersonCardProps) {
           {person.phone && (
             <div className="flex items-center gap-2 text-sm text-primary font-medium">
               <span>📞</span>
-              <a href={`tel:${person.phone}`} className="hover:underline">{person.phone}</a>
+              <a href={`tel:${person.phone}`} className="hover:underline">
+                {person.phone}
+              </a>
+            </div>
+          )}
+          {person.birthDate && (
+            <div className="flex items-center gap-2 text-sm text-text-muted">
+              <span>🎂</span>
+              <span>{new Date(person.birthDate).toLocaleDateString("ar-EG", { day: 'numeric', month: 'long', year: 'numeric' })}</span>
             </div>
           )}
           {person.notes && (
-            <p className="text-text-muted text-sm leading-relaxed whitespace-pre-wrap italic">
+            <p className="text-text-muted text-sm leading-relaxed whitespace-pre-wrap italic opacity-80 pt-1">
               {person.notes}
             </p>
           )}
@@ -97,10 +105,21 @@ function PersonCard({ person, onDelete }: PersonCardProps) {
   );
 }
 
-function AddPersonForm({ onAdd }: { onAdd: (name: string, relation: PersonRelation, phone: string, notes: string) => Promise<void> }) {
+function AddPersonForm({
+  onAdd,
+}: {
+  onAdd: (
+    name: string,
+    relation: PersonRelation,
+    phone: string,
+    birthDate: string,
+    notes: string,
+  ) => Promise<void>;
+}) {
   const [name, setName] = useState("");
   const [relation, setRelation] = useState<PersonRelation>("other");
   const [phone, setPhone] = useState("");
+  const [birthDate, setBirthDate] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
@@ -109,9 +128,10 @@ function AddPersonForm({ onAdd }: { onAdd: (name: string, relation: PersonRelati
     if (!name.trim() || saving) return;
     setSaving(true);
     try {
-      await onAdd(name.trim(), relation, phone.trim(), notes.trim());
+      await onAdd(name.trim(), relation, phone.trim(), birthDate, notes.trim());
       setName("");
       setPhone("");
+      setBirthDate("");
       setNotes("");
       setRelation("other");
       setIsOpen(false);
@@ -167,6 +187,16 @@ function AddPersonForm({ onAdd }: { onAdd: (name: string, relation: PersonRelati
             className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary"
           />
         </div>
+      </div>
+
+      <div className="space-y-2">
+        <label className="text-xs font-bold text-text-muted px-1">تاريخ الميلاد</label>
+        <input
+          type="date"
+          value={birthDate}
+          onChange={(e) => setBirthDate(e.target.value)}
+          className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary"
+        />
       </div>
 
       <div className="space-y-2">

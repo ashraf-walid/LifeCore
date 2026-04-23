@@ -44,64 +44,164 @@ function EmptyState() {
 
 interface NoteCardProps {
   note: Note;
+  onUpdate: (note: Note) => Promise<void>;
   onDelete: (id: string) => void;
 }
 
-function NoteCard({ note, onDelete }: NoteCardProps) {
+function NoteCard({ note, onUpdate, onDelete }: NoteCardProps) {
+  const [editing, setEditing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [title, setTitle] = useState(note.title);
+  const [content, setContent] = useState(note.content);
+  const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleDeletePress = () => {
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const textToCopy = `${note.title}\n${note.content}`;
+    navigator.clipboard.writeText(textToCopy).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  const handleDeletePress = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (confirming) {
-      // Second tap — actually delete
       if (confirmTimer.current) clearTimeout(confirmTimer.current);
       onDelete(note.id);
     } else {
-      // First tap — ask for confirmation, auto-reset after 3 s
       setConfirming(true);
       confirmTimer.current = setTimeout(() => setConfirming(false), 3000);
     }
   };
 
-  // Clean up timer on unmount
+  const handleEditPress = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditing(true);
+  };
+
+  const handleUpdate = async () => {
+    if (!title.trim() || saving) return;
+    setSaving(true);
+    try {
+      await onUpdate({ ...note, title: title.trim(), content: content.trim() });
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (confirmTimer.current) clearTimeout(confirmTimer.current);
     };
   }, []);
 
+  if (editing) {
+    return (
+      <div className="bg-surface border-2 border-primary rounded-2xl p-4 space-y-3 ring-4 ring-primary/5">
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="العنوان"
+          className="w-full bg-transparent text-base font-semibold outline-none"
+          autoFocus
+        />
+        <textarea
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          placeholder="اكتب ملاحظتك هنا..."
+          rows={3}
+          className="w-full bg-transparent text-sm text-text-muted outline-none resize-none leading-relaxed"
+        />
+        <div className="flex gap-2 pt-2">
+          <button
+            onClick={handleUpdate}
+            disabled={!title.trim() || saving}
+            className="flex-1 bg-primary text-white py-2 rounded-xl text-sm font-semibold transition-all active:scale-95 disabled:opacity-50"
+          >
+            {saving ? "جاري الحفظ..." : "حفظ التعديل"}
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditing(false);
+              setTitle(note.title);
+              setContent(note.content);
+            }}
+            className="px-4 bg-border text-text-muted py-2 rounded-xl text-sm font-semibold"
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-surface border border-border rounded-2xl p-4 transition-colors">
-      {/* Title row */}
+    <div 
+      onClick={() => setExpanded(!expanded)}
+      className="bg-surface border border-border rounded-2xl p-4 transition-all group relative cursor-pointer active:scale-[0.99]"
+    >
       <div className="flex items-start justify-between gap-3 mb-2">
         <h2 className="font-bold text-base leading-snug flex-1">
           {note.title}
         </h2>
 
-        <button
-          onClick={handleDeletePress}
-          aria-label={confirming ? "تأكيد الحذف" : "حذف الملاحظة"}
-          className={`shrink-0 text-xs px-3 py-1 rounded-lg font-medium transition-colors ${
-            confirming
-              ? "bg-red-500 text-white"
-              : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
-          }`}
-        >
-          {confirming ? "تأكيد؟" : "حذف"}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={handleCopy}
+            className={`text-xs px-2 py-1 rounded-lg font-bold transition-all duration-300 ${
+              copied
+                ? "bg-green-500/20 text-green-500 scale-105"
+                : "text-text-muted hover:text-primary hover:bg-primary/10"
+            }`}
+          >
+            {copied ? "تم النسخ!" : "نسخ"}
+          </button>
+          <button
+            onClick={handleEditPress}
+            className="text-xs px-2 py-1 rounded-lg font-medium text-text-muted hover:text-primary hover:bg-primary/10 transition-colors"
+          >
+            تعديل
+          </button>
+          <button
+            onClick={handleDeletePress}
+            aria-label={confirming ? "تأكيد الحذف" : "حذف الملاحظة"}
+            className={`shrink-0 text-xs px-2 py-1 rounded-lg font-medium transition-colors ${
+              confirming
+                ? "bg-red-500 text-white"
+                : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
+            }`}
+          >
+            {confirming ? "تأكيد؟" : "حذف"}
+          </button>
+        </div>
       </div>
 
-      {/* Content */}
       {note.content ? (
-        <p className="text-text-muted text-sm leading-relaxed whitespace-pre-wrap line-clamp-4">
+        <p className={`text-text-muted text-sm leading-relaxed whitespace-pre-wrap ${!expanded ? "line-clamp-4" : ""}`}>
           {note.content}
         </p>
       ) : null}
 
-      {/* Date */}
-      <p className="mt-3 text-[11px] text-text-muted/50">
-        {formatDate(note.createdAt)}
-      </p>
+      <div className="flex items-center justify-between mt-3">
+        <div className="flex items-center gap-2">
+          <p className="text-[10px] text-text-muted/40 uppercase tracking-tighter">
+            {formatDate(note.createdAt)}
+          </p>
+          {note.content && note.content.split('\n').length > 4 && !expanded && (
+            <span className="text-[10px] text-primary font-bold">عرض المزيد</span>
+          )}
+        </div>
+        {note.updatedAt > note.createdAt && (
+          <p className="text-[10px] text-primary/40 font-medium">عدّلت {formatDate(note.updatedAt)}</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -186,7 +286,8 @@ function AddNoteForm({ onAdd }: AddNoteFormProps) {
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function NotesPage() {
-  const { notes, loadNotes, addNote, removeNote } = useNotesStore();
+  const { notes, loading, loadNotes, addNote, updateNote, removeNote } =
+    useNotesStore();
 
   useEffect(() => {
     loadNotes();
@@ -198,7 +299,7 @@ export default function NotesPage() {
         {/* Page header */}
         <div className="pt-1">
           <h1 className="text-xl font-bold">الملاحظات</h1>
-          {notes.length > 0 && (
+          {!loading && notes.length > 0 && (
             <p className="text-sm text-text-muted mt-0.5">
               {notes.length} {notes.length === 1 ? "ملاحظة" : "ملاحظات"}
             </p>
@@ -209,12 +310,21 @@ export default function NotesPage() {
         <AddNoteForm onAdd={addNote} />
 
         {/* Notes list */}
-        {notes.length === 0 ? (
+        {loading ? (
+          <div className="flex justify-center py-10 text-text-muted">
+            <span className="text-sm animate-pulse">جارٍ تحميل البيانات...</span>
+          </div>
+        ) : notes.length === 0 ? (
           <EmptyState />
         ) : (
           <div className="space-y-3 pb-4">
             {notes.map((note) => (
-              <NoteCard key={note.id} note={note} onDelete={removeNote} />
+              <NoteCard
+                key={note.id}
+                note={note}
+                onUpdate={updateNote}
+                onDelete={removeNote}
+              />
             ))}
           </div>
         )}

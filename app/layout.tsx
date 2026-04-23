@@ -21,8 +21,16 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: "Life Core",
-  description: "Organize your life",
+  description: "نظام تنظيم الحياة الشخصي",
   manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Life Core",
+  },
+  formatDetection: {
+    telephone: false,
+  },
 };
 
 export default function RootLayout({
@@ -53,6 +61,8 @@ export default function RootLayout({
   var dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
   var t=(p==='light'||p==='dark')?p:(dark?'dark':'light');
   document.documentElement.setAttribute('data-theme',t);
+  var c=t==='dark'?'#0f172a':'#f8fafc';
+  document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute('content',c);});
 }catch(e){}})();`,
           }}
         />

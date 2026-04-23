@@ -33,7 +33,8 @@ export async function createLink(
 export async function getAllLinks(): Promise<Link[]> {
   const db = await dbPromise;
   if (!db) return [];
-  return db.getAllFromIndex(STORE, "createdAt");
+  const links = await db.getAllFromIndex(STORE, "createdAt");
+  return links.reverse();
 }
 
 export async function deleteLink(id: string): Promise<void> {
