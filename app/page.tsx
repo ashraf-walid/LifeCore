@@ -1,10 +1,30 @@
-// app/page.tsx
-
 "use client";
 
+import { useEffect } from "react";
 import AppShell from "@/components/layout/AppShell";
+import { usePeopleStore } from "@/features/people/store/people.store";
+import Link from "next/link";
 
 export default function HomePage() {
+  const { people, loadPeople } = usePeopleStore();
+
+  useEffect(() => {
+    loadPeople();
+  }, [loadPeople]);
+
+  const upcomingBirthdays = people
+    .filter((p) => p.birthDate)
+    .map((p) => {
+      const now = new Date();
+      const birth = new Date(p.birthDate!);
+      const next = new Date(now.getFullYear(), birth.getMonth(), birth.getDate());
+      if (next < now) next.setFullYear(now.getFullYear() + 1);
+      const diff = Math.ceil((next.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+      return { ...p, daysUntil: diff };
+    })
+    .filter((p) => p.daysUntil <= 30)
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+
   return (
     <AppShell>
       <div className="p-4 space-y-4 max-w-lg mx-auto">
@@ -21,34 +41,81 @@ export default function HomePage() {
           </p>
         </div>
 
+        {/* Birthdays Section */}
+        {upcomingBirthdays.length > 0 && (
+          <div className="bg-primary/5 border border-primary/20 p-4 rounded-2xl">
+            <h2 className="font-semibold mb-3 flex items-center gap-2">
+              <span>🎂</span>
+              <span>أعياد ميلاد قادمة</span>
+            </h2>
+            <div className="space-y-2">
+              {upcomingBirthdays.map((person) => (
+                <Link
+                  key={person.id}
+                  href="/people"
+                  className="flex items-center justify-between bg-surface border border-border/50 p-3 rounded-xl active:scale-[0.98] transition-transform"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="text-lg">👤</span>
+                    <div>
+                      <p className="text-sm font-bold">{person.name}</p>
+                      <p className="text-[11px] text-text-muted">
+                        {new Date(person.birthDate!).toLocaleDateString("ar-EG", {
+                          day: "numeric",
+                          month: "long",
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-bold text-primary">
+                      {person.daysUntil === 0
+                        ? "اليوم 🎉"
+                        : person.daysUntil === 1
+                        ? "غداً"
+                        : `بعد ${person.daysUntil} يوم`}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Today Card */}
         <div className="bg-surface border border-border p-4 rounded-2xl">
           <h2 className="font-semibold mb-2">📅 اليوم</h2>
-          <p className="text-sm text-text-muted">لا توجد تذكيرات حالياً</p>
+          {upcomingBirthdays.some((p) => p.daysUntil === 0) ? (
+            <p className="text-sm text-primary font-medium">
+              يوجد أعياد ميلاد اليوم! 🎉
+            </p>
+          ) : (
+            <p className="text-sm text-text-muted">لا توجد تذكيرات حالياً</p>
+          )}
         </div>
 
         {/* Quick Actions */}
         <div>
           <h2 className="font-semibold mb-2 px-1">⚡ إضافة سريعة</h2>
           <div className="grid grid-cols-3 gap-2">
-            <a
+            <Link
               href="/notes"
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
             >
               📝 ملاحظة
-            </a>
-            <a
+            </Link>
+            <Link
               href="/people"
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
             >
               👤 شخص
-            </a>
-            <a
+            </Link>
+            <Link
               href="/links"
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
             >
               🔗 رابط
-            </a>
+            </Link>
           </div>
         </div>
 

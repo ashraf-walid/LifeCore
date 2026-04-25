@@ -6,6 +6,7 @@ import { useEffect, useState, useRef } from "react";
 import { useMissionsStore } from "@/features/missions/store/missions.store";
 import AppShell from "@/components/layout/AppShell";
 import { Mission, MissionPriority } from "@/features/missions/types";
+import SearchBar from "@/components/ui/SearchBar";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -330,14 +331,25 @@ export default function MissionsPage() {
     useMissionsStore();
 
   const [activeTab, setActiveTab] = useState<"pending" | "completed">("pending");
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     loadMissions();
   }, [loadMissions]);
 
-  const pending   = missions.filter((m) => !m.completedAt);
-  const completed = missions.filter((m) => !!m.completedAt);
-  const shown     = activeTab === "pending" ? pending : completed;
+  const q = searchQuery.toLowerCase().trim();
+  const filterMissions = (list: Mission[]) => {
+    if (!q) return list;
+    return list.filter(
+      (m) =>
+        m.title.toLowerCase().includes(q) ||
+        m.description?.toLowerCase().includes(q),
+    );
+  };
+
+  const pending = filterMissions(missions.filter((m) => !m.completedAt));
+  const completed = filterMissions(missions.filter((m) => !!m.completedAt));
+  const shown = activeTab === "pending" ? pending : completed;
 
   return (
     <AppShell>
@@ -356,6 +368,15 @@ export default function MissionsPage() {
 
         {/* Add Form */}
         <AddMissionForm onAdd={addMission} />
+
+        {/* Search Bar */}
+        {missions.length > 0 && (
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="بحث في المهام..."
+          />
+        )}
 
         {/* Tabs */}
         <div className="flex gap-2 bg-surface border border-border rounded-2xl p-1">

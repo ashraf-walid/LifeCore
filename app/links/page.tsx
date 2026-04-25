@@ -6,6 +6,7 @@ import { useEffect, useState, useRef } from "react";
 import { useLinksStore } from "@/features/links/store/links.store";
 import AppShell from "@/components/layout/AppShell";
 import { Link, LinkCategory } from "@/features/links/types";
+import SearchBar from "@/components/ui/SearchBar";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -63,6 +64,22 @@ function normalizeUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+function getYouTubeAppLink(url: string): string {
+  try {
+    const urlObj = new URL(url);
+    if (
+      urlObj.hostname.includes("youtube.com") ||
+      urlObj.hostname.includes("youtu.be")
+    ) {
+      // youtube:// scheme works on iOS and Android to force the app open
+      return url.replace(/^https?:\/\//, "youtube://");
+    }
+  } catch {
+    // ignore
+  }
+  return url;
+}
+
 // ─── Empty State ─────────────────────────────────────────────────────────────
 
 function EmptyState() {
@@ -85,7 +102,15 @@ interface LinkCardProps {
 function LinkCard({ link, onDelete }: LinkCardProps) {
   const [confirming, setConfirming] = useState(false);
   const [faviconError, setFaviconError] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setIsMobile(/iPhone|iPad|iPod|Android/i.test(navigator.userAgent));
+    return () => {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+    };
+  }, []);
 
   const handleDeletePress = () => {
     if (confirming) {
@@ -97,15 +122,12 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
     }
   };
 
-  useEffect(() => {
-    return () => {
-      if (confirmTimer.current) clearTimeout(confirmTimer.current);
-    };
-  }, []);
-
   const cat = CATEGORIES_MAP[link.category];
   const domain = getDomain(link.url);
   const faviconSrc = getFaviconUrl(link.url);
+
+  // If mobile and YouTube, use the youtube:// scheme
+  const finalUrl = isMobile ? getYouTubeAppLink(link.url) : link.url;
 
   return (
     <div className="bg-surface border border-border rounded-2xl p-4 transition-colors">
@@ -131,8 +153,8 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
         {/* Title + domain */}
         <div className="flex-1 min-w-0">
           <a
-            href={link.url}
-            target="_blank"
+            href={finalUrl}
+            target={finalUrl.startsWith("youtube://") ? undefined : "_blank"}
             rel="noopener noreferrer"
             className="font-bold text-sm leading-snug line-clamp-2 hover:text-primary transition-colors"
           >
@@ -174,8 +196,8 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
         </div>
 
         <a
-          href={link.url}
-          target="_blank"
+          href={finalUrl}
+          target={finalUrl.startsWith("youtube://") ? undefined : "_blank"}
           rel="noopener noreferrer"
           aria-label="فتح الرابط"
           className="text-primary text-[11px] font-semibold hover:underline flex items-center gap-1"
@@ -424,13 +446,24 @@ function FilterBar({ active, onChange, counts }: FilterBarProps) {
 export default function LinksPage() {
   const { links, loadLinks, addLink, removeLink } = useLinksStore();
   const [filter, setFilter] = useState<LinkCategory | "all">("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     loadLinks();
   }, [loadLinks]);
 
-  const filtered =
-    filter === "all" ? links : links.filter((l) => l.category === filter);
+  const filtered = links.filter((l) => {
+    const matchesFilter = filter === "all" || l.category === filter;
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return matchesFilter;
+
+    const matchesSearch =
+      l.title.toLowerCase().includes(q) ||
+      l.url.toLowerCase().includes(q) ||
+      l.description?.toLowerCase().includes(q);
+
+    return matchesFilter && matchesSearch;
+  });
 
   const counts: Partial<Record<LinkCategory | "all", number>> = {
     all: links.length,
@@ -454,6 +487,15 @@ export default function LinksPage() {
 
         {/* Add form */}
         <AddLinkForm onAdd={addLink} />
+
+        {/* Search Bar */}
+        {links.length > 0 && (
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="بحث في العناوين، الروابط أو الوصف..."
+          />
+        )}
 
         {/* Filter bar — only when there are links */}
         {links.length > 0 && (

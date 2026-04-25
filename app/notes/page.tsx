@@ -6,6 +6,7 @@ import { useEffect, useState, useRef } from "react";
 import { useNotesStore } from "@/features/notes/store/notes.store";
 import AppShell from "@/components/layout/AppShell";
 import { Note } from "@/features/notes/types";
+import SearchBar from "@/components/ui/SearchBar";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -288,10 +289,19 @@ function AddNoteForm({ onAdd }: AddNoteFormProps) {
 export default function NotesPage() {
   const { notes, loading, loadNotes, addNote, updateNote, removeNote } =
     useNotesStore();
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     loadNotes();
   }, [loadNotes]);
+
+  const filtered = notes.filter((n) => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <AppShell>
@@ -309,6 +319,15 @@ export default function NotesPage() {
         {/* Add form */}
         <AddNoteForm onAdd={addNote} />
 
+        {/* Search Bar */}
+        {notes.length > 0 && (
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="بحث في العناوين أو المحتوى..."
+          />
+        )}
+
         {/* Notes list */}
         {loading ? (
           <div className="flex justify-center py-10 text-text-muted">
@@ -318,7 +337,7 @@ export default function NotesPage() {
           <EmptyState />
         ) : (
           <div className="space-y-3 pb-4">
-            {notes.map((note) => (
+            {filtered.map((note) => (
               <NoteCard
                 key={note.id}
                 note={note}

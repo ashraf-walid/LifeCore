@@ -9,10 +9,11 @@ const cairo = Cairo({
 });
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#0f172a" },
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
-  ],
+  // Single tag with no media query — ThemeProvider.syncThemeColor() updates
+  // the `content` attribute dynamically on every theme switch (including manual
+  // toggles). Two media-queried tags break this because browsers honour the
+  // media filter and ignore `content` changes when the OS pref doesn't match.
+  themeColor: "#0f172a", // overwritten immediately by the inline script below
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -25,7 +26,10 @@ export const metadata: Metadata = {
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    // "black-translucent" is the only iOS value that lets the status bar
+    // blend with the page background colour (driven by theme-color).
+    // "default" forces an opaque white bar regardless of theme-color.
+    statusBarStyle: "black-translucent",
     title: "Life Core",
   },
   formatDetection: {

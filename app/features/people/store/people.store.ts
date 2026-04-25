@@ -9,6 +9,7 @@ interface PeopleState {
   loading: boolean;
   loadPeople: () => Promise<void>;
   addPerson: (name: string, relation: PersonRelation, phone?: string, birthDate?: string, notes?: string) => Promise<void>;
+  updatePerson: (person: Person) => Promise<void>;
   removePerson: (id: string) => Promise<void>;
 }
 
@@ -29,6 +30,13 @@ export const usePeopleStore = create<PeopleState>((set) => ({
     const newPerson = await createPerson(name, relation, phone, birthDate, notes);
     set((state) => ({
       people: [newPerson, ...state.people],
+    }));
+  },
+  updatePerson: async (person) => {
+    const { updatePerson: updateInRepo } = await import('../db/people.repo');
+    await updateInRepo(person);
+    set((state) => ({
+      people: state.people.map((p) => (p.id === person.id ? { ...person, updatedAt: Date.now() } : p)),
     }));
   },
   removePerson: async (id) => {
