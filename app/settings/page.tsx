@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useSyncExternalStore, useState, useEffect } from "react";
+import { useSyncExternalStore, useState, useEffect, useRef } from "react";
 import { useTheme } from "@/components/ThemeProvider";
 import type { ThemePreference } from "@/components/ThemeProvider";
 import AppShell from "@/components/layout/AppShell";
@@ -515,6 +515,119 @@ function CategoryManagementSection() {
   );
 }
 
+// ─── Backup & Restore ─────────────────────────────────────────────────────────
+
+type BackupState = 'idle' | 'exporting' | 'importing' | 'success' | 'error';
+
+function BackupSection() {
+  const [state, setState] = useState<BackupState>('idle');
+  const [message, setMessage] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleExport = async () => {
+    setState('exporting');
+    try {
+      const { exportBackup } = await import('@/lib/backup');
+      const payload = await exportBackup();
+      const json = JSON.stringify(payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const date = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD
+      a.href = url;
+      a.download = `life-core-backup-${date}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setState('success');
+      setMessage('تم تصدير النسخة الاحتياطية بنجاح!');
+      setTimeout(() => setState('idle'), 3000);
+    } catch (e) {
+      setState('error');
+      setMessage('حدث خطأ أثناء التصدير');
+      setTimeout(() => setState('idle'), 3000);
+    }
+  };
+
+  const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setState('importing');
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      try {
+        const payload = JSON.parse(ev.target?.result as string);
+        const { importBackup } = await import('@/lib/backup');
+        await importBackup(payload);
+        setState('success');
+        setMessage('تمت استعادة البيانات بنجاح! جاري إعادة التشغيل...');
+        setTimeout(() => { window.location.href = '/'; }, 2000);
+      } catch (err) {
+        setState('error');
+        setMessage('فشل قراءة الملف — تأكد أنه ملف نسخة احتياطية صحيح');
+        setTimeout(() => setState('idle'), 4000);
+      }
+    };
+    reader.readAsText(file);
+    // Reset input so same file can be re-selected
+    e.target.value = '';
+  };
+
+  return (
+    <Section title="النسخة الاحتياطية">
+      {/* Status banner */}
+      {(state === 'success' || state === 'error') && (
+        <div className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 ${
+          state === 'success' ? 'bg-green-500/10 text-green-500' : 'bg-red-500/10 text-red-500'
+        }`}>
+          <span>{state === 'success' ? '✅' : '⚠️'}</span>
+          {message}
+        </div>
+      )}
+
+      {/* Export */}
+      <Row
+        label="تصدير البيانات"
+        sublabel="تحميل نسخة احتياطية شاملة لجميع بياناتك بصيغة JSON"
+        onClick={state === 'idle' ? handleExport : undefined}
+        right={
+          state === 'exporting' ? (
+            <span className="text-xs text-text-muted animate-pulse">جاري...</span>
+          ) : (
+            <span className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-full">
+              ⬇️ تنزيل
+            </span>
+          )
+        }
+      />
+
+      {/* Import */}
+      <div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json"
+          className="hidden"
+          onChange={handleImport}
+        />
+        <Row
+          label="استيراد البيانات"
+          sublabel="استعادة من ملف نسخة احتياطية — سيتم استبدال البيانات الحالية بالكامل"
+          onClick={state === 'idle' ? () => fileRef.current?.click() : undefined}
+          right={
+            state === 'importing' ? (
+              <span className="text-xs text-text-muted animate-pulse">جاري...</span>
+            ) : (
+              <span className="text-xs font-bold text-amber-500 bg-amber-500/10 px-3 py-1.5 rounded-full">
+                ⬆️ رفع
+              </span>
+            )
+          }
+        />
+      </div>
+    </Section>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
@@ -536,6 +649,9 @@ export default function SettingsPage() {
 
         {/* ── Customization ── */}
         <CategoryManagementSection />
+
+        {/* ── Backup ── */}
+        <BackupSection />
 
         {/* ── Data ── */}
         <Section title="البيانات">
@@ -581,7 +697,7 @@ export default function SettingsPage() {
           />
           <Row
             label="المطور"
-            sublabel="صُنع بكل حب لدعم الإنتاجية الشخصية"
+            sublabel="أشرف الجزيري — صُنع بكل حب لدعم الإنتاجية الشخصية"
           />
         </Section>
 
@@ -598,11 +714,6 @@ export default function SettingsPage() {
             }
           />
           <PWAExplanationRow />
-          <Row
-            label="Service Worker"
-            sublabel="يُخزّن الأصول ويتعامل مع الوضع غير المتصل"
-            right={<ChevronLeft />}
-          />
         </Section>
 
         {/* bottom breathing room */}

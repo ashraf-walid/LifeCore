@@ -7,7 +7,6 @@ import {
   useState,
   useCallback,
 } from "react";
-import { usePathname } from "next/navigation";
 
 // ─────────────────────────────────────────────
 // Types
@@ -128,7 +127,6 @@ export default function ThemeProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const pathname = usePathname();
 
   /**
    * Lazy initialiser runs once on the client.
@@ -154,12 +152,38 @@ export default function ThemeProvider({
   }, []); // intentionally once — state is already correct from lazy init
 
   /**
-   * Sync theme color on route changes because Next.js App Router navigation 
-   * resets the meta tag to the default defined in layout.tsx's viewport export.
+   * Guard the theme-color meta tag against Next.js App Router overwriting it
+   * on every client-side navigation. We observe mutations on <head> and
+   * immediately correct the value whenever it drifts from the current theme.
+   * This fires synchronously within the same animation frame, so there is
+   * no visible flash.
    */
   useEffect(() => {
-    syncThemeColor(theme);
-  }, [pathname, theme]);
+    const correct = THEME_COLORS[theme];
+
+    const fix = () => {
+      document
+        .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+        .forEach((el) => {
+          if (el.getAttribute("content") !== correct) {
+            el.setAttribute("content", correct);
+          }
+        });
+    };
+
+    // Run once on mount / theme change
+    fix();
+
+    const observer = new MutationObserver(fix);
+    observer.observe(document.head, {
+      childList: true,       // catch added/removed meta tags
+      subtree: false,
+      attributes: true,      // catch attribute changes on existing tags
+      attributeFilter: ["content"],
+    });
+
+    return () => observer.disconnect();
+  }, [theme]);
 
   /**
    * Public API — change the stored preference.

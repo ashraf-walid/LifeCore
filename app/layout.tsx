@@ -9,11 +9,12 @@ const cairo = Cairo({
 });
 
 export const viewport: Viewport = {
-  // Single tag with no media query — ThemeProvider.syncThemeColor() updates
-  // the `content` attribute dynamically on every theme switch (including manual
-  // toggles). Two media-queried tags break this because browsers honour the
-  // media filter and ignore `content` changes when the OS pref doesn't match.
-  themeColor: "#0f172a", // overwritten immediately by the inline script below
+  // themeColor is intentionally omitted here.
+  // The inline <script> in <head> sets the correct color synchronously before
+  // first paint, and ThemeProvider.syncThemeColor() keeps it in sync on every
+  // theme change and route transition.
+  // Adding themeColor here would cause Next.js App Router to re-inject a static
+  // default value on every page navigation, producing a brief color flash.
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -50,6 +51,15 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        {/*
+          Manual theme-color meta tag — NOT declared in the viewport export.
+          If declared in viewport, Next.js App Router re-injects the static
+          default value on every client-side navigation, causing a brief flash
+          before ThemeProvider re-syncs it.
+          By placing it here as a plain <meta> and letting the inline script
+          set it immediately, we avoid any flash.
+        */}
+        <meta name="theme-color" content="#0f172a" />
         {/*
           Runs synchronously before first paint.
           Reads the new 'theme-preference' key ('light' | 'dark' | 'system').
