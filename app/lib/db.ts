@@ -4,7 +4,7 @@ import { openDB, IDBPDatabase } from "idb";
 import { LifeCoreDB } from "./db.types";
 
 export const DB_NAME = "life_core_db";
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 export const dbPromise: Promise<IDBPDatabase<LifeCoreDB> | null> =
   typeof window !== "undefined"
@@ -46,6 +46,12 @@ export const dbPromise: Promise<IDBPDatabase<LifeCoreDB> | null> =
             missionsStore.createIndex("priority", "priority");
             missionsStore.createIndex("dueDate", "dueDate");
             missionsStore.createIndex("completedAt", "completedAt");
+          }
+
+          if (!db.objectStoreNames.contains("settings")) {
+            db.createObjectStore("settings", {
+              keyPath: "key",
+            });
           }
         },
         blocked() {

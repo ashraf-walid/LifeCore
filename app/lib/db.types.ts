@@ -44,4 +44,8 @@ export interface LifeCoreDB extends DBSchema {
       completedAt: number;
     };
   };
+  settings: {
+    key: string;
+    value: { key: string; value: any };
+  };
 }

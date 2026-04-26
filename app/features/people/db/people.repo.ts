@@ -48,3 +48,9 @@ export async function updatePerson(person: Person): Promise<void> {
   if (!db) return;
   await db.put(STORE, { ...person, updatedAt: Date.now() });
 }
+
+export async function getPerson(id: string): Promise<Person | undefined> {
+  const db = await dbPromise;
+  if (!db) return undefined;
+  return db.get(STORE, id);
+}

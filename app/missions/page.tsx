@@ -190,6 +190,7 @@ function MissionCard({ mission, onToggle, onDelete }: MissionCardProps) {
 
 function AddMissionForm({
   onAdd,
+  onCancel,
 }: {
   onAdd: (
     title: string,
@@ -197,13 +198,19 @@ function AddMissionForm({
     description?: string,
     dueDate?: number,
   ) => Promise<void>;
+  onCancel: () => void;
 }) {
-  const [isOpen, setIsOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<MissionPriority>("medium");
   const [dueDate, setDueDate] = useState("");
   const [saving, setSaving] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => titleRef.current?.focus(), 150);
+    return () => clearTimeout(timer);
+  }, []);
 
   const handleSave = async () => {
     if (!title.trim() || saving) return;
@@ -215,38 +222,34 @@ function AddMissionForm({
         description.trim() || undefined,
         dueDate ? new Date(dueDate).getTime() : undefined,
       );
-      setTitle("");
-      setDescription("");
-      setPriority("medium");
-      setDueDate("");
-      setIsOpen(false);
+      onCancel();
     } finally {
       setSaving(false);
     }
   };
 
-  if (!isOpen) {
-    return (
-      <button
-        onClick={() => setIsOpen(true)}
-        className="w-full py-4 rounded-2xl border-2 border-dashed border-border text-text-muted hover:border-primary/50 hover:text-primary transition-all font-medium text-sm"
-      >
-        ➕ إضافة مهمة جديدة
-      </button>
-    );
-  }
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleSave();
+    if (e.key === "Escape") onCancel();
+  };
 
   return (
-    <div className="bg-surface border border-border rounded-2xl p-4 space-y-4">
+    <div
+      className="bg-surface border border-border rounded-2xl p-4 space-y-4 shadow-xl"
+      onKeyDown={handleKeyDown}
+    >
+      <div className="flex items-center justify-between border-b border-border pb-2 mb-1">
+        <h3 className="font-bold text-sm">إضافة مهمة جديدة</h3>
+      </div>
       {/* Title */}
       <div className="space-y-2">
         <label className="text-xs font-bold text-text-muted px-1">المهمة</label>
         <input
+          ref={titleRef}
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="مثلاً: إنهاء تقرير العمل"
-          autoFocus
           className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary"
         />
       </div>
@@ -314,8 +317,8 @@ function AddMissionForm({
           {saving ? "جارٍ الحفظ..." : "حفظ"}
         </button>
         <button
-          onClick={() => setIsOpen(false)}
-          className="px-6 bg-border text-text-muted py-3 rounded-xl text-sm font-semibold"
+          onClick={onCancel}
+          className="px-6 bg-border text-text-muted py-3 rounded-xl text-sm font-semibold transition-colors hover:text-text"
         >
           إلغاء
         </button>
@@ -330,6 +333,7 @@ export default function MissionsPage() {
   const { missions, loading, loadMissions, addMission, toggleMission, removeMission } =
     useMissionsStore();
 
+  const [isAdding, setIsAdding] = useState(false);
   const [activeTab, setActiveTab] = useState<"pending" | "completed">("pending");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -364,10 +368,27 @@ export default function MissionsPage() {
               </p>
             )}
           </div>
+          {!isAdding && (
+            <button
+              onClick={() => setIsAdding(true)}
+              className="bg-primary/10 text-primary px-4 py-2 rounded-xl text-sm font-bold active:scale-95 transition-transform"
+            >
+              ➕ إضافة
+            </button>
+          )}
         </div>
 
-        {/* Add Form */}
-        <AddMissionForm onAdd={addMission} />
+        {/* Modal for Adding */}
+        {isAdding && (
+          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px] animate-in fade-in duration-200">
+            <div className="w-full max-w-md animate-in zoom-in-95 duration-300">
+              <AddMissionForm
+                onAdd={addMission}
+                onCancel={() => setIsAdding(false)}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Search Bar */}
         {missions.length > 0 && (

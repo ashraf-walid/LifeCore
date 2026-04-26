@@ -11,9 +11,10 @@ interface PeopleState {
   addPerson: (name: string, relation: PersonRelation, phone?: string, birthDate?: string, notes?: string) => Promise<void>;
   updatePerson: (person: Person) => Promise<void>;
   removePerson: (id: string) => Promise<void>;
+  getPerson: (id: string) => Promise<Person | undefined>;
 }
 
-export const usePeopleStore = create<PeopleState>((set) => ({
+export const usePeopleStore = create<PeopleState>((set, get) => ({
   people: [],
   loading: false,
   loadPeople: async () => {
@@ -44,5 +45,14 @@ export const usePeopleStore = create<PeopleState>((set) => ({
     set((state) => ({
       people: state.people.filter((p) => p.id !== id),
     }));
+  },
+  getPerson: async (id) => {
+    // Try memory first
+    const found = get().people.find(p => p.id === id);
+    if (found) return found;
+
+    // Fallback to repo
+    const { getPerson: getFromRepo } = await import('../db/people.repo');
+    return getFromRepo(id);
   },
 }));

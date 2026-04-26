@@ -8,17 +8,7 @@ import AppShell from "@/components/layout/AppShell";
 import { Link, LinkCategory } from "@/features/links/types";
 import SearchBar from "@/components/ui/SearchBar";
 
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-const CATEGORIES_MAP: Record<LinkCategory, { label: string; icon: string }> = {
-  video:     { label: "فيديو/قناة",   icon: "🎬" }, 
-  social:    { label: "تواصل/مجتمع", icon: "🌐" }, 
-  tool:      { label: "أداة تقنية",   icon: "🔧" }, 
-  reference: { label: "مرجع/تعليم",   icon: "📚" }, 
-  project:   { label: "مشروعي",      icon: "🚀" }, 
-  general:   { label: "موقع عام",     icon: "🔗" },
-  other:     { label: "أخرى",        icon: "✨" },
-};
+import { useSettingsStore } from "@/features/settings/store/settings.store";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -106,6 +96,8 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
   const [isMobile, setIsMobile] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const { settings } = useSettingsStore();
+
   useEffect(() => {
     setIsMobile(/iPhone|iPad|iPod|Android/i.test(navigator.userAgent));
     return () => {
@@ -123,7 +115,7 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
     }
   };
 
-  const cat = CATEGORIES_MAP[link.category];
+  const cat = settings.linkCategoriesMap[link.category] || settings.linkCategoriesMap.other || { label: "أخرى", icon: "✨" };
   const domain = getDomain(link.url);
   const faviconSrc = getFaviconUrl(link.url);
 
@@ -247,6 +239,8 @@ function AddLinkForm({ onAdd, onCancel }: AddLinkFormProps & { onCancel: () => v
 
   const canSave = url.trim().length > 0 && title.trim().length > 0;
 
+  const { settings } = useSettingsStore();
+
   useEffect(() => {
     // Focus URL input after animation
     const timer = setTimeout(() => urlRef.current?.focus(), 150);
@@ -322,12 +316,12 @@ function AddLinkForm({ onAdd, onCancel }: AddLinkFormProps & { onCancel: () => v
           التصنيف
         </label>
         <div className="grid grid-cols-3 gap-2">
-          {(Object.entries(CATEGORIES_MAP) as [LinkCategory, { label: string; icon: string }][]).map(
+          {Object.entries(settings.linkCategoriesMap).map(
             ([key, val]) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setCategory(key)}
+                onClick={() => setCategory(key as LinkCategory)}
                 className={`flex flex-col items-center gap-1 py-2 rounded-xl border text-xs font-medium transition-colors ${
                   category === key
                     ? "border-primary bg-primary/10 text-primary"
@@ -386,9 +380,10 @@ interface FilterBarProps {
 }
 
 function FilterBar({ active, onChange, counts }: FilterBarProps) {
-  const all: { key: LinkCategory | "all"; label: string; icon: string }[] = [
+  const { settings } = useSettingsStore();
+  const all = [
     { key: "all", label: "الكل", icon: "🔍" },
-    ...( Object.entries(CATEGORIES_MAP) as [LinkCategory, { label: string; icon: string }][]).map(
+    ...Object.entries(settings.linkCategoriesMap).map(
       ([key, val]) => ({ key, ...val }),
     ),
   ];
@@ -396,12 +391,12 @@ function FilterBar({ active, onChange, counts }: FilterBarProps) {
   return (
     <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none -mx-4 px-4">
       {all.map(({ key, label, icon }) => {
-        const count = counts[key] ?? 0;
+        const count = counts[key as LinkCategory | "all"] ?? 0;
         if (key !== "all" && count === 0) return null;
         return (
           <button
             key={key}
-            onClick={() => onChange(key)}
+            onClick={() => onChange(key as LinkCategory | "all")}
             className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors border ${
               active === key
                 ? "bg-primary text-white border-primary"
@@ -430,13 +425,15 @@ function FilterBar({ active, onChange, counts }: FilterBarProps) {
 
 export default function LinksPage() {
   const { links, loadLinks, addLink, removeLink } = useLinksStore();
+  const { loadSettings } = useSettingsStore();
   const [isAdding, setIsAdding] = useState(false);
   const [filter, setFilter] = useState<LinkCategory | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     loadLinks();
-  }, [loadLinks]);
+    loadSettings();
+  }, [loadLinks, loadSettings]);
 
   const filtered = links.filter((l) => {
     const matchesFilter = filter === "all" || l.category === filter;
@@ -483,8 +480,8 @@ export default function LinksPage() {
 
         {/* Modal for Adding */}
         {isAdding && (
-          <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="w-full max-w-md animate-in slide-in-from-bottom-4 duration-300">
+          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px] animate-in fade-in duration-200">
+            <div className="w-full max-w-md animate-in zoom-in-95 duration-300">
               <AddLinkForm
                 onAdd={addLink}
                 onCancel={() => setIsAdding(false)}

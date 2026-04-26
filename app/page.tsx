@@ -3,14 +3,17 @@
 import { useEffect } from "react";
 import AppShell from "@/components/layout/AppShell";
 import { usePeopleStore } from "@/features/people/store/people.store";
+import { useSettingsStore } from "@/features/settings/store/settings.store";
 import Link from "next/link";
 
 export default function HomePage() {
   const { people, loadPeople } = usePeopleStore();
+  const { settings, loadSettings } = useSettingsStore();
 
   useEffect(() => {
     loadPeople();
-  }, [loadPeople]);
+    loadSettings();
+  }, [loadPeople, loadSettings]);
 
   const upcomingBirthdays = people
     .filter((p) => p.birthDate)
@@ -22,7 +25,7 @@ export default function HomePage() {
       const diff = Math.ceil((next.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
       return { ...p, daysUntil: diff };
     })
-    .filter((p) => p.daysUntil <= 30)
+    .filter((p) => p.daysUntil <= settings.birthdayReminderDays)
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
   return (
@@ -104,7 +107,7 @@ export default function HomePage() {
             >
               📝 ملاحظة
             </Link>
-            <Link
+            {/* <Link
               href="/people"
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
             >
@@ -115,7 +118,7 @@ export default function HomePage() {
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
             >
               🔗 رابط
-            </Link>
+            </Link> */}
           </div>
         </div>
 

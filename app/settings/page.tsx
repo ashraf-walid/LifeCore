@@ -7,6 +7,7 @@ import { useTheme } from "@/components/ThemeProvider";
 import type { ThemePreference } from "@/components/ThemeProvider";
 import AppShell from "@/components/layout/AppShell";
 import { DB_NAME } from "@/lib/db";
+import { useSettingsStore } from "@/features/settings/store/settings.store";
 
 // ─── Hydration guard ─────────────────────────────────────────────────────────
 
@@ -415,6 +416,105 @@ function ChevronLeft() {
   );
 }
 
+function RemindersSection() {
+  const { settings, loadSettings, updateSetting } = useSettingsStore();
+  const isMounted = useIsMounted();
+
+  useEffect(() => {
+    if (isMounted) loadSettings();
+  }, [isMounted, loadSettings]);
+
+  if (!isMounted) return null;
+
+  return (
+    <Section title="التذكيرات">
+      <div className="px-4 py-4 space-y-4">
+        <div className="flex items-center justify-between">
+          <p className="text-sm font-medium">نطاق التذكير بأعياد الميلاد</p>
+          <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg">
+            {settings.birthdayReminderDays} يوم
+          </span>
+        </div>
+        <input
+          type="range"
+          min="1"
+          max="365"
+          value={settings.birthdayReminderDays}
+          onChange={(e) =>
+            updateSetting("birthdayReminderDays", parseInt(e.target.value))
+          }
+          className="w-full h-1.5 bg-border rounded-lg appearance-none cursor-pointer accent-primary"
+        />
+        <p className="text-[10px] text-text-muted leading-relaxed">
+          سيتم عرض أعياد ميلاد الأشخاص في الصفحة الرئيسية إذا كانت خلال هذه الفترة.
+        </p>
+      </div>
+    </Section>
+  );
+}
+
+function CategoryManagementSection() {
+  const { settings, updateCategoryLabel, updateCategoryIcon } = useSettingsStore();
+  const [activeTab, setActiveTab] = useState<'people' | 'links'>('people');
+
+  return (
+    <Section title="إدارة التصنيفات">
+      <div className="p-1 flex bg-bg/50 border-b border-border">
+        <button
+          onClick={() => setActiveTab('people')}
+          className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all ${
+            activeTab === 'people' ? 'bg-surface shadow-sm text-primary' : 'text-text-muted opacity-60'
+          }`}
+        >
+          أيقونات الأشخاص
+        </button>
+        <button
+          onClick={() => setActiveTab('links')}
+          className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all ${
+            activeTab === 'links' ? 'bg-surface shadow-sm text-primary' : 'text-text-muted opacity-60'
+          }`}
+        >
+          أيقونات الروابط
+        </button>
+      </div>
+
+      <div className="divide-y divide-border/50 max-h-72 overflow-y-auto">
+        {Object.entries(
+          activeTab === 'people' ? settings.relationsMap : settings.linkCategoriesMap
+        ).map(([key, info]) => (
+          <div key={key} className="flex items-center gap-3 p-3">
+            <input
+              type="text"
+              value={info.icon}
+              onChange={(e) =>
+                activeTab === 'people'
+                  ? updateCategoryIcon('relationsMap', key, e.target.value)
+                  : updateCategoryIcon('linkCategoriesMap', key, e.target.value)
+              }
+              className="w-10 h-10 bg-bg border border-border rounded-xl text-center text-xl outline-none focus:border-primary"
+            />
+            <input
+              type="text"
+              value={info.label}
+              onChange={(e) =>
+                activeTab === 'people'
+                  ? updateCategoryLabel('relationsMap', key, e.target.value)
+                  : updateCategoryLabel('linkCategoriesMap', key, e.target.value)
+              }
+              className="flex-1 bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-primary font-medium"
+            />
+          </div>
+        ))}
+      </div>
+      <div className="p-2 bg-primary/5">
+        <p className="text-[10px] text-primary/70 text-center font-medium">
+          سيتم تحديث المسميات والأيقونات في جميع أجزاء التطبيق فوراً.
+        </p>
+      </div>
+    </Section>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
@@ -430,6 +530,12 @@ export default function SettingsPage() {
         <Section title="المظهر">
           <ThemeSelector />
         </Section>
+
+        {/* ── Reminders ── */}
+        <RemindersSection />
+
+        {/* ── Customization ── */}
+        <CategoryManagementSection />
 
         {/* ── Data ── */}
         <Section title="البيانات">
@@ -465,36 +571,17 @@ export default function SettingsPage() {
             sublabel="نظام شخصي لتنظيم الحياة — أفكار، أشخاص، روابط، ومهام"
           />
           <Row
-            label="الإصدار"
-            right={
-              <span className="text-xs text-text-muted font-mono">
-                0.1.0
-              </span>
-            }
+            label="إصدار التطبيق"
+            right={<span className="text-xs text-text-muted">1.0.0</span>}
           />
           <Row
-            label="المنصة"
-            right={
-              <span className="text-xs text-text-muted">
-                Next.js 16 · React 19 · PWA
-              </span>
-            }
+            label="الخصوصية والأمان"
+            sublabel="بياناتك مشفرة ومحفوظة محلياً على جهازك فقط. لا نقوم برفع أي بيانات للسيرفر."
+            right={<span className="text-primary">🛡️</span>}
           />
           <Row
-            label="التخزين المحلي"
-            right={
-              <span className="text-xs text-text-muted">
-                IndexedDB · Zustand
-              </span>
-            }
-          />
-          <Row
-            label="الخط"
-            right={
-              <span className="text-xs text-text-muted">
-                Cairo — Google Fonts
-              </span>
-            }
+            label="المطور"
+            sublabel="صُنع بكل حب لدعم الإنتاجية الشخصية"
           />
         </Section>
 

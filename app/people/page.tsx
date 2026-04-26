@@ -3,46 +3,14 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { usePeopleStore } from "@/features/people/store/people.store";
 import AppShell from "@/components/layout/AppShell";
 import { Person, PersonRelation } from "@/features/people/types";
+import { RELATIONS_MAP as STATIC_RELATIONS } from "@/features/people/constants";
+import { calculateAge } from "@/features/people/utils";
+import { useSettingsStore } from "@/features/settings/store/settings.store";
 import SearchBar from "@/components/ui/SearchBar";
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-const RELATIONS_MAP: Record<PersonRelation, { label: string; icon: string }> = {
-  family: { label: "عائلة", icon: "🏠" },
-  friend: { label: "صديق", icon: "🤝" },
-  coworker: { label: "زميل عمل", icon: "💼" },
-  other: { label: "آخر", icon: "👤" },
-};
-
-function calculateAge(birthDate: string): string {
-  if (!birthDate) return "";
-  const birth = new Date(birthDate);
-  const now = new Date();
-
-  let years = now.getFullYear() - birth.getFullYear();
-  let months = now.getMonth() - birth.getMonth();
-  let days = now.getDate() - birth.getDate();
-
-  if (days < 0) {
-    months -= 1;
-    const prevMonth = new Date(now.getFullYear(), now.getMonth(), 0);
-    days += prevMonth.getDate();
-  }
-  if (months < 0) {
-    years -= 1;
-    months += 12;
-  }
-
-  const parts = [];
-  if (years > 0) parts.push(`${years} سنة`);
-  if (months > 0) parts.push(`${months} شهر`);
-  if (days > 0) parts.push(`${days} يوم`);
-
-  return parts.length > 0 ? parts.join(" و ") : "أقل من يوم";
-}
 
 // ─── Filter Component ───────────────────────────────────────────────────────
 
@@ -53,14 +21,12 @@ interface RelationFilterProps {
 }
 
 function RelationFilter({ active, onChange, counts }: RelationFilterProps) {
-  const options: { key: PersonRelation | "all"; label: string; icon: string }[] =
+  const { settings } = useSettingsStore();
+  const options =
     [
       { key: "all", label: "الكل", icon: "👥" },
-      ...(Object.entries(RELATIONS_MAP) as [
-        PersonRelation,
-        { label: string; icon: string },
-      ][]).map(([key, val]) => ({
-        key,
+      ...Object.entries(settings.relationsMap).map(([key, val]) => ({
+        key: key as PersonRelation,
         ...val,
       })),
     ];
@@ -74,7 +40,7 @@ function RelationFilter({ active, onChange, counts }: RelationFilterProps) {
         return (
           <button
             key={opt.key}
-            onClick={() => onChange(opt.key)}
+            onClick={() => onChange(opt.key as PersonRelation | "all")}
             className={`shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold transition-all border ${
               active === opt.key
                 ? "bg-primary text-white border-primary shadow-md shadow-primary/20 scale-105"
@@ -116,6 +82,7 @@ interface PersonCardProps {
 }
 
 function PersonCard({ person, onDelete, onEdit }: PersonCardProps) {
+  const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -130,41 +97,62 @@ function PersonCard({ person, onDelete, onEdit }: PersonCardProps) {
     }
   };
 
+  const handleEditPress = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onEdit(person);
+  };
+
+  const handleCardClick = () => {
+    router.push(`/people/${person.id}`);
+  };
+
+  const { settings } = useSettingsStore();
+
   useEffect(() => {
     return () => {
       if (confirmTimer.current) clearTimeout(confirmTimer.current);
     };
   }, []);
 
-  const rel = RELATIONS_MAP[person.relation];
+  const rel = settings.relationsMap[person.relation] || STATIC_RELATIONS.other;
   const age = person.birthDate ? calculateAge(person.birthDate) : null;
 
   return (
     <div
-      onClick={() => onEdit(person)}
-      className="bg-surface border border-border rounded-2xl p-4 transition-all active:scale-[0.98] cursor-pointer"
+      onClick={handleCardClick}
+      className="bg-surface border border-border rounded-2xl p-4 transition-all active:scale-[0.98] cursor-pointer group"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-border flex items-center justify-center text-xl">
+          <div className="w-10 h-10 rounded-full bg-border flex items-center justify-center text-xl group-hover:scale-110 transition-transform">
             {rel.icon}
           </div>
           <div>
-            <h2 className="font-bold text-base leading-snug">{person.name}</h2>
+            <h2 className="font-bold text-base leading-snug group-hover:text-primary transition-colors">{person.name}</h2>
             <p className="text-xs text-text-muted">{rel.label}</p>
           </div>
         </div>
 
-        <button
-          onClick={handleDeletePress}
-          className={`shrink-0 text-xs px-3 py-1 rounded-lg font-medium transition-colors ${
-            confirming
-              ? "bg-red-500 text-white"
-              : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
-          }`}
-        >
-          {confirming ? "تأكيد؟" : "حذف"}
-        </button>
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          {!confirming && (
+            <button
+              onClick={handleEditPress}
+              className="text-[11px] px-2.5 py-1 rounded-lg font-bold bg-primary/5 text-primary hover:bg-primary/10 transition-colors"
+            >
+              تعديل
+            </button>
+          )}
+          <button
+            onClick={handleDeletePress}
+            className={`shrink-0 text-[11px] px-2.5 py-1 rounded-lg font-bold transition-colors ${
+              confirming
+                ? "bg-red-500 text-white"
+                : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
+            }`}
+          >
+            {confirming ? "تأكيد؟" : "حذف"}
+          </button>
+        </div>
       </div>
 
       {(person.phone || person.birthDate) && (
@@ -222,6 +210,8 @@ function PersonForm({
   const [notes, setNotes] = useState(initialData?.notes || "");
   const [saving, setSaving] = useState(false);
 
+  const { settings } = useSettingsStore();
+
   const handleSave = async () => {
     if (!name.trim() || saving) return;
     setSaving(true);
@@ -269,7 +259,7 @@ function PersonForm({
             onChange={(e) => setRelation(e.target.value as PersonRelation)}
             className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary appearance-none"
           >
-            {Object.entries(RELATIONS_MAP).map(([key, value]) => (
+            {Object.entries(settings.relationsMap).map(([key, value]) => (
               <option key={key} value={key}>
                 {value.icon} {value.label}
               </option>
@@ -346,6 +336,8 @@ function PersonForm({
 export default function PeoplePage() {
   const { people, loadPeople, addPerson, updatePerson, removePerson } =
     usePeopleStore();
+  const { loadSettings } = useSettingsStore();
+
   const [editingPerson, setEditingPerson] = useState<Person | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [filter, setFilter] = useState<PersonRelation | "all">("all");
@@ -353,7 +345,8 @@ export default function PeoplePage() {
 
   useEffect(() => {
     loadPeople();
-  }, [loadPeople]);
+    loadSettings();
+  }, [loadPeople, loadSettings]);
 
   const counts: Record<string, number> = { all: people.length };
   people.forEach((p) => {
@@ -427,8 +420,8 @@ export default function PeoplePage() {
 
         {/* Modal for Adding/Editing */}
         {(isAdding || editingPerson) && (
-          <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="w-full max-w-md animate-in slide-in-from-bottom-4 duration-300">
+          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px] animate-in fade-in duration-200">
+            <div className="w-full max-w-md animate-in zoom-in-95 duration-300">
               <PersonForm
                 initialData={editingPerson || undefined}
                 onSave={editingPerson ? handleUpdate : handleAdd}
