@@ -417,7 +417,7 @@ export default function MissionsPage() {
               {tab.label}
               {tab.count > 0 && (
                 <span
-                  className={`mr-1.5 text-xs font-bold px-1.5 py-0.5 rounded-full ${
+                  className={`mr-1.5 text-xs font-bold px-1.5 py-px rounded-full ${
                     activeTab === tab.key
                       ? "bg-white/20"
                       : "bg-border"

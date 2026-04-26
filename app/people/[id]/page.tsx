@@ -17,18 +17,20 @@ import { useSettingsStore } from "@/features/settings/store/settings.store";
 const QUICK_ICONS = ["📋", "🏥", "💊", "💉", "🦷", "👁️", "🎓", "✈️", "💼", "🎉", "📅", "⚕️"];
 const TODAY = new Date().toISOString().split("T")[0];
 
-function AddEventModal({
+function EventFormModal({
   personId,
+  initialData,
   onClose,
 }: {
   personId: string;
+  initialData?: PersonEvent;
   onClose: () => void;
 }) {
-  const { addEvent } = usePeopleEventsStore();
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(TODAY);
-  const [description, setDescription] = useState("");
-  const [icon, setIcon] = useState("📋");
+  const { addEvent, updateEvent } = usePeopleEventsStore();
+  const [title, setTitle] = useState(initialData?.title || "");
+  const [date, setDate] = useState(initialData?.date || TODAY);
+  const [description, setDescription] = useState(initialData?.description || "");
+  const [icon, setIcon] = useState(initialData?.icon || "📋");
   const [saving, setSaving] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -40,7 +42,16 @@ function AddEventModal({
     if (!title.trim() || saving) return;
     setSaving(true);
     try {
-      await addEvent(personId, title.trim(), date, description.trim() || undefined, icon);
+      if (initialData) {
+        await updateEvent(initialData.id, {
+          title: title.trim(),
+          date,
+          description: description.trim() || undefined,
+          icon,
+        });
+      } else {
+        await addEvent(personId, title.trim(), date, description.trim() || undefined, icon);
+      }
       onClose();
     } finally {
       setSaving(false);
@@ -48,11 +59,11 @@ function AddEventModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-[2px] bg-black/50 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-[2px] animate-in fade-in duration-200">
       <div className="w-full max-w-md bg-surface border border-border rounded-2xl p-5 space-y-4 shadow-2xl animate-in zoom-in-95 duration-300">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border pb-3">
-          <h3 className="font-bold text-base">إضافة حدث جديد</h3>
+          <h3 className="font-bold text-base">{initialData ? "تعديل الحدث" : "إضافة حدث جديد"}</h3>
           <button onClick={onClose} className="text-text-muted hover:text-text transition-colors text-xl leading-none">×</button>
         </div>
 
@@ -144,9 +155,11 @@ function AddEventModal({
 
 function EventCard({
   event,
+  onEdit,
   onDelete,
 }: {
   event: PersonEvent;
+  onEdit: (event: PersonEvent) => void;
   onDelete: (id: string) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -180,22 +193,22 @@ function EventCard({
         ? "border-border opacity-75"
         : "border-amber-400/40 bg-amber-500/5"
     }`}>
-      {/* Future badge */}
-      {!isPast && !isToday && (
-        <span className="absolute top-3 left-3 text-[10px] font-bold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full">
-          قادم
-        </span>
-      )}
-      {isToday && (
-        <span className="absolute top-3 left-3 text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
-          اليوم
-        </span>
-      )}
-
       <div className="flex items-start gap-3">
         <span className="text-2xl shrink-0 mt-0.5">{event.icon || "📋"}</span>
         <div className="flex-1 min-w-0">
-          <p className="font-bold text-sm leading-snug">{event.title}</p>
+          <div className="flex items-center gap-2 flex-wrap mb-0.5">
+            <p className="font-bold text-sm leading-snug">{event.title}</p>
+            {!isPast && !isToday && (
+              <span className="shrink-0 text-[10px] font-bold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full">
+                قادم
+              </span>
+            )}
+            {isToday && (
+              <span className="shrink-0 text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                اليوم
+              </span>
+            )}
+          </div>
           <p className={`text-[11px] mt-0.5 ${isPast ? "text-text-muted" : "text-amber-500 font-medium"}`}>
             {formatted}
           </p>
@@ -205,16 +218,24 @@ function EventCard({
             </p>
           )}
         </div>
-        <button
-          onClick={handleDelete}
-          className={`shrink-0 text-[11px] px-2.5 py-1 rounded-lg font-bold transition-colors ${
-            confirming
-              ? "bg-red-500 text-white"
-              : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
-          }`}
-        >
-          {confirming ? "تأكيد؟" : "حذف"}
-        </button>
+        <div className="shrink-0 flex flex-col gap-1 items-end">
+          <button
+            onClick={() => onEdit(event)}
+            className="text-[11px] px-2.5 py-1 rounded-lg font-bold transition-colors text-text-muted hover:text-primary hover:bg-primary/10"
+          >
+            تعديل
+          </button>
+          <button
+            onClick={handleDelete}
+            className={`text-[11px] px-2.5 py-1 rounded-lg font-bold transition-colors ${
+              confirming
+                ? "bg-red-500 text-white"
+                : "text-text-muted hover:text-red-400 hover:bg-red-400/10"
+            }`}
+          >
+            {confirming ? "تأكيد؟" : "حذف"}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -231,6 +252,7 @@ export default function PersonDetailPage() {
   const [person, setPerson] = useState<Person | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAddEvent, setShowAddEvent] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<PersonEvent | null>(null);
   const [eventTab, setEventTab] = useState<"upcoming" | "past">("upcoming");
 
   useEffect(() => { loadSettings(); }, [loadSettings]);
@@ -277,10 +299,14 @@ export default function PersonDetailPage() {
 
   return (
     <AppShell>
-      {showAddEvent && (
-        <AddEventModal
+      {(showAddEvent || editingEvent) && (
+        <EventFormModal
           personId={person.id}
-          onClose={() => setShowAddEvent(false)}
+          initialData={editingEvent || undefined}
+          onClose={() => {
+            setShowAddEvent(false);
+            setEditingEvent(null);
+          }}
         />
       )}
 
@@ -417,21 +443,26 @@ export default function PersonDetailPage() {
           ) : (
             <div className="space-y-2">
               {displayedEvents.map((event) => (
-                <EventCard key={event.id} event={event} onDelete={removeEvent} />
+                <EventCard 
+                  key={event.id} 
+                  event={event} 
+                  onEdit={setEditingEvent}
+                  onDelete={removeEvent} 
+                />
               ))}
             </div>
           )}
         </div>
 
         {/* Metadata */}
-        <div className="pt-4 border-t border-border flex justify-between items-center px-1 pb-4">
+        {/* <div className="pt-4 border-t border-border flex justify-between items-center px-1 pb-4">
           <div className="text-[10px] text-text-muted">
             تاريخ الإضافة: {new Date(person.createdAt).toLocaleDateString("ar-EG")}
           </div>
           <div className="text-[10px] text-text-muted">
             آخر تحديث: {new Date(person.updatedAt).toLocaleDateString("ar-EG")}
           </div>
-        </div>
+        </div> */}
       </div>
     </AppShell>
   );

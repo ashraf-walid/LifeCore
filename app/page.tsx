@@ -5,18 +5,21 @@ import AppShell from "@/components/layout/AppShell";
 import { usePeopleStore } from "@/features/people/store/people.store";
 import { useSettingsStore } from "@/features/settings/store/settings.store";
 import { usePeopleEventsStore } from "@/features/people/store/people-events.store";
+import { useMissionsStore } from "@/features/missions/store/missions.store";
 import Link from "next/link";
 
 export default function HomePage() {
   const { people, loadPeople } = usePeopleStore();
   const { settings, loadSettings } = useSettingsStore();
   const { upcomingEvents, loadUpcomingEvents } = usePeopleEventsStore();
+  const { missions, loadMissions } = useMissionsStore();
 
   useEffect(() => {
     loadPeople();
     loadSettings();
-    loadUpcomingEvents(settings.birthdayReminderDays);
-  }, [loadPeople, loadSettings, loadUpcomingEvents, settings.birthdayReminderDays]);
+    loadMissions();
+    loadUpcomingEvents(settings.eventReminderDays);
+  }, [loadPeople, loadSettings, loadMissions, loadUpcomingEvents, settings.eventReminderDays]);
 
   const upcomingBirthdays = people
     .filter((p) => p.birthDate)
@@ -166,10 +169,41 @@ export default function HomePage() {
 
         {/* Insights */}
         <div className="bg-surface border border-border p-4 rounded-2xl">
-          <h2 className="font-semibold mb-2">💡 تلميحات</h2>
-          <p className="text-sm text-text-muted">
-            ستظهر هنا اقتراحات ذكية لاحقًا
-          </p>
+          <h2 className="font-semibold mb-2">💡 تلميحات ذكية</h2>
+          {(() => {
+            // Find an uncompleted mission older than 3 days
+            const now = Date.now();
+            const oldMissions = missions
+              .filter((m) => !m.completedAt)
+              .map((m) => ({
+                ...m,
+                daysOld: Math.floor((now - m.createdAt) / (1000 * 60 * 60 * 24)),
+              }))
+              .filter((m) => m.daysOld >= 1)
+              .sort((a, b) => b.daysOld - a.daysOld); // oldest first
+
+            const oldest = oldMissions[0];
+
+            if (oldest) {
+              return (
+                <div className="space-y-2">
+                  <p className="text-sm text-text-muted leading-relaxed">
+                    لقد قمت بإنشاء مهمة <strong className="text-text">"{oldest.title}"</strong> منذ{" "}
+                    <span className="text-primary font-bold">{oldest.daysOld} أيام</span> ولم تنجزها بعد.
+                  </p>
+                  <Link href="/missions" className="inline-block mt-1 text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-lg active:scale-95 transition-transform">
+                    إدارة المهام ←
+                  </Link>
+                </div>
+              );
+            }
+
+            return (
+              <p className="text-sm text-text-muted">
+                ليس لديك مهام متأخرة! استمر في تنظيم يومك 🚀
+              </p>
+            );
+          })()}
         </div>
       </div>
     </AppShell>

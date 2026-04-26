@@ -28,6 +28,25 @@ export async function createPersonEvent(
   return event;
 }
 
+export async function updatePersonEvent(
+  id: string,
+  updates: Partial<Omit<PersonEvent, "id" | "personId" | "createdAt">>
+): Promise<PersonEvent | null> {
+  const db = await dbPromise;
+  if (!db) return null;
+  const existing = await db.get(STORE, id);
+  if (!existing) return null;
+
+  const updated: PersonEvent = {
+    ...existing,
+    ...updates,
+    updatedAt: Date.now(),
+  };
+
+  await db.put(STORE, updated);
+  return updated;
+}
+
 export async function getPersonEvents(personId: string): Promise<PersonEvent[]> {
   const db = await dbPromise;
   if (!db) return [];

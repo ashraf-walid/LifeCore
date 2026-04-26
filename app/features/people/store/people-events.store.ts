@@ -7,6 +7,7 @@ import {
   getPersonEvents,
   deletePersonEvent,
   getUpcomingPersonEvents,
+  updatePersonEvent,
 } from "../db/people-events.repo";
 
 interface PeopleEventsState {
@@ -20,6 +21,10 @@ interface PeopleEventsState {
     date: string,
     description?: string,
     icon?: string,
+  ) => Promise<void>;
+  updateEvent: (
+    id: string,
+    updates: Partial<Omit<PersonEvent, "id" | "personId" | "createdAt">>
   ) => Promise<void>;
   removeEvent: (id: string) => Promise<void>;
 }
@@ -52,5 +57,16 @@ export const usePeopleEventsStore = create<PeopleEventsState>((set) => ({
     set((state) => ({
       events: state.events.filter((e) => e.id !== id),
     }));
+  },
+
+  updateEvent: async (id, updates) => {
+    const updated = await updatePersonEvent(id, updates);
+    if (updated) {
+      set((state) => ({
+        events: state.events
+          .map((e) => (e.id === id ? updated : e))
+          .sort((a, b) => (b.date > a.date ? 1 : -1)),
+      }));
+    }
   },
 }));

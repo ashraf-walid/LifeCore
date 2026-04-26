@@ -7,6 +7,7 @@ export interface CategoryInfo {
 
 export interface AppSettings {
   birthdayReminderDays: number;
+  eventReminderDays: number;
   relationsMap: Record<string, CategoryInfo>;
   linkCategoriesMap: Record<string, CategoryInfo>;
 }
@@ -30,6 +31,7 @@ export const DEFAULT_LINK_CATEGORIES: Record<string, CategoryInfo> = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   birthdayReminderDays: 30,
+  eventReminderDays: 30,
   relationsMap: DEFAULT_RELATIONS,
   linkCategoriesMap: DEFAULT_LINK_CATEGORIES,
 };

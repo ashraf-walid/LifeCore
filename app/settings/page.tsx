@@ -428,26 +428,52 @@ function RemindersSection() {
 
   return (
     <Section title="التذكيرات">
-      <div className="px-4 py-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-medium">نطاق التذكير بأعياد الميلاد</p>
-          <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg">
-            {settings.birthdayReminderDays} يوم
-          </span>
+      <div className="px-4 py-4 space-y-6">
+        {/* Birthday Reminders */}
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">نطاق التذكير بأعياد الميلاد</p>
+            <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg">
+              {settings.birthdayReminderDays} يوم
+            </span>
+          </div>
+          <input
+            type="range"
+            min="1"
+            max="365"
+            value={settings.birthdayReminderDays || 30}
+            onChange={(e) =>
+              updateSetting("birthdayReminderDays", parseInt(e.target.value))
+            }
+            className="w-full h-1.5 bg-border rounded-lg appearance-none cursor-pointer accent-primary"
+          />
+          <p className="text-[10px] text-text-muted leading-relaxed">
+            سيتم عرض أعياد ميلاد الأشخاص في الصفحة الرئيسية إذا كانت خلال هذه الفترة.
+          </p>
         </div>
-        <input
-          type="range"
-          min="1"
-          max="365"
-          value={settings.birthdayReminderDays}
-          onChange={(e) =>
-            updateSetting("birthdayReminderDays", parseInt(e.target.value))
-          }
-          className="w-full h-1.5 bg-border rounded-lg appearance-none cursor-pointer accent-primary"
-        />
-        <p className="text-[10px] text-text-muted leading-relaxed">
-          سيتم عرض أعياد ميلاد الأشخاص في الصفحة الرئيسية إذا كانت خلال هذه الفترة.
-        </p>
+
+        {/* Event Reminders */}
+        <div className="space-y-4 pt-4 border-t border-border/50">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">نطاق التذكير بالأحداث القادمة</p>
+            <span className="text-xs font-bold text-amber-500 bg-amber-500/10 px-2 py-1 rounded-lg">
+              {settings.eventReminderDays || 30} يوم
+            </span>
+          </div>
+          <input
+            type="range"
+            min="1"
+            max="365"
+            value={settings.eventReminderDays || 30}
+            onChange={(e) =>
+              updateSetting("eventReminderDays", parseInt(e.target.value))
+            }
+            className="w-full h-1.5 bg-border rounded-lg appearance-none cursor-pointer accent-amber-500"
+          />
+          <p className="text-[10px] text-text-muted leading-relaxed">
+            سيتم عرض المواعيد والأحداث القادمة المتعلقة بالأشخاص إذا كانت خلال هذه الفترة.
+          </p>
+        </div>
       </div>
     </Section>
   );
@@ -688,7 +714,7 @@ export default function SettingsPage() {
           />
           <Row
             label="إصدار التطبيق"
-            right={<span className="text-xs text-text-muted">1.0.1</span>}
+            right={<span className="text-xs text-text-muted">1.0.3</span>}
           />
           <Row
             label="الخصوصية والأمان"
