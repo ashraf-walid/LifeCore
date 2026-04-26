@@ -2,7 +2,7 @@
 
 import { DBSchema } from "idb";
 import { Note } from "@/features/notes/types";
-import { Person } from "@/features/people/types";
+import { Person, PersonEvent } from "@/features/people/types";
 import { Link } from "@/features/links/types";
 import { Mission } from "@/features/missions/types";
 
@@ -47,5 +47,14 @@ export interface LifeCoreDB extends DBSchema {
   settings: {
     key: string;
     value: { key: string; value: any };
+  };
+  person_events: {
+    key: string;
+    value: PersonEvent;
+    indexes: {
+      personId: string;
+      date: string;
+      createdAt: number;
+    };
   };
 }

@@ -4,16 +4,19 @@ import { useEffect } from "react";
 import AppShell from "@/components/layout/AppShell";
 import { usePeopleStore } from "@/features/people/store/people.store";
 import { useSettingsStore } from "@/features/settings/store/settings.store";
+import { usePeopleEventsStore } from "@/features/people/store/people-events.store";
 import Link from "next/link";
 
 export default function HomePage() {
   const { people, loadPeople } = usePeopleStore();
   const { settings, loadSettings } = useSettingsStore();
+  const { upcomingEvents, loadUpcomingEvents } = usePeopleEventsStore();
 
   useEffect(() => {
     loadPeople();
     loadSettings();
-  }, [loadPeople, loadSettings]);
+    loadUpcomingEvents(settings.birthdayReminderDays);
+  }, [loadPeople, loadSettings, loadUpcomingEvents, settings.birthdayReminderDays]);
 
   const upcomingBirthdays = people
     .filter((p) => p.birthDate)
@@ -43,6 +46,45 @@ export default function HomePage() {
             })}
           </p>
         </div>
+
+        {/* Upcoming Person Events */}
+        {upcomingEvents.length > 0 && (
+          <div className="bg-amber-500/5 border border-amber-400/30 p-4 rounded-2xl">
+            <h2 className="font-semibold mb-3 flex items-center gap-2">
+              <span>📌</span>
+              <span>مواعيد قادمة</span>
+            </h2>
+            <div className="space-y-2">
+              {upcomingEvents.map((event) => {
+                const daysDiff = Math.ceil(
+                  (new Date(event.date + "T00:00:00").getTime() - new Date().setHours(0,0,0,0)) / 86400000
+                );
+                return (
+                  <Link
+                    key={event.id}
+                    href={`/people/${event.personId}`}
+                    className="flex items-center justify-between bg-surface border border-border/50 p-3 rounded-xl active:scale-[0.98] transition-transform"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-lg">{event.icon || "📋"}</span>
+                      <div>
+                        <p className="text-sm font-bold">{event.title}</p>
+                        <p className="text-[11px] text-text-muted">
+                          {new Date(event.date + "T00:00:00").toLocaleDateString("ar-EG", {
+                            day: "numeric", month: "short"
+                          })}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-[10px] font-bold text-amber-500">
+                      {daysDiff === 0 ? "اليوم 📌" : daysDiff === 1 ? "غداً" : `بعد ${daysDiff} يوم`}
+                    </p>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Birthdays Section */}
         {upcomingBirthdays.length > 0 && (

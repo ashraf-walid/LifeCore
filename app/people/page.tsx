@@ -274,7 +274,7 @@ function PersonForm({
             type="tel"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="01234..."
+            placeholder=""
             dir="ltr"
             className="w-full bg-bg border border-border rounded-xl p-3 text-sm outline-none focus:border-primary text-start"
           />
@@ -420,7 +420,7 @@ export default function PeoplePage() {
 
         {/* Modal for Adding/Editing */}
         {(isAdding || editingPerson) && (
-          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px] animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 backdrop-blur-[2px] animate-in fade-in duration-200">
             <div className="w-full max-w-md animate-in zoom-in-95 duration-300">
               <PersonForm
                 initialData={editingPerson || undefined}

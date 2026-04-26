@@ -688,7 +688,7 @@ export default function SettingsPage() {
           />
           <Row
             label="إصدار التطبيق"
-            right={<span className="text-xs text-text-muted">1.0.0</span>}
+            right={<span className="text-xs text-text-muted">1.0.1</span>}
           />
           <Row
             label="الخصوصية والأمان"

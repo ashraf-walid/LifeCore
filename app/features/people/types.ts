@@ -13,3 +13,14 @@ export interface Person {
   createdAt: number;
   updatedAt: number;
 }
+
+export interface PersonEvent {
+  id: string;
+  personId: string;
+  title: string;
+  description?: string;
+  date: string;       // ISO date string "YYYY-MM-DD"
+  icon?: string;      // emoji icon
+  createdAt: number;
+  updatedAt: number;
+}
