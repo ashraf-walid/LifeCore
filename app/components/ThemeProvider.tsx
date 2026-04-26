@@ -7,6 +7,7 @@ import {
   useState,
   useCallback,
 } from "react";
+import { usePathname } from "next/navigation";
 
 // ─────────────────────────────────────────────
 // Types
@@ -127,6 +128,8 @@ export default function ThemeProvider({
 }: {
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+
   /**
    * Lazy initialiser runs once on the client.
    * Reads localStorage (or falls back to 'system') so the correct preference
@@ -149,6 +152,14 @@ export default function ThemeProvider({
     applyTheme(resolveTheme(preference));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // intentionally once — state is already correct from lazy init
+
+  /**
+   * Sync theme color on route changes because Next.js App Router navigation 
+   * resets the meta tag to the default defined in layout.tsx's viewport export.
+   */
+  useEffect(() => {
+    syncThemeColor(theme);
+  }, [pathname, theme]);
 
   /**
    * Public API — change the stored preference.

@@ -1,11 +1,12 @@
 // features/links/types.ts
 
 export type LinkCategory =
-  | "article"
   | "video"
+  | "social"
   | "tool"
   | "reference"
-  | "social"
+  | "project"
+  | "general"
   | "other";
 
 export interface Link {

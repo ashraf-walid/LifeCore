@@ -11,12 +11,13 @@ import SearchBar from "@/components/ui/SearchBar";
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const CATEGORIES_MAP: Record<LinkCategory, { label: string; icon: string }> = {
-  article:   { label: "مقال",     icon: "📄" },
-  video:     { label: "فيديو",    icon: "🎬" },
-  tool:      { label: "أداة",     icon: "🔧" },
-  reference: { label: "مرجع",     icon: "📚" },
-  social:    { label: "تواصل",    icon: "🌐" },
-  other:     { label: "أخرى",     icon: "🔗" },
+  video:     { label: "فيديو/قناة",   icon: "🎬" }, 
+  social:    { label: "تواصل/مجتمع", icon: "🌐" }, 
+  tool:      { label: "أداة تقنية",   icon: "🔧" }, 
+  reference: { label: "مرجع/تعليم",   icon: "📚" }, 
+  project:   { label: "مشروعي",      icon: "🚀" }, 
+  general:   { label: "موقع عام",     icon: "🔗" },
+  other:     { label: "أخرى",        icon: "✨" },
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -236,8 +237,7 @@ interface AddLinkFormProps {
   ) => Promise<void>;
 }
 
-function AddLinkForm({ onAdd }: AddLinkFormProps) {
-  const [isOpen, setIsOpen] = useState(false);
+function AddLinkForm({ onAdd, onCancel }: AddLinkFormProps & { onCancel: () => void }) {
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<LinkCategory>("other");
@@ -247,19 +247,11 @@ function AddLinkForm({ onAdd }: AddLinkFormProps) {
 
   const canSave = url.trim().length > 0 && title.trim().length > 0;
 
-  const handleOpen = () => {
-    setIsOpen(true);
+  useEffect(() => {
     // Focus URL input after animation
-    setTimeout(() => urlRef.current?.focus(), 50);
-  };
-
-  const handleClose = () => {
-    setIsOpen(false);
-    setUrl("");
-    setTitle("");
-    setCategory("other");
-    setDescription("");
-  };
+    const timer = setTimeout(() => urlRef.current?.focus(), 150);
+    return () => clearTimeout(timer);
+  }, []);
 
   const handleSave = async () => {
     if (!canSave || saving) return;
@@ -271,7 +263,7 @@ function AddLinkForm({ onAdd }: AddLinkFormProps) {
         category,
         description.trim() || undefined,
       );
-      handleClose();
+      onCancel();
     } finally {
       setSaving(false);
     }
@@ -279,25 +271,18 @@ function AddLinkForm({ onAdd }: AddLinkFormProps) {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleSave();
-    if (e.key === "Escape") handleClose();
+    if (e.key === "Escape") onCancel();
   };
-
-  if (!isOpen) {
-    return (
-      <button
-        onClick={handleOpen}
-        className="w-full py-4 rounded-2xl border-2 border-dashed border-border text-text-muted hover:border-primary/50 hover:text-primary transition-all font-medium"
-      >
-        ➕ إضافة رابط جديد
-      </button>
-    );
-  }
 
   return (
     <div
-      className="bg-surface border border-border rounded-2xl p-4 space-y-4"
+      className="bg-surface border border-border rounded-2xl p-4 space-y-4 shadow-xl"
       onKeyDown={handleKeyDown}
     >
+      <div className="flex items-center justify-between border-b border-border pb-2 mb-1">
+        <h3 className="font-bold text-sm">إضافة رابط جديد</h3>
+      </div>
+
       {/* URL */}
       <div className="space-y-1.5">
         <label className="text-xs font-bold text-text-muted px-1">
@@ -382,7 +367,7 @@ function AddLinkForm({ onAdd }: AddLinkFormProps) {
           {saving ? "جارٍ الحفظ..." : "حفظ الرابط"}
         </button>
         <button
-          onClick={handleClose}
+          onClick={onCancel}
           className="px-5 bg-border text-text-muted py-3 rounded-xl text-sm font-semibold transition-colors hover:text-text"
         >
           إلغاء
@@ -445,6 +430,7 @@ function FilterBar({ active, onChange, counts }: FilterBarProps) {
 
 export default function LinksPage() {
   const { links, loadLinks, addLink, removeLink } = useLinksStore();
+  const [isAdding, setIsAdding] = useState(false);
   const [filter, setFilter] = useState<LinkCategory | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -476,17 +462,36 @@ export default function LinksPage() {
     <AppShell>
       <div className="p-4 space-y-4 max-w-lg mx-auto">
         {/* Page header */}
-        <div className="pt-1">
-          <h1 className="text-xl font-bold">الروابط</h1>
-          {links.length > 0 && (
-            <p className="text-sm text-text-muted mt-0.5">
-              {links.length} {links.length === 1 ? "رابط" : "روابط"}
-            </p>
+        <div className="pt-1 flex items-center justify-between">
+          <div>
+            <h1 className="text-xl font-bold">الروابط</h1>
+            {links.length > 0 && (
+              <p className="text-sm text-text-muted mt-0.5">
+                {links.length} {links.length === 1 ? "رابط" : "روابط"}
+              </p>
+            )}
+          </div>
+          {!isAdding && (
+            <button
+              onClick={() => setIsAdding(true)}
+              className="bg-primary/10 text-primary px-4 py-2 rounded-xl text-sm font-bold active:scale-95 transition-transform"
+            >
+              ➕ إضافة
+            </button>
           )}
         </div>
 
-        {/* Add form */}
-        <AddLinkForm onAdd={addLink} />
+        {/* Modal for Adding */}
+        {isAdding && (
+          <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+            <div className="w-full max-w-md animate-in slide-in-from-bottom-4 duration-300">
+              <AddLinkForm
+                onAdd={addLink}
+                onCancel={() => setIsAdding(false)}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Search Bar */}
         {links.length > 0 && (

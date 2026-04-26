@@ -427,7 +427,7 @@ export default function PeoplePage() {
 
         {/* Modal for Adding/Editing */}
         {(isAdding || editingPerson) && (
-          <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
             <div className="w-full max-w-md animate-in slide-in-from-bottom-4 duration-300">
               <PersonForm
                 initialData={editingPerson || undefined}
