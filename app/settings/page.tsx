@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useSyncExternalStore, useState, useEffect, useRef } from "react";
+import { useSyncExternalStore, useState, useEffect, useRef, useCallback } from "react";
 import { useTheme } from "@/components/ThemeProvider";
 import type { ThemePreference } from "@/components/ThemeProvider";
 import AppShell from "@/components/layout/AppShell";
@@ -654,6 +654,70 @@ function BackupSection() {
   );
 }
 
+// ─── Notifications ──────────────────────────────────────────────────────────
+
+function NotificationsRow() {
+  const [isSubscribed, setIsSubscribed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const isMounted = useIsMounted();
+
+  // Check current subscription status on mount
+  const refresh = useCallback(async () => {
+    const { checkSubscription } = await import("@/lib/enableNotifications");
+    const active = await checkSubscription();
+    setIsSubscribed(active);
+  }, []);
+
+  useEffect(() => {
+    if (isMounted) refresh();
+  }, [isMounted, refresh]);
+
+  if (!isMounted) return null;
+
+  const handleToggle = async () => {
+    setLoading(true);
+    try {
+      if (isSubscribed) {
+        const { disableNotifications } = await import("@/lib/enableNotifications");
+        await disableNotifications();
+      } else {
+        const { enableNotifications } = await import("@/lib/enableNotifications");
+        await enableNotifications();
+      }
+      await refresh();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Row
+      label={isSubscribed ? "🔔 الإشعارات مفعّلة" : "🔕 الإشعارات معطّلة"}
+      sublabel={
+        isSubscribed
+          ? "ستصلك التذكيرات والتنبيهات حتى وأنت خارج التطبيق"
+          : "فعّل الإشعارات لتلقّي التذكيرات والتنبيهات"
+      }
+      onClick={loading ? undefined : handleToggle}
+      right={
+        loading ? (
+          <span className="w-4 h-4 rounded-full border-2 border-text-muted/30 border-t-text-muted animate-spin block" />
+        ) : (
+          <span
+            className={`text-xs font-bold px-3 py-1.5 rounded-full transition-colors ${
+              isSubscribed
+                ? "bg-green-500/10 text-green-500"
+                : "bg-primary/10 text-primary"
+            }`}
+          >
+            {isSubscribed ? "إلغاء" : "تفعيل"}
+          </span>
+        )
+      }
+    />
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
@@ -695,15 +759,7 @@ export default function SettingsPage() {
 
         {/* ── Notifications ── */}
         <Section title="الإشعارات">
-          <Row
-            label="الإشعارات الفورية"
-            sublabel="قريبًا — ستُستخدم للتذكيرات والمهام"
-            right={
-              <span className="text-xs font-medium bg-border text-text-muted px-2.5 py-1 rounded-full">
-                قريبًا
-              </span>
-            }
-          />
+          <NotificationsRow />
         </Section>
 
         {/* ── About ── */}
