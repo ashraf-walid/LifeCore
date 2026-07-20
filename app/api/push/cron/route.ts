@@ -12,13 +12,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import webpush from "web-push";
 
-// Warm up webpush config
-webpush.setVapidDetails(
-  "mailto:ashrafelgezery2014@gmail.com",
-  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
-  process.env.VAPID_PRIVATE_KEY!
-);
-
 export async function GET(req: NextRequest) {
   return handleCron();
 }
@@ -29,6 +22,18 @@ export async function POST(req: NextRequest) {
 
 async function handleCron() {
   try {
+    const isMock = process.env.NEXT_PUBLIC_SUPABASE_URL?.includes("placeholder-url-for-build") || !process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (isMock) {
+      return NextResponse.json({ success: true, message: "Mock config placeholder active. Build bypass." });
+    }
+
+    // Warm up webpush config dynamically at runtime
+    webpush.setVapidDetails(
+      "mailto:ashrafelgezery2014@gmail.com",
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
+      process.env.VAPID_PRIVATE_KEY!
+    );
+
     const nowStr = new Date().toISOString();
 
     // 1. Fetch pending reminders whose trigger time has passed

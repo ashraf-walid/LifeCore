@@ -28,6 +28,11 @@ function getNotifyDateTime(dateStr: string): string {
 }
 
 export async function syncRemindersToSupabase(): Promise<void> {
+  // Prevent sync attempts if Supabase configuration is not active (placeholder values during build)
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL?.includes("placeholder-url-for-build") || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
+    return;
+  }
+
   const clientId = getOrCreateClientId();
 
   // 1. Fetch check subscription status

@@ -6,12 +6,12 @@
 
 import { createClient } from "@supabase/supabase-js";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-const supabaseServiceKey = process.env.NEXT_SECRET_SUPABASE_PUBLISHABLE_KEY;
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder-url-for-build.supabase.co";
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "placeholder-anon-key";
+const supabaseServiceKey = process.env.NEXT_SECRET_SUPABASE_PUBLISHABLE_KEY || "placeholder-service-key";
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error("Supabase config variables are missing from environment.");
+if (!process.env.NEXT_PUBLIC_SUPABASE_URL && typeof window !== "undefined") {
+  console.warn("Supabase URL variable is missing from environment. It falls back to target placeholder.");
 }
 
 // Client for Browser/Client-side calls (safe, uses RLS)
@@ -20,7 +20,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 // Client for Server-side database actions (bypasses RLS utilizing service/secret key)
 export const supabaseAdmin = createClient(
   supabaseUrl,
-  supabaseServiceKey || supabaseAnonKey // fallbags to anon if secret not defined
+  supabaseServiceKey || supabaseAnonKey // fallbacks to anon if secret not defined
 );
 
 /**
