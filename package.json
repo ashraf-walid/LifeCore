@@ -11,6 +11,8 @@
   "dependencies": {
     "@apideck/better-ajv-errors": "^0.3.7",
     "@ducanh2912/next-pwa": "^10.2.9",
+    "@supabase/ssr": "^0.12.3",
+    "@supabase/supabase-js": "^2.110.7",
     "idb": "^8.0.3",
     "next": "16.2.4",
     "react": "19.2.4",

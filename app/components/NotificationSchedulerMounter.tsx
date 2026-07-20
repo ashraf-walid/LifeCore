@@ -19,6 +19,12 @@ export default function NotificationSchedulerMounter() {
           "@/lib/notificationScheduler"
         );
         await runNotificationScheduler();
+
+        // Sync local reminders to Supabase for offline/closed-app notifications
+        const { syncRemindersToSupabase } = await import(
+          "@/lib/supabaseReminders"
+        );
+        await syncRemindersToSupabase();
       } catch (err) {
         console.warn("NotificationSchedulerMounter:", err);
       }

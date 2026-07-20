@@ -1,0 +1,131 @@
+// app/api/push/cron/route.ts
+// ─────────────────────────────────────────────────────────────────────────────
+// Serverless Cron Job endpoint.
+// Designed to run periodically (e.g. hourly or daily at 09:00 AM) to fire
+// queued offline push notifications.
+//
+// Recommended scheduler services: cron-job.org / Vercel Cron / GitHub Actions.
+// Secure it using authorization headers if needed.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase";
+import webpush from "web-push";
+
+// Warm up webpush config
+webpush.setVapidDetails(
+  "mailto:ashrafelgezery2014@gmail.com",
+  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
+  process.env.VAPID_PRIVATE_KEY!
+);
+
+export async function GET(req: NextRequest) {
+  return handleCron();
+}
+
+export async function POST(req: NextRequest) {
+  return handleCron();
+}
+
+async function handleCron() {
+  try {
+    const nowStr = new Date().toISOString();
+
+    // 1. Fetch pending reminders whose trigger time has passed
+    const { data: reminders, error: reminderErr } = await supabaseAdmin
+      .from("scheduled_reminders")
+      .select("*")
+      .eq("is_sent", false)
+      .lte("notify_at", nowStr);
+
+    if (reminderErr) {
+      throw new Error(`Failed to fetch scheduled reminders: ${reminderErr.message}`);
+    }
+
+    if (!reminders || reminders.length === 0) {
+      return NextResponse.json({ success: true, message: "No notifications due." });
+    }
+
+    // 2. Group reminders by client_id to fetch subscriptions efficiently
+    const clientIds = Array.from(new Set(reminders.map((r) => r.client_id)));
+
+    // 3. Fetch push subscriptions for all target clients
+    const { data: subscriptions, error: subErr } = await supabaseAdmin
+      .from("push_subscriptions")
+      .select("*")
+      .in("client_id", clientIds);
+
+    if (subErr) {
+      throw new Error(`Failed to fetch subscriptions: ${subErr.message}`);
+    }
+
+    // Create a lookup map client_id -> subscriptions
+    const subMap: Record<string, any[]> = {};
+    subscriptions?.forEach((sub) => {
+      if (!subMap[sub.client_id]) subMap[sub.client_id] = [];
+      subMap[sub.client_id].push(sub);
+    });
+
+    let sentCount = 0;
+    const sentReminderIds: string[] = [];
+
+    // 4. Send web push notifications
+    for (const reminder of reminders) {
+      const clientSubs = subMap[reminder.client_id] || [];
+      if (clientSubs.length === 0) {
+        // No active subscriptions for this client, skip and mark as processed to clean database
+        sentReminderIds.push(reminder.id);
+        continue;
+      }
+
+      const payload = JSON.stringify({
+        title: reminder.title,
+        body: reminder.body,
+        url: reminder.url || "/",
+        icon: "/icons/icon-192x192.png",
+        badge: "/icons/icon-192x192.png",
+      });
+
+      // Send to all registered devices of this client
+      const sendPromises = clientSubs.map(async (clientSub) => {
+        try {
+          await webpush.sendNotification(clientSub.subscription, payload);
+          sentCount++;
+        } catch (err: any) {
+          // If subscription is expired/invalid (404/410), delete it from database
+          if (err.statusCode === 410 || err.statusCode === 404) {
+            await supabaseAdmin
+              .from("push_subscriptions")
+              .delete()
+              .eq("id", clientSub.id);
+          }
+          console.warn(`Failed sending to sub ${clientSub.id}:`, err.message || err);
+        }
+      });
+
+      await Promise.all(sendPromises);
+      sentReminderIds.push(reminder.id);
+    }
+
+    // 5. Update sent status in database
+    if (sentReminderIds.length > 0) {
+      const { error: updateErr } = await supabaseAdmin
+        .from("scheduled_reminders")
+        .update({ is_sent: true, sent_at: nowStr })
+        .in("id", sentReminderIds);
+
+      if (updateErr) {
+        console.warn("Failed updating sent reminders in Supabase:", updateErr.message);
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: `Processed ${reminders.length} reminders. Sent ${sentCount} notifications.`,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("Cron handler error:", err);
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}

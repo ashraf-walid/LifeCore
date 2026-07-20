@@ -1,0 +1,250 @@
+// app/lib/supabaseReminders.ts
+// ─────────────────────────────────────────────────────────────────────────────
+// Generates and synchronizes upcoming reminders to Supabase.
+// This allows the server-side cron job to trigger push notifications even
+// when the app is completely closed.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { supabase, getOrCreateClientId } from "./supabase";
+
+interface ScheduledReminderUpsert {
+  id: string; // generated uniquely per reminder target and trigger day
+  client_id: string;
+  target_id: string;
+  type: "birthday" | "event" | "mission";
+  title: string;
+  body: string;
+  notify_at: string; // ISO timestamp
+  url: string;
+  is_sent?: boolean;
+}
+
+// Helper to construct a notification datetime locally (e.g. 09:00 AM)
+function getNotifyDateTime(dateStr: string): string {
+  // Parse date and set target time to 9:00 AM local time, format to ISO string
+  const d = new Date(dateStr);
+  d.setHours(9, 0, 0, 0);
+  return d.toISOString();
+}
+
+export async function syncRemindersToSupabase(): Promise<void> {
+  const clientId = getOrCreateClientId();
+
+  // 1. Fetch check subscription status
+  const { checkSubscription } = await import("./enableNotifications");
+  const isSubscribed = await checkSubscription();
+  if (!isSubscribed) {
+    // If user has unsubscribed, remove their scheduled reminders from cloud
+    await supabase.from("scheduled_reminders").delete().eq("client_id", clientId);
+    return;
+  }
+
+  // 2. Load configurations and data
+  const { settingsRepo } = await import("@/features/settings/repo/settings.repo");
+  const settings = await settingsRepo.getSettings();
+  const birthdayWindow = settings.birthdayReminderDays ?? 30;
+  const eventWindow = settings.eventReminderDays ?? 30;
+
+  const remindersToUpsert: ScheduledReminderUpsert[] = [];
+
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+
+  // ── A. Process Birthdays ──
+  try {
+    const { getAllPeople } = await import("@/features/people/db/people.repo");
+    const people = await getAllPeople();
+
+    for (const person of people) {
+      if (!person.birthDate) continue;
+
+      const [, mm, dd] = person.birthDate.split("-").map(Number);
+      
+      // Calculate next occurrences of birthday (this year and next year)
+      const currentYear = now.getFullYear();
+      let targetDate = new Date(currentYear, mm - 1, dd);
+      if (targetDate < now) {
+        targetDate.setFullYear(currentYear + 1);
+      }
+
+      // Schedule reminders for: 0 days before, 1 day before, 7 days before
+      const triggerOffsets = [0, 1, 7];
+      for (const offset of triggerOffsets) {
+        if (offset > birthdayWindow) continue;
+
+        const triggerDate = new Date(targetDate.getTime());
+        triggerDate.setDate(triggerDate.getDate() - offset);
+
+        // Don't schedule if trigger day is already in the past
+        if (triggerDate < now) continue;
+
+        const dateKeyStr = triggerDate.toISOString().slice(0, 10);
+        const notifyAt = getNotifyDateTime(dateKeyStr);
+
+        let title = "";
+        let body = "";
+
+        if (offset === 0) {
+          title = `🎂 عيد ميلاد ${person.name} اليوم!`;
+          body = "لا تنسَ تهنئته/تهنئتها 🎉";
+        } else if (offset === 1) {
+          title = `🎂 عيد ميلاد ${person.name} غداً!`;
+          body = "تذكّر أن تحضّر تهنئتك مسبقاً.";
+        } else {
+          title = `🎂 تذكير بعيد ميلاد ${person.name}`;
+          body = `موعد عيد ميلاده/ها خلال ${offset} أيام.`;
+        }
+
+        const id = `birthday-${person.id}-${offset}-${targetDate.getFullYear()}`;
+        remindersToUpsert.push({
+          id,
+          client_id: clientId,
+          target_id: person.id,
+          type: "birthday",
+          title,
+          body,
+          notify_at: notifyAt,
+          url: `/people/${person.id}`,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("syncRemindersToSupabase: birthday processing failed", err);
+  }
+
+  // ── B. Process Person Events ──
+  try {
+    const { getUpcomingPersonEvents } = await import(
+      "@/features/people/db/people-events.repo"
+    );
+    const { getAllPeople } = await import("@/features/people/db/people.repo");
+
+    const people = await getAllPeople();
+    const nameMap: Record<string, string> = {};
+    for (const p of people) nameMap[p.id] = p.name;
+
+    const events = await getUpcomingPersonEvents(eventWindow);
+
+    for (const ev of events) {
+      const triggerDate = new Date(ev.date);
+      triggerDate.setHours(0,0,0,0);
+      if (triggerDate < now) continue;
+
+      const notifyAt = getNotifyDateTime(ev.date);
+      const personName = nameMap[ev.personId] ?? "";
+
+      const id = `event-${ev.id}`;
+      remindersToUpsert.push({
+        id,
+        client_id: clientId,
+        target_id: ev.personId,
+        type: "event",
+        title: `${ev.icon ?? "📅"} ${ev.title}`,
+        body: personName ? `حدث قادم يتعلق بـ ${personName}` : "حدث قادم اليوم!",
+        notify_at: notifyAt,
+        url: `/people/${ev.personId}`,
+      });
+    }
+  } catch (err) {
+    console.warn("syncRemindersToSupabase: event processing failed", err);
+  }
+
+  // ── C. Process Missions ──
+  try {
+    const { getAllMissions } = await import(
+      "@/features/missions/db/missions.repo"
+    );
+    const missions = await getAllMissions();
+
+    for (const mission of missions) {
+      if (mission.completedAt || !mission.dueDate) {
+        // If completed or deleted, delete in Supabase later via clean up
+        continue;
+      }
+
+      const deadline = new Date(mission.dueDate);
+      deadline.setHours(0, 0, 0, 0);
+
+      // Warning triggers: 0, 1, 3, 7 days before
+      const triggerOffsets = [0, 1, 3, 7];
+      for (const offset of triggerOffsets) {
+        const triggerDate = new Date(deadline.getTime());
+        triggerDate.setDate(triggerDate.getDate() - offset);
+
+        if (triggerDate < now) continue;
+
+        const dateKeyStr = triggerDate.toISOString().slice(0, 10);
+        const notifyAt = getNotifyDateTime(dateKeyStr);
+
+        let urgency = "";
+        if (offset === 0) urgency = "⚠️ الموعد النهائي اليوم!";
+        else if (offset === 1) urgency = "⏰ الموعد النهائي غداً!";
+        else urgency = `🔔 الموعد النهائي بعد ${offset} أيام`;
+
+        const id = `mission-${mission.id}-${offset}`;
+        remindersToUpsert.push({
+          id,
+          client_id: clientId,
+          target_id: mission.id,
+          type: "mission",
+          title: urgency,
+          body: mission.title,
+          notify_at: notifyAt,
+          url: "/missions",
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("syncRemindersToSupabase: mission processing failed", err);
+  }
+
+  // 3. Write reminders to Supabase
+  if (remindersToUpsert.length === 0) return;
+
+  try {
+    // Break upsert into chunks to avoid large requests
+    const CHUNK_SIZE = 100;
+    for (let i = 0; i < remindersToUpsert.length; i += CHUNK_SIZE) {
+      const chunk = remindersToUpsert.slice(i, i + CHUNK_SIZE);
+      const { error } = await supabase.from("scheduled_reminders").upsert(chunk, {
+        onConflict: "id",
+      });
+      if (error) {
+        console.warn("Error upserting reminders to Supabase:", error.message);
+      }
+    }
+
+    // Clean up old sent or completed mission reminders
+    // Fetch upcoming reminders in Supabase for this client to prune orphaned records
+    const { data: cloudMetadata, error: fetchErr } = await supabase
+      .from("scheduled_reminders")
+      .select("id, target_id, type")
+      .eq("client_id", clientId)
+      .eq("is_sent", false);
+
+    if (fetchErr) return;
+
+    // Prune logic: If a mission was completed or deleted, delete it from cloud
+    const { getAllMissions } = await import(
+      "@/features/missions/db/missions.repo"
+    );
+    const activeMissions = await getAllMissions();
+    const activeMissionIds = new Set(
+      activeMissions.filter((m) => !m.completedAt).map((m) => m.id)
+    );
+
+    const idsToDelete: string[] = [];
+    cloudMetadata?.forEach((item) => {
+      if (item.type === "mission" && !activeMissionIds.has(item.target_id)) {
+        idsToDelete.push(item.id);
+      }
+    });
+
+    if (idsToDelete.length > 0) {
+      await supabase.from("scheduled_reminders").delete().in("id", idsToDelete);
+    }
+
+  } catch (err) {
+    console.warn("syncRemindersToSupabase database sync failure:", err);
+  }
+}
