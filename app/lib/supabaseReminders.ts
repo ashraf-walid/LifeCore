@@ -19,12 +19,13 @@ interface ScheduledReminderUpsert {
   is_sent?: boolean;
 }
 
-// Helper to construct a notification datetime locally (e.g. 09:00 AM)
+// Helper to construct a notification datetime at 9:00 AM of the given date.
+// Parses the date parts directly to avoid UTC-vs-local timezone shift
+// that occurs when using `new Date("YYYY-MM-DD")` (which is UTC midnight).
 function getNotifyDateTime(dateStr: string): string {
-  // Parse date and set target time to 9:00 AM local time, format to ISO string
-  const d = new Date(dateStr);
-  d.setHours(9, 0, 0, 0);
-  return d.toISOString();
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const d = new Date(year, month - 1, day, 9, 0, 0, 0); // local 09:00 AM
+  return d.toISOString(); // converts to UTC correctly based on device timezone
 }
 
 export async function syncRemindersToSupabase(): Promise<void> {
@@ -83,8 +84,19 @@ export async function syncRemindersToSupabase(): Promise<void> {
         // Don't schedule if trigger day is already in the past
         if (triggerDate < now) continue;
 
-        const dateKeyStr = triggerDate.toISOString().slice(0, 10);
-        const notifyAt = getNotifyDateTime(dateKeyStr);
+        // Use LOCAL date parts to avoid UTC midnight shift (critical for UTC+3)
+        const localDateStr = [
+          triggerDate.getFullYear(),
+          String(triggerDate.getMonth() + 1).padStart(2, "0"),
+          String(triggerDate.getDate()).padStart(2, "0"),
+        ].join("-");
+        let notifyAt = getNotifyDateTime(localDateStr);
+        // If already past 9am today, schedule 2 min from now
+        if (new Date(notifyAt) < new Date()) {
+          const soon = new Date();
+          soon.setMinutes(soon.getMinutes() + 2);
+          notifyAt = soon.toISOString();
+        }
 
         let title = "";
         let body = "";
@@ -135,7 +147,19 @@ export async function syncRemindersToSupabase(): Promise<void> {
       triggerDate.setHours(0,0,0,0);
       if (triggerDate < now) continue;
 
-      const notifyAt = getNotifyDateTime(ev.date);
+      // Use LOCAL date parts to avoid UTC midnight shift
+      const localDateStr = [
+        triggerDate.getFullYear(),
+        String(triggerDate.getMonth() + 1).padStart(2, "0"),
+        String(triggerDate.getDate()).padStart(2, "0"),
+      ].join("-");
+      let notifyAt = getNotifyDateTime(localDateStr);
+      // If already past 9am today, schedule 2 min from now
+      if (new Date(notifyAt) < new Date()) {
+        const soon = new Date();
+        soon.setMinutes(soon.getMinutes() + 2);
+        notifyAt = soon.toISOString();
+      }
       const personName = nameMap[ev.personId] ?? "";
 
       const id = `event-${ev.id}`;
@@ -167,8 +191,14 @@ export async function syncRemindersToSupabase(): Promise<void> {
         continue;
       }
 
-      const deadline = new Date(mission.dueDate);
-      deadline.setHours(0, 0, 0, 0);
+      // dueDate is a timestamp (ms). Extract local date parts to avoid UTC shift.
+      const dueTs = new Date(mission.dueDate);
+      const deadline = new Date(
+        dueTs.getFullYear(),
+        dueTs.getMonth(),
+        dueTs.getDate(),
+        0, 0, 0, 0
+      ); // local midnight of due date
 
       // Warning triggers: 0, 1, 3, 7 days before
       const triggerOffsets = [0, 1, 3, 7];
@@ -178,8 +208,22 @@ export async function syncRemindersToSupabase(): Promise<void> {
 
         if (triggerDate < now) continue;
 
-        const dateKeyStr = triggerDate.toISOString().slice(0, 10);
-        const notifyAt = getNotifyDateTime(dateKeyStr);
+        // Extract LOCAL date string to avoid UTC date shift (critical for UTC+3)
+        const localDateStr = [
+          triggerDate.getFullYear(),
+          String(triggerDate.getMonth() + 1).padStart(2, "0"),
+          String(triggerDate.getDate()).padStart(2, "0"),
+        ].join("-");
+
+        let notifyAt = getNotifyDateTime(localDateStr);
+
+        // If the trigger time is already in the past (e.g. offset=0 and it's past 9am),
+        // schedule it 2 minutes from now so the next cron call picks it up immediately.
+        if (new Date(notifyAt) < new Date()) {
+          const soon = new Date();
+          soon.setMinutes(soon.getMinutes() + 2);
+          notifyAt = soon.toISOString();
+        }
 
         let urgency = "";
         if (offset === 0) urgency = "⚠️ الموعد النهائي اليوم!";
