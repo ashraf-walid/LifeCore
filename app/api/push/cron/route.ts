@@ -73,12 +73,14 @@ async function handleCron() {
 
     let sentCount = 0;
     const sentReminderIds: string[] = [];
+    const failedReminderIds: string[] = [];
+    const sendErrors: string[] = [];
 
     // 4. Send web push notifications
     for (const reminder of reminders) {
       const clientSubs = subMap[reminder.client_id] || [];
       if (clientSubs.length === 0) {
-        // No active subscriptions for this client, skip and mark as processed to clean database
+        // No active subscriptions for this client, mark as processed to clean database
         sentReminderIds.push(reminder.id);
         continue;
       }
@@ -92,11 +94,16 @@ async function handleCron() {
       });
 
       // Send to all registered devices of this client
+      let reminderSentOk = false;
       const sendPromises = clientSubs.map(async (clientSub) => {
         try {
           await webpush.sendNotification(clientSub.subscription, payload);
           sentCount++;
+          reminderSentOk = true;
         } catch (err: any) {
+          const errMsg = `sub#${clientSub.id}: ${err.statusCode ?? "?"} – ${err.message ?? err}`;
+          sendErrors.push(errMsg);
+          console.warn(`Failed sending to sub ${clientSub.id}:`, err.message || err);
           // If subscription is expired/invalid (404/410), delete it from database
           if (err.statusCode === 410 || err.statusCode === 404) {
             await supabaseAdmin
@@ -104,12 +111,17 @@ async function handleCron() {
               .delete()
               .eq("id", clientSub.id);
           }
-          console.warn(`Failed sending to sub ${clientSub.id}:`, err.message || err);
         }
       });
 
       await Promise.all(sendPromises);
-      sentReminderIds.push(reminder.id);
+
+      // Only mark as sent if at least one push was delivered successfully
+      if (reminderSentOk) {
+        sentReminderIds.push(reminder.id);
+      } else {
+        failedReminderIds.push(reminder.id);
+      }
     }
 
     // 5. Update sent status in database
@@ -127,6 +139,10 @@ async function handleCron() {
     return NextResponse.json({
       success: true,
       message: `Processed ${reminders.length} reminders. Sent ${sentCount} notifications.`,
+      sent: sentReminderIds.length,
+      failed: failedReminderIds.length,
+      failedIds: failedReminderIds,
+      errors: sendErrors,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
