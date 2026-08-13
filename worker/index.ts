@@ -4,10 +4,8 @@
 // Handles Web Push events and Notification click routing.
 // ─────────────────────────────────────────────────────────────────────────────
 
-declare const self: ServiceWorkerGlobalScope;
-
 // 1. Receiving and displaying push notifications
-self.addEventListener("push", (event: PushEvent) => {
+(self as any).addEventListener("push", (event: any) => {
   if (!event.data) return;
 
   let data = {
@@ -25,7 +23,7 @@ self.addEventListener("push", (event: PushEvent) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(data.title, {
+    (self as any).registration.showNotification(data.title, {
       body: data.body,
       icon: data.icon || "/icons/icon-192x192.png",
       badge: data.badge || "/icons/icon-192x192.png",
@@ -37,21 +35,21 @@ self.addEventListener("push", (event: PushEvent) => {
 });
 
 // 2. Handling notification click (Focus or Open window)
-self.addEventListener("notificationclick", (event: NotificationEvent) => {
+(self as any).addEventListener("notificationclick", (event: any) => {
   event.notification.close();
   const targetUrl = event.notification.data?.url || "/";
 
   event.waitUntil(
-    self.clients
+    (self as any).clients
       .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
+      .then((clientList: any[]) => {
         for (const client of clientList) {
-          if (client.url.includes(self.location.origin) && "focus" in client) {
+          if (client.url.includes((self as any).location.origin) && "focus" in client) {
             client.navigate(targetUrl);
             return client.focus();
           }
         }
-        if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+        if ((self as any).clients.openWindow) return (self as any).clients.openWindow(targetUrl);
       })
   );
 });
