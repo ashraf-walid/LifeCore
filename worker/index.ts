@@ -53,3 +53,10 @@
       })
   );
 });
+
+// 3. Clean up legacy problematic cache
+(self as any).addEventListener("activate", (event: any) => {
+  event.waitUntil(
+    caches.delete("app-pages-cache")
+  );
+});
