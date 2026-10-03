@@ -13,6 +13,7 @@ import NewTransactionModal from "@/features/finance/components/NewTransactionMod
 import AddWalletModal from "@/features/finance/components/AddWalletModal";
 import AddProductModal from "@/features/finance/components/AddProductModal";
 import AddPersonModal from "@/features/finance/components/AddPersonModal";
+import PersonDrawer from "@/features/finance/components/PersonDrawer";
 import LoginModal from "@/features/finance/components/LoginModal";
 import { useFinanceData, clearFinanceCache } from "@/features/finance/hooks/useFinanceData";
 
@@ -42,6 +43,7 @@ export default function FinancePage() {
   const [isWalletModalOpen, setIsWalletModalOpen]   = useState(false);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [isPersonModalOpen, setIsPersonModalOpen]   = useState(false);
+  const [selectedPersonId, setSelectedPersonId]     = useState<string | null>(null);
   const [txFilter, setTxFilter]                     = useState("all");
 
   // ── Auth check on mount ────────────────────────────────────
@@ -439,7 +441,7 @@ export default function FinancePage() {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-sm font-bold">الديون والمستحقات</h3>
-                <p className="text-[11px] text-text-muted">معاملات الآجل والديون</p>
+                <p className="text-[11px] text-text-muted">اضغط على الشخص لعرض تفاصيله وتعديله</p>
               </div>
               <button
                 onClick={() => setIsPersonModalOpen(true)}
@@ -462,9 +464,11 @@ export default function FinancePage() {
                   const owesMe = bal > 0;
                   const iOwe   = bal < 0;
                   return (
-                    <div
+                    <button
                       key={p._id}
-                      className="bg-surface border border-border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs"
+                      type="button"
+                      onClick={() => setSelectedPersonId(p._id)}
+                      className="w-full bg-surface border border-border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs active:scale-[0.98] transition-transform text-right"
                     >
                       <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-500 flex items-center justify-center text-base shrink-0">
                         👤
@@ -478,17 +482,20 @@ export default function FinancePage() {
                           </div>
                         )}
                       </div>
-                      <div className="text-left shrink-0">
-                        <p className="text-[10px] text-text-muted font-bold leading-none mb-0.5">
-                          {owesMe ? "يدين لك" : iOwe ? "تدين له" : "مسوَّى"}
-                        </p>
-                        <p className={`text-sm font-black leading-none ${
-                          owesMe ? "text-emerald-500" : iOwe ? "text-rose-500" : "text-text-muted"
-                        }`}>
-                          {formatMoney(Math.abs(bal))}
-                        </p>
+                      <div className="text-left shrink-0 flex items-center gap-2">
+                        <div>
+                          <p className="text-[10px] text-text-muted font-bold leading-none mb-0.5">
+                            {owesMe ? "يدين لك" : iOwe ? "تدين له" : "مسوَّى"}
+                          </p>
+                          <p className={`text-sm font-black leading-none ${
+                            owesMe ? "text-emerald-500" : iOwe ? "text-rose-500" : "text-text-muted"
+                          }`}>
+                            {formatMoney(Math.abs(bal))}
+                          </p>
+                        </div>
+                        <span className="text-text-muted text-xs opacity-50">›</span>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -521,6 +528,12 @@ export default function FinancePage() {
           isOpen={isPersonModalOpen}
           onClose={() => setIsPersonModalOpen(false)}
           onSuccess={invalidate}
+          wallets={wallets}
+        />
+        <PersonDrawer
+          personId={selectedPersonId}
+          onClose={() => setSelectedPersonId(null)}
+          onMutated={() => { setSelectedPersonId(null); invalidate(); }}
         />
       </div>
     </AppShell>

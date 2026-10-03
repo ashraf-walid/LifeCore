@@ -48,7 +48,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
     }
 
     const oid = new Types.ObjectId(id);
-    const [balance, recentTransactions] = await Promise.all([
+    const [balance, recentTransactions, transactionCount] = await Promise.all([
       getPersonBalance(oid),
       Transaction.find({ personId: oid })
         .populate("walletId", "name type")
@@ -56,12 +56,14 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
         .sort({ date: -1 })
         .limit(20)
         .lean(),
+      Transaction.countDocuments({ personId: oid }),
     ]);
 
     return NextResponse.json({
       ...person,
       balance,
       transactions: recentTransactions,
+      transactionCount,
     });
   } catch (err) {
     console.error("GET /api/finance/persons/[id] error:", err);
