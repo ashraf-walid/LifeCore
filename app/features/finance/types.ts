@@ -16,6 +16,13 @@ export interface IWallet {
   name: string;
   type: WalletType;
   status: WalletStatus;
+  /**
+   * Cached balance snapshot — DERIVED, not authoritative.
+   * Readers MUST use getWalletBalance() (SSOT replay) for business logic.
+   * Writers MUST call syncWalletCachedBalance() after any wallet-affecting
+   * transaction to keep this field aligned. Default = 0 for new wallets.
+   */
+  balance: number;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -20,6 +20,11 @@ const WalletSchema = new Schema<IWallet>(
       enum: ["active", "archived"],
       default: "active",
     },
+    balance: {
+      type: Number,
+      default: 0,
+      description: "Cached balance snapshot. Keep aligned via syncWalletCachedBalance().",
+    },
   },
   { timestamps: true }
 );

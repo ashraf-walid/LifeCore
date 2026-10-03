@@ -1,7 +1,7 @@
 // features/finance/components/NewTransactionModal.tsx
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   TransactionType,
   ClientWallet,
@@ -43,6 +43,7 @@ export default function NewTransactionModal({
   persons,
   products,
   categories,
+  onRefreshData,
 }: NewTransactionModalProps) {
   const [type, setType] = useState<TransactionType>("expense");
   const [amount, setAmount] = useState<string>("");
@@ -64,9 +65,63 @@ export default function NewTransactionModal({
     wallets[0]?._id || ""
   );
 
+  // Inline category creation
+  const [showAddCategory, setShowAddCategory] = useState<boolean>(false);
+  const [newCategoryName, setNewCategoryName] = useState<string>("");
+  const [addingCategory, setAddingCategory] = useState<boolean>(false);
+  const [localCategories, setLocalCategories] = useState<ClientCategory[]>(categories);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const handleAddCategory = async () => {
+    const name = newCategoryName.trim();
+    if (!name) return;
+    setAddingCategory(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/finance/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "فشل إنشاء التصنيف.");
+      const newCat: ClientCategory = data;
+      const updated = [...localCategories, newCat].sort((a, b) =>
+        a.name.localeCompare(b.name, "ar")
+      );
+      setLocalCategories(updated);
+      setCategoryId(newCat._id);
+      setNewCategoryName("");
+      setShowAddCategory(false);
+      onRefreshData?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAddingCategory(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      setLocalCategories(categories);
+      setCategoryId("");
+      setShowAddCategory(false);
+      setNewCategoryName("");
+      setWalletId(wallets[0]?._id || "");
+      setDownPaymentWalletId(wallets[0]?._id || "");
+      setToWalletId("");
+      setPersonId("");
+      setProductId("");
+      setQuantity("");
+      setAmount("");
+      setNotes("");
+      setHasDownPayment(false);
+      setDownPayment("");
+      setDate(new Date().toISOString().split("T")[0]);
+    }
+  }, [isOpen, categories, wallets]);
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -82,7 +137,12 @@ export default function NewTransactionModal({
     const payload: Record<string, unknown> = {
       type,
       amount: numAmount,
-      date: new Date(date).toISOString(),
+      date: (() => {
+        const now = new Date();
+        const d = new Date(date);
+        d.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+        return d.toISOString();
+      })(),
       notes: notes.trim() || undefined,
     };
 
@@ -474,17 +534,79 @@ export default function NewTransactionModal({
 
           {/* Category (Expense, Deposit, or Income) */}
           {(type === "expense" || type === "deposit" || type === "income") && (
-            <div>
-              <label className="block text-xs font-bold text-text-muted mb-1">
-                التصنيف (اختياري)
-              </label>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-text-muted">
+                  التصنيف (اختياري)
+                </label>
+                {!showAddCategory && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCategory(true)}
+                    className="text-[11px] font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-lg hover:bg-primary/20 active:scale-95 transition-all shrink-0"
+                  >
+                    + جديد
+                  </button>
+                )}
+              </div>
+
+              {/* Inline Add Category Form */}
+              {showAddCategory ? (
+                <div className="p-3 bg-primary/5 border border-primary/15 rounded-xl space-y-2">
+                  <label className="text-[11px] font-bold text-primary block">
+                    اسم التصنيف الجديد *
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="مثال: فواتير، طعام، راتب..."
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddCategory();
+                        }
+                      }}
+                      className="flex-1 bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCategory}
+                      disabled={addingCategory || !newCategoryName.trim()}
+                      className="px-3 py-2 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50 shrink-0"
+                    >
+                      {addingCategory ? "..." : "حفظ"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddCategory(false);
+                        setNewCategoryName("");
+                      }}
+                      disabled={addingCategory}
+                      className="px-3 py-2 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform shrink-0"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Category Select */}
               <select
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
               >
                 <option value="">بدون تصنيف</option>
-                {categories.map((c) => (
+                {localCategories.length === 0 && !showAddCategory && (
+                  <option value="" disabled>
+                    — لا توجد تصنيفات، اضغط على + جديد لإضافة أول تصنيف —
+                  </option>
+                )}
+                {localCategories.map((c) => (
                   <option key={c._id} value={c._id}>
                     {c.name}
                   </option>

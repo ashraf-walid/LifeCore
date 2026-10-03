@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Types } from "mongoose";
 import { connectDB, withTransactionSafe } from "@/lib/mongodb";
-import { Transaction, Product } from "@/features/finance/models";
+import { Transaction, Product, Wallet } from "@/features/finance/models";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 import {
   checkProductTemporalIntegrity,
@@ -18,6 +18,7 @@ import {
   checkPersonTemporalIntegrity,
   validateSaleReturn,
   getProductStockAndCost,
+  syncWalletCachedBalance,
 } from "@/features/finance/services/finance-calculator";
 import type { TransactionType } from "@/features/finance/types";
 
@@ -243,9 +244,30 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Temporal Integrity: Wallet ────────────────────────────
+    // Fetch wallet names upfront so error messages clearly identify which wallet
+    // is failing (critical UX for multi-wallet setups).
+    const walletMap = new Map<string, string>();
+    try {
+      const walletIds = [body.walletId, body.toWalletId].filter(
+        (id): id is string => !!id && Types.ObjectId.isValid(id as string)
+      );
+      const walletDocs = walletIds.length
+        ? await Wallet.find({ _id: { $in: walletIds.map((id) => new Types.ObjectId(id)) } })
+            .select("name")
+            .lean()
+        : [];
+      for (const w of walletDocs) walletMap.set(w._id.toString(), w.name || "بدون اسم");
+    } catch {
+      /* ignore */
+    }
+    const walletName = body.walletId ? walletMap.get(body.walletId.toString()) : undefined;
+    const toWalletName = body.toWalletId ? walletMap.get(body.toWalletId.toString()) : undefined;
+
     // For transaction types that debit a wallet, inject the new transaction
     // into the wallet's chronological replay and reject if balance goes negative.
-    // sale_return: only check if walletId is present (cash return)
+    // sale_return: only check if walletId is present (cash return).
+    // For sale_return: pass refundAmount (the actual cash outflow) to the injector,
+    // since that's what determines the wallet impact (different from amount = goods value).
     const WALLET_DEBIT_TYPES: TransactionType[] = ["withdrawal", "expense", "lending", "purchase", "repayment"];
     const shouldCheckWallet =
       WALLET_DEBIT_TYPES.includes(type as TransactionType) ||
@@ -256,13 +278,27 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "معرف المحفظة غير صالح." }, { status: 400 });
       }
 
+      const injectRow: {
+        type: string;
+        date: Date;
+        amount: number;
+        walletId: Types.ObjectId;
+        refundAmount?: number;
+        toWalletId?: Types.ObjectId;
+      } = {
+        type,
+        date: txDate,
+        amount: Number(body.amount),
+        walletId: new Types.ObjectId(body.walletId),
+      };
+
+      if (type === "sale_return" && body.refundAmount !== undefined) {
+        injectRow.refundAmount = Number(body.refundAmount);
+      }
+
       const walletError = await checkWalletTemporalIntegrity(body.walletId, {
-        inject: {
-          type,
-          date: txDate,
-          amount: Number(body.amount),
-          walletId: new Types.ObjectId(body.walletId),
-        },
+        inject: injectRow,
+        walletName,
       });
       if (walletError) {
         return NextResponse.json({ error: walletError }, { status: 422 });
@@ -279,6 +315,7 @@ export async function POST(req: NextRequest) {
           walletId: new Types.ObjectId(body.walletId),
           toWalletId: body.toWalletId ? new Types.ObjectId(body.toWalletId) : undefined,
         },
+        walletName,
       });
       if (walletError) {
         return NextResponse.json({ error: walletError }, { status: 422 });
@@ -295,9 +332,13 @@ export async function POST(req: NextRequest) {
             walletId: new Types.ObjectId(body.walletId),
             toWalletId: new Types.ObjectId(body.toWalletId),
           },
+          walletName: toWalletName,
         });
         if (toWalletError) {
-          return NextResponse.json({ error: `خطأ في المحفظة المستقبلة: ${toWalletError}` }, { status: 422 });
+          return NextResponse.json(
+            { error: `خطأ في المحفظة المستقبلة: ${toWalletError}` },
+            { status: 422 }
+          );
         }
       }
     }
@@ -335,7 +376,7 @@ export async function POST(req: NextRequest) {
       txPayload.refundAmount = Number(body.refundAmount);
     }
 
-    // ── Atomic write: credit_sale + optional down-payment collection ─
+    // ── Atomic write: transaction + wallet cache sync ──────────
     // Both documents are created inside a single MongoDB transaction so
     // they either both commit or both roll back.
     // Falls back to sequential (non-transactional) execution on standalone
@@ -366,6 +407,24 @@ export async function POST(req: NextRequest) {
           sessionOpt
         );
         dpTx = created;
+      }
+
+      // 3. ═══════ CACHE COHERENCY ═══════
+      // Recompute and overwrite Wallet.balance for EVERY wallet touched by this write.
+      // This guarantees the cached balance field stays equal to the SSOT replay.
+      const walletsToSync = new Set<string>();
+      if (txPayload.walletId) walletsToSync.add((txPayload.walletId as Types.ObjectId).toString());
+      if (txPayload.toWalletId) walletsToSync.add((txPayload.toWalletId as Types.ObjectId).toString());
+      if (dpTx?.walletId) walletsToSync.add(dpTx.walletId.toString());
+
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const syncReport: Array<{ id: string; drift: number }> = [];
+      for (const wid of walletsToSync) {
+        const { drift } = await syncWalletCachedBalance(wid, { session });
+        if (Math.abs(drift) > 1e-6) syncReport.push({ id: wid, drift });
+      }
+      if (syncReport.length > 0) {
+        console.debug("[wallet-cache-sync] auto-reconciled drifts:", syncReport);
       }
 
       return { transaction: tx, downPaymentTransaction: dpTx };

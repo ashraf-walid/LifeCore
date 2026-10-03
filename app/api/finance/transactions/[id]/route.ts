@@ -11,12 +11,13 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { Types } from "mongoose";
-import { connectDB } from "@/lib/mongodb";
+import { connectDB, withTransactionSafe } from "@/lib/mongodb";
 import { Transaction } from "@/features/finance/models";
 import {
   checkProductTemporalIntegrity,
   checkWalletTemporalIntegrity,
   checkTransactionDependencies,
+  syncWalletCachedBalance,
 } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 
@@ -181,7 +182,6 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     const excludeId = new Types.ObjectId(id);
 
     // ── Temporal Check: Product ───────────────────────────────
-    // Deleting a purchase could leave a later sale without enough stock.
     if (transaction.productId) {
       const productError = await checkProductTemporalIntegrity(transaction.productId, {
         exclude: excludeId,
@@ -192,9 +192,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     }
 
     // ── Temporal Check: Wallet ────────────────────────────────
-    // Deleting a deposit/inflow could leave a later debit without enough balance.
     if (transaction.walletId) {
-      // Check the primary wallet
       const walletError = await checkWalletTemporalIntegrity(transaction.walletId, {
         exclude: excludeId,
       });
@@ -203,7 +201,6 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
       }
     }
     if (transaction.toWalletId) {
-      // For transfers, also check the destination wallet
       const toWalletError = await checkWalletTemporalIntegrity(transaction.toWalletId, {
         exclude: excludeId,
       });
@@ -212,7 +209,19 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
       }
     }
 
-    await transaction.deleteOne();
+    // ── Atomic delete + wallet cache sync ─────────────────────
+    const walletsToSync = new Set<string>();
+    if (transaction.walletId) walletsToSync.add(transaction.walletId.toString());
+    if (transaction.toWalletId) walletsToSync.add(transaction.toWalletId.toString());
+
+    await withTransactionSafe(async (session) => {
+      const sessionOpt = session ? { session } : {};
+      await Transaction.deleteOne({ _id: id }, sessionOpt);
+
+      for (const wid of walletsToSync) {
+        await syncWalletCachedBalance(wid, { session });
+      }
+    });
 
     return NextResponse.json({ message: "تم حذف المعاملة بنجاح وعكس تأثيرها التلقائي." });
   } catch (err) {

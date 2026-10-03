@@ -5,56 +5,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
-import { Wallet, Transaction } from "@/features/finance/models";
+import { Wallet } from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 
 // ─────────────────────────────────────────────
-// Helper: compute the balance of a wallet from its transactions
-// Balance = IN amounts − OUT amounts
-//
-// IN  types: deposit, borrowing, collection, sale
-//            + transfer where toWalletId = this wallet
-// OUT types: withdrawal, expense, lending, purchase
-//            + transfer where walletId = this wallet
-// ─────────────────────────────────────────────
-async function computeWalletBalance(walletId: Types.ObjectId): Promise<number> {
-  const oid = new Types.ObjectId(walletId);
-
-  const [inResult, outResult] = await Promise.all([
-    // Transactions that bring money INTO this wallet
-    Transaction.aggregate([
-      {
-        $match: {
-          $or: [
-            { walletId: oid, type: { $in: ["deposit", "borrowing", "collection", "sale"] } },
-            { toWalletId: oid, type: "transfer" },
-          ],
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
-
-    // Transactions that take money OUT of this wallet
-    Transaction.aggregate([
-      {
-        $match: {
-          walletId: oid,
-          type: { $in: ["withdrawal", "expense", "lending", "purchase", "transfer"] },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
-  ]);
-
-  const totalIn = inResult[0]?.total ?? 0;
-  const totalOut = outResult[0]?.total ?? 0;
-
-  return totalIn - totalOut;
-}
-
-// ─────────────────────────────────────────────
 // GET /api/finance/wallets
-// Returns all wallets, each with its computed balance
+// Returns all wallets with:
+//   balance        → Single Source of Truth (replayed from transactions)
+//   cachedBalance  → Snapshot stored in Wallet.balance document
+//   balanceDrift   → (cachedBalance - balance). Non-zero = DRIFT ALERT.
+//
+// IMPORTANT: balance is the ONLY authoritative value the UI/validators should
+//            trust. cachedBalance/drift exist for debugging and user awareness.
 // ─────────────────────────────────────────────
 export async function GET(req: NextRequest) {
   try {
@@ -64,10 +27,18 @@ export async function GET(req: NextRequest) {
     const wallets = await Wallet.find().sort({ createdAt: 1 }).lean();
 
     const walletsWithBalance = await Promise.all(
-      wallets.map(async (wallet) => ({
-        ...wallet,
-        balance: await computeWalletBalance(wallet._id),
-      }))
+      wallets.map(async (wallet) => {
+        const cachedBalance = wallet.balance ?? 0;
+        const balance = await getWalletBalance(wallet._id);
+        const drift = cachedBalance - balance;
+        return {
+          ...wallet,
+          balance,
+          cachedBalance,
+          balanceDrift: drift,
+          hasDrift: Math.abs(drift) > 1e-6,
+        };
+      })
     );
 
     return NextResponse.json(walletsWithBalance);

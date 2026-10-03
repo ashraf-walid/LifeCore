@@ -6,42 +6,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
-import { Wallet, Transaction } from "@/features/finance/models";
+import { Wallet } from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 
 type RouteContext = { params: Promise<{ id: string }> };
-
-// ─────────────────────────────────────────────
-// Helper: compute balance (same logic as the list route)
-// ─────────────────────────────────────────────
-async function computeWalletBalance(walletId: Types.ObjectId): Promise<number> {
-  const oid = new Types.ObjectId(walletId);
-
-  const [inResult, outResult] = await Promise.all([
-    Transaction.aggregate([
-      {
-        $match: {
-          $or: [
-            { walletId: oid, type: { $in: ["deposit", "borrowing", "collection", "sale"] } },
-            { toWalletId: oid, type: "transfer" },
-          ],
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
-    Transaction.aggregate([
-      {
-        $match: {
-          walletId: oid,
-          type: { $in: ["withdrawal", "expense", "lending", "purchase", "repayment", "transfer"] },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
-  ]);
-
-  return (inResult[0]?.total ?? 0) - (outResult[0]?.total ?? 0);
-}
 
 // ─────────────────────────────────────────────
 // GET /api/finance/wallets/[id]
@@ -61,7 +30,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "المحفظة غير موجودة." }, { status: 404 });
     }
 
-    const balance = await computeWalletBalance(wallet._id);
+    const balance = await getWalletBalance(wallet._id);
 
     return NextResponse.json({ ...wallet, balance });
   } catch (err) {
@@ -96,7 +65,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       if (!currentWallet) {
         return NextResponse.json({ error: "المحفظة غير موجودة." }, { status: 404 });
       }
-      const balance = await computeWalletBalance(currentWallet._id);
+      const balance = await getWalletBalance(currentWallet._id);
       if (Math.abs(balance) > 0.001) {
         return NextResponse.json(
           {
@@ -165,7 +134,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     // ── Guard: refuse to archive a wallet that still holds a balance ───────────────
     // Net worth = Σ active wallets only, so archiving a wallet with money
     // would silently remove real wealth from the balance sheet.
-    const balance = await computeWalletBalance(wallet._id);
+    const balance = await getWalletBalance(wallet._id);
     if (Math.abs(balance) > 0.001) {
       return NextResponse.json(
         {

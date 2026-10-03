@@ -45,6 +45,7 @@ export default function FinancePage() {
   const [isPersonModalOpen, setIsPersonModalOpen]   = useState(false);
   const [selectedPersonId, setSelectedPersonId]     = useState<string | null>(null);
   const [txFilter, setTxFilter]                     = useState("all");
+  const [syncingWallets, setSyncingWallets]         = useState(false);
 
   // ── Auth check on mount ────────────────────────────────────
   useEffect(() => {
@@ -64,11 +65,43 @@ export default function FinancePage() {
     setAuthStatus("unauthenticated");
   };
 
+  const handleSyncWallets = async () => {
+    if (syncingWallets) return;
+    setSyncingWallets(true);
+    try {
+      const res = await fetch("/api/finance/wallets/sync", { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (res.ok) {
+        await invalidate();
+        const msg = data?.message || "تمت المزامنة بنجاح.";
+        if (data?.summary) {
+          const { walletsWithDrift, totalWallets, totalDriftAbs } = data.summary;
+          alert(
+            walletsWithDrift === 0
+              ? `✅ ${msg}`
+              : `✅ ${msg}\n\nالتفاصيل:\n  • عدد المحافظ: ${totalWallets}\n  • محافظ تم إصلاحها: ${walletsWithDrift}\n  • الانحراف الكلي المُزاح: ${totalDriftAbs} ج.م`
+          );
+        } else {
+          alert(`✅ ${msg}`);
+        }
+      } else {
+        alert(`❌ فشلت المزامنة: ${data?.error || res.status}`);
+      }
+    } catch {
+      alert("❌ حدث خطأ أثناء مزامنة المحافظ.");
+    } finally {
+      setSyncingWallets(false);
+    }
+  };
+
   // ── Finance data — from session cache or network ───────────
   const {
     summary, wallets, transactions, products, persons, categories,
     loading, refreshing, invalidate,
   } = useFinanceData(authStatus === "authenticated");
+
+  // ⚠️ MUST be declared AFTER useFinanceData hook (wallets must be defined)
+  const walletsWithDrift = wallets.filter((w) => w.hasDrift);
 
   const handleDeleteTransaction = useCallback(async (id: string) => {
     if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
@@ -336,13 +369,63 @@ export default function FinancePage() {
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold">المحافظ النشطة</h3>
-              <button
-                onClick={() => setIsWalletModalOpen(true)}
-                className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
-              >
-                + إضافة
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={handleSyncWallets}
+                  disabled={syncingWallets || loading || refreshing}
+                  className="text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-3 py-1.5 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                  title="إعادة حساب أرصدة جميع المحافظ من المعاملات وتصحيح أي انحراف"
+                >
+                  {syncingWallets ? "جارٍ المزامنة..." : "🔄 مزامنة الأرصدة"}
+                </button>
+                <button
+                  onClick={() => setIsWalletModalOpen(true)}
+                  className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
+                >
+                  + إضافة
+                </button>
+              </div>
             </div>
+
+            {/* ⚠️ Drift Warning Banner — appears when ANY wallet has cached vs SSOT misalignment */}
+            {walletsWithDrift.length > 0 && (
+              <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <span className="text-xl shrink-0">⚠️</span>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-xs font-black text-amber-700 dark:text-amber-400">
+                      تم اكتشاف عدم اتساق في أرصدة {walletsWithDrift.length} محفظة
+                    </h4>
+                    <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-1 leading-relaxed">
+                      هناك فرق بين الرصيد الظاهر في قاعدة البيانات والرصيد الحقيقي
+                      المحسوب من المعاملات. هذا لا يؤثر على التحققات الزمنية
+                      (تستخدم دائماً الرصيد الحقيقي)، لكن لحفظ اتساق بياناتك
+                      اضغط "مزامنة الأرصدة".
+                    </p>
+                    <div className="mt-2 space-y-1">
+                      {walletsWithDrift.map((w) => (
+                        <div
+                          key={w._id}
+                          className="flex items-center justify-between text-[11px] px-2 py-1 bg-amber-500/10 rounded-lg"
+                        >
+                          <span className="font-bold text-amber-800 dark:text-amber-300">{w.name}</span>
+                          <span className="text-amber-700 dark:text-amber-400">
+                            فرق: {formatMoney(Math.abs(w.balanceDrift ?? 0))} ج.م
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      onClick={handleSyncWallets}
+                      disabled={syncingWallets}
+                      className="mt-2.5 w-full py-2 bg-amber-500 text-white text-xs font-black rounded-xl active:scale-[0.98] transition-transform disabled:opacity-50"
+                    >
+                      {syncingWallets ? "جارٍ المزامنة..." : "🔄 إصلاح الانحراف الآن (مزامنة فورية)"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {wallets.length === 0 ? (
               <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
@@ -354,21 +437,48 @@ export default function FinancePage() {
               <div className="grid grid-cols-2 gap-2">
                 {wallets.map((w) => {
                   const cfg = WALLET_TYPE_CONFIG[w.type] ?? { label: "أخرى", icon: "💳" };
+                  const isDrifted = Boolean(w.hasDrift);
                   return (
                     <div
                       key={w._id}
-                      className="bg-surface border border-border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs"
+                      className={`bg-surface border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs transition-colors ${
+                        isDrifted
+                          ? "border-amber-500/40 ring-1 ring-amber-500/20"
+                          : "border-border"
+                      }`}
                     >
                       <div className="flex items-center gap-2">
                         <span className="text-2xl shrink-0">{cfg.icon}</span>
-                        <div className="min-w-0">
-                          <h4 className="text-sm font-bold truncate">{w.name}</h4>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="text-sm font-bold truncate">{w.name}</h4>
+                            {isDrifted && (
+                              <span
+                                className="text-[9px] font-black text-amber-700 dark:text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded shrink-0"
+                                title="انحراف في الرصيد المخزن — اضغط مزامنة"
+                              >
+                                ⚠️ انحراف
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[10px] text-text-muted">{cfg.label}</span>
                         </div>
                       </div>
-                      <div className="pt-2 border-t border-border/50 flex items-center justify-between">
-                        <span className="text-[10px] text-text-muted">الرصيد</span>
-                        <span className="text-sm font-black text-primary">{formatMoney(w.balance ?? 0)}</span>
+                      <div className="pt-2 border-t border-border/50 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] text-text-muted">الرصيد الحقيقي</span>
+                          <span className="text-sm font-black text-primary">
+                            {formatMoney(w.balance ?? 0)}
+                          </span>
+                        </div>
+                        {isDrifted && (
+                          <div className="flex items-center justify-between text-[10px] text-amber-700/80 dark:text-amber-400/80">
+                            <span>الرصيد المخزن</span>
+                            <span className="font-bold line-through opacity-80">
+                              {formatMoney(w.cachedBalance ?? 0)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -508,6 +618,7 @@ export default function FinancePage() {
           isOpen={isTxModalOpen}
           onClose={() => setIsTxModalOpen(false)}
           onSuccess={invalidate}
+          onRefreshData={invalidate}
           wallets={wallets}
           persons={persons}
           products={products}

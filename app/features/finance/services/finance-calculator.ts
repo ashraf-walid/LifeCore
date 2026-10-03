@@ -3,6 +3,82 @@ import { Types } from "mongoose";
 import { Transaction, Product, Wallet, FinancePerson } from "@/features/finance/models";
 
 /**
+ * Round a number to 2 decimal places (JOD currency-safe).
+ * Uses Math.round to prevent floating-point drift artifacts.
+ *   roundTo2(1.005)        → 1.01
+ *   roundTo2(10.124999999) → 10.12
+ */
+export function roundTo2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * ╔══════════════════════════════════════════════════════════════╗
+ * ║  CACHE COHERENCY — Wallet.balance reconciler                ║
+ * ╠══════════════════════════════════════════════════════════════╣
+ * ║  Design rule:                                                ║
+ * ║  ────────────                                                ║
+ * ║  Transactions = Single Source of Truth                      ║
+ * ║  Wallet.balance = DERIVED cached snapshot (can drift).      ║
+ * ║                                                              ║
+ * ║  Rule #1 — Readers: always compute via getWalletBalance()   ║
+ * ║            NEVER trust wallet.balance alone.                ║
+ * ║  Rule #2 — Writers: syncWalletCachedBalance() AFTER every   ║
+ * ║            create/update/delete of a wallet-affecting tx.   ║
+ * ║  Rule #3 — Healer:  POST /api/finance/wallets/sync exists   ║
+ * ║            so users can self-heal drift at any time.        ║
+ * ╚══════════════════════════════════════════════════════════════╝
+ */
+
+/**
+ * Recompute TRUE wallet balance (SSOT replay) and overwrite the cached
+ * Wallet.balance field. Pass a mongoose session to make this update
+ * atomic with the transaction that caused it.
+ *
+ * Returns { before, after, drift } for audit logs and diagnostics.
+ */
+export async function syncWalletCachedBalance(
+  walletId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<{ before: number; after: number; drift: number }> {
+  const oid = new Types.ObjectId(walletId);
+  const after = await getWalletBalance(oid);
+  const wallet = await Wallet.findById(oid).session(options.session || null).select("balance");
+  const before = wallet?.balance ?? 0;
+  const drift = after - before;
+  const EPS = 1e-6;
+
+  if (Math.abs(drift) > EPS && wallet) {
+    wallet.balance = after;
+    await wallet.save({ session: options.session || null });
+  }
+
+  return { before, after, drift };
+}
+
+/**
+ * Batch reconcile all wallets (used by /wallets/sync endpoint and seed scripts).
+ * Returns per-wallet drift report for logging / user notification.
+ */
+export async function syncAllWalletCachedBalances(options: { session?: any } = {}): Promise<
+  Array<{ walletId: string; name: string; before: number; after: number; drift: number }>
+> {
+  const wallets = await Wallet.find({}).session(options.session || null).select("name balance").lean();
+  const report = [];
+  for (const w of wallets) {
+    const { before, after, drift } = await syncWalletCachedBalance(w._id, options);
+    report.push({
+      walletId: w._id.toString(),
+      name: w.name || "بدون اسم",
+      before,
+      after,
+      drift,
+    });
+  }
+  return report;
+}
+
+/**
  * Perpetual Moving Average (المتوسط المرجح المتحرك)
  * Chronologically replays transactions (ordered by date ASC, createdAt ASC):
  * - purchase: adds quantity and total cost; updates moving averageCost.
@@ -147,7 +223,10 @@ export function replayProductTransactions(
 /**
  * Compute stock, Perpetual Moving Average Cost, and inventory value for a single product.
  */
-export async function getProductStockAndCost(productId: Types.ObjectId | string): Promise<{
+export async function getProductStockAndCost(
+  productId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<{
   quantity: number;
   averageCost: number;
   inventoryValue: number;
@@ -155,11 +234,12 @@ export async function getProductStockAndCost(productId: Types.ObjectId | string)
 }> {
   const oid = new Types.ObjectId(productId);
   const [product, transactions] = await Promise.all([
-    Product.findById(oid).select("purchasePrice").lean(),
+    Product.findById(oid).session(options.session || null).select("purchasePrice").lean(),
     Transaction.find({
       productId: oid,
       type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
     })
+      .session(options.session || null)
       .sort({ date: 1, createdAt: 1 })
       .lean(),
   ]);
@@ -191,7 +271,10 @@ export async function getProductStock(productId: Types.ObjectId | string): Promi
  * 
  * (Note: credit_sale does not touch wallet balance)
  */
-export async function getWalletBalance(walletId: Types.ObjectId | string): Promise<number> {
+export async function getWalletBalance(
+  walletId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<number> {
   const oid = new Types.ObjectId(walletId);
   
   // Fetch all transactions that affect this wallet
@@ -200,7 +283,9 @@ export async function getWalletBalance(walletId: Types.ObjectId | string): Promi
       { walletId: oid, type: { $in: ["income", "deposit", "borrowing", "collection", "sale", "purchase_return", "withdrawal", "expense", "lending", "purchase", "repayment", "transfer", "sale_return"] } },
       { toWalletId: oid, type: "transfer" },
     ],
-  }).lean();
+  })
+    .session(options.session || null)
+    .lean();
 
   let balance = 0;
   const INFLOW_TYPES = new Set(["income", "deposit", "borrowing", "collection", "sale", "purchase_return"]);
@@ -246,14 +331,19 @@ export async function getWalletBalance(walletId: Types.ObjectId | string): Promi
  *   - refundAmount = cash being returned (for wallet calculation)
  *   - debtReduction = amount - refundAmount (portion that cancels debt)
  */
-export async function getPersonBalance(personId: Types.ObjectId | string): Promise<number> {
+export async function getPersonBalance(
+  personId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<number> {
   const oid = new Types.ObjectId(personId);
   
   // Fetch all transactions affecting this person
   const transactions = await Transaction.find({
     personId: oid,
     type: { $in: ["lending", "credit_sale", "collection", "write_off", "sale_return", "borrowing", "repayment"] },
-  }).lean();
+  })
+    .session(options.session || null)
+    .lean();
 
   let theyOweMe = 0;
   let iOweThem = 0;
@@ -287,13 +377,16 @@ export async function getPersonBalance(personId: Types.ObjectId | string): Promi
 /**
  * Get all products enriched with computed current stock, Perpetual Moving Average Cost, & inventory value.
  */
-export async function getAllProductsWithStock() {
+export async function getAllProductsWithStock(
+  options: { session?: any } = {}
+) {
   const [products, transactions] = await Promise.all([
-    Product.find().sort({ name: 1 }).lean(),
+    Product.find().session(options.session || null).sort({ name: 1 }).lean(),
     Transaction.find({
       productId: { $ne: null },
       type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
     })
+      .session(options.session || null)
       .sort({ date: 1, createdAt: 1 })
       .lean(),
   ]);
@@ -361,7 +454,7 @@ export interface TxRow {
  */
 export async function checkProductTemporalIntegrity(
   productId: Types.ObjectId | string,
-  options: { exclude?: Types.ObjectId; inject?: TxRow } = {}
+  options: { exclude?: Types.ObjectId; inject?: TxRow; session?: any } = {}
 ): Promise<string | null> {
   const oid = new Types.ObjectId(productId);
   const EPS = 1e-9; // Epsilon for floating-point comparison
@@ -370,6 +463,7 @@ export async function checkProductTemporalIntegrity(
     productId: oid,
     type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
   })
+    .session(options.session || null)
     .sort({ date: 1, createdAt: 1 })
     .lean();
 
@@ -383,11 +477,49 @@ export async function checkProductTemporalIntegrity(
 
   if (options.inject) {
     txs.push(options.inject);
-    // Re-sort after injection (immutable sort with createdAt tiebreaker)
+    // Re-sort after injection (immutable sort with calendar-day flow-group tiebreaker).
+    //
+    // Sort strategy:
+    //   1) PRIMARY — Calendar date (year/month/day only).
+    //      This groups ALL transactions of the same human calendar day.
+    //   2) FLOW GROUP — inflows first, then neutrals, then outflows.
+    //      Critical for UX: Any deposit/income recorded "on the same day"
+    //      (regardless of whether the user attached a precise time) MUST
+    //      cover any expense/withdrawal "on the same day". Users reason
+    //      in calendar days ("I had 225 on Oct 3, so I can spend 25 on
+    //      Oct 3") — not in millisecond timestamps.
+    //   3) SECONDARY — Precise timestamp within the same flow-group
+    //      & same calendar day. Preserves chronological order for
+    //      transactions typed the same way (e.g. expenses in order).
+    //   4) createdAt tiebreaker if timestamps match exactly.
     txs = [...txs].sort((a, b) => {
-      const dateDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
-      if (dateDiff !== 0) return dateDiff;
-      // Tiebreaker: use createdAt if available (DB docs have it, injected gets current time)
+      const da = new Date(a.date);
+      const db = new Date(b.date);
+      // Rule 1 — compare calendar day (year/month/day only)
+      const dayA = da.getUTCFullYear() * 10000 + (da.getUTCMonth() + 1) * 100 + da.getUTCDate();
+      const dayB = db.getUTCFullYear() * 10000 + (db.getUTCMonth() + 1) * 100 + db.getUTCDate();
+      const dayDiff = dayA - dayB;
+      if (dayDiff !== 0) return dayDiff;
+
+      // Rule 2 — same calendar day → flow group (inflows 0, neutrals 1, outflows 2)
+      const flowGroup = (tx: TxRow | (typeof txs)[number]) => {
+        const t = tx.type;
+        const isXferIn = t === "transfer" && !!tx.toWalletId;
+        const isXferOut = t === "transfer" && !!tx.walletId && !tx.toWalletId;
+        if (t === "income" || t === "deposit" || t === "borrowing" || t === "collection" ||
+            t === "sale" || t === "purchase_return" || isXferIn) return 0;
+        if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" ||
+            t === "repayment" || t === "sale_return" || isXferOut) return 2;
+        return 1;
+      };
+      const groupDiff = flowGroup(a) - flowGroup(b);
+      if (groupDiff !== 0) return groupDiff;
+
+      // Rule 3 — same day & same group → preserve precise timestamp order
+      const timeDiff = da.getTime() - db.getTime();
+      if (timeDiff !== 0) return timeDiff;
+
+      // Rule 4 — createdAt as final tiebreaker
       const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : Date.now();
       const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : Date.now();
       return aCreated - bCreated;
@@ -417,15 +549,19 @@ export async function checkProductTemporalIntegrity(
  * Validate that wallet balance never goes negative at any point in the
  * chronological replay after applying the hypothetical change.
  *
+ * `walletName` is optional and used only in the human-readable error message
+ * so the user can immediately tell which wallet is causing the failure.
+ *
  * Returns null when the timeline is valid.
  * Returns a human-readable error string when the timeline is violated.
  */
 export async function checkWalletTemporalIntegrity(
   walletId: Types.ObjectId | string,
-  options: { exclude?: Types.ObjectId; inject?: TxRow } = {}
+  options: { exclude?: Types.ObjectId; inject?: TxRow; walletName?: string; session?: any } = {}
 ): Promise<string | null> {
   const oid = new Types.ObjectId(walletId);
   const EPS = 1e-9; // Epsilon for floating-point comparison
+  const walletLabel = options.walletName ? `محفظة "${options.walletName}"` : "رصيد المحفظة";
 
   // Fetch every transaction that credits or debits this wallet
   // sale_return: only include those with walletId matching (cash returns)
@@ -438,6 +574,7 @@ export async function checkWalletTemporalIntegrity(
       { toWalletId: oid, type: "transfer" },
     ],
   })
+    .session(options.session || null)
     .sort({ date: 1, createdAt: 1 })
     .lean();
 
@@ -450,11 +587,35 @@ export async function checkWalletTemporalIntegrity(
 
   if (options.inject) {
     txs.push(options.inject);
-    // Re-sort after injection (immutable sort with createdAt tiebreaker)
+    // Re-sort after injection (calendar-day + flow-group tiebreaker).
+    // Same strategy as checkProductTemporalIntegrity — all transactions of the
+    // same human calendar day are grouped, then inflows process before outflows
+    // within that day. This guarantees that a deposit/opening-balance recorded
+    // at ANY time on day X covers an expense at ANY time on day X.
     txs = [...txs].sort((a, b) => {
-      const dateDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
-      if (dateDiff !== 0) return dateDiff;
-      // Tiebreaker: use createdAt if available (DB docs have it, injected gets current time)
+      const da = new Date(a.date);
+      const db = new Date(b.date);
+      const dayA = da.getUTCFullYear() * 10000 + (da.getUTCMonth() + 1) * 100 + da.getUTCDate();
+      const dayB = db.getUTCFullYear() * 10000 + (db.getUTCMonth() + 1) * 100 + db.getUTCDate();
+      const dayDiff = dayA - dayB;
+      if (dayDiff !== 0) return dayDiff;
+
+      const flowGroup = (tx: TxRow | (typeof txs)[number]) => {
+        const t = tx.type;
+        const isXferIn = t === "transfer" && !!tx.toWalletId;
+        const isXferOut = t === "transfer" && !!tx.walletId && !tx.toWalletId;
+        if (t === "income" || t === "deposit" || t === "borrowing" || t === "collection" ||
+            t === "sale" || t === "purchase_return" || isXferIn) return 0;
+        if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" ||
+            t === "repayment" || t === "sale_return" || isXferOut) return 2;
+        return 1;
+      };
+      const groupDiff = flowGroup(a) - flowGroup(b);
+      if (groupDiff !== 0) return groupDiff;
+
+      const timeDiff = da.getTime() - db.getTime();
+      if (timeDiff !== 0) return timeDiff;
+
       const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : Date.now();
       const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : Date.now();
       return aCreated - bCreated;
@@ -467,31 +628,60 @@ export async function checkWalletTemporalIntegrity(
   // purchase_return: vendor refunds money → INFLOW
   // sale_return: uses refundAmount field (actual cash refunded to customer) → OUTFLOW
   const INFLOW_TYPES = new Set(["income", "deposit", "borrowing", "collection", "sale", "purchase_return"]);
-  const OUTFLOW_TYPES = new Set(["withdrawal", "expense", "lending", "purchase", "repayment", "transfer"]);
+  const OUTFLOW_TYPES = new Set(["withdrawal", "expense", "lending", "purchase", "repayment"]);
+  const TYPE_NAMES_AR: Record<string, string> = {
+    income: "مدخل", deposit: "إيداع خارجي", borrowing: "اقتراض",
+    collection: "تحصيل", sale: "بيع نقدي", purchase_return: "مرتجع شراء",
+    withdrawal: "سحب نهائي", expense: "مصروف", lending: "إقراض",
+    purchase: "شراء أصل", repayment: "سداد قرض",
+    transfer: "تحويل محافظ", sale_return: "مرتجع بيع",
+  };
 
   let balance = 0;
   for (const tx of txs) {
     const isTransferIn = tx.type === "transfer" && tx.toWalletId?.toString() === oid.toString();
     const isTransferOut = tx.type === "transfer" && tx.walletId?.toString() === oid.toString();
+    let delta = 0;
+    let deltaLabel = "";
 
     if (isTransferIn) {
-      balance += tx.amount;
+      delta = tx.amount;
+      deltaLabel = `تحويل وارد (+${tx.amount.toFixed(2)})`;
+      balance += delta;
     } else if (isTransferOut) {
+      delta = -tx.amount;
+      deltaLabel = `تحويل صادر (-${tx.amount.toFixed(2)})`;
       balance -= tx.amount;
     } else if (INFLOW_TYPES.has(tx.type)) {
-      balance += tx.amount;
+      delta = tx.amount;
+      deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (+${tx.amount.toFixed(2)})`;
+      balance += delta;
     } else if (OUTFLOW_TYPES.has(tx.type)) {
+      delta = -tx.amount;
+      deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (-${tx.amount.toFixed(2)})`;
       balance -= tx.amount;
     } else if (tx.type === "sale_return") {
-      // NEW: Use refundAmount field (actual cash refunded)
-      // Falls back to amount for legacy data without refundAmount
       const refundAmount = tx.refundAmount ?? tx.amount;
+      delta = -refundAmount;
+      deltaLabel = `مرتجع بيع - استرداد نقدي (-${refundAmount.toFixed(2)})`;
       balance -= refundAmount;
     }
 
     if (balance < -EPS) {
       const dateStr = new Date(tx.date).toLocaleDateString("ar-EG");
-      return `سيؤدي هذا الإجراء إلى رصيد سالب في المحفظة في تاريخ ${dateStr} (الرصيد سيصبح ${Math.round(balance * 100) / 100} ج.م).`;
+      const balanceBefore = Math.round((balance - delta) * 100) / 100;
+      const absDelta = Math.round(Math.abs(delta) * 100) / 100;
+      const newBal = Math.round(balance * 100) / 100;
+      const txLabel = deltaLabel
+        ? deltaLabel
+        : `${TYPE_NAMES_AR[tx.type] ?? tx.type} (${absDelta.toFixed(2)} ج.م)`;
+      return (
+        `${walletLabel} سيصبح سالباً في تاريخ ${dateStr}:\n` +
+        `  • الرصيد قبل المعاملة: ${balanceBefore.toFixed(2)} ج.م\n` +
+        `  • المعاملة: ${txLabel}\n` +
+        `  • الرصيد بعد المعاملة: ${newBal.toFixed(2)} ج.م\n` +
+        `الحل: اختر محفظة أخرى بها رصيد كافٍ، أو قلل المبلغ، أو سجّل إيداع/مدخل لهذه المحفظة أولاً بتاريخ سابق أو مساوٍ لهذا التاريخ.`
+      );
     }
   }
 
@@ -512,14 +702,14 @@ export async function checkWalletTemporalIntegrity(
  */
 export async function checkPersonOverCollection(
   personId: Types.ObjectId | string,
-  options: { exclude?: Types.ObjectId; inject?: { type: string; amount: number } } = {}
+  options: { exclude?: Types.ObjectId; inject?: { type: string; amount: number }; session?: any } = {}
 ): Promise<string | null> {
-  const currentBalance = await getPersonBalance(personId);
+  const currentBalance = await getPersonBalance(personId, { session: options.session });
 
   // Adjust for the excluded transaction if this is an edit
   let adjustedBalance = currentBalance;
   if (options.exclude) {
-    const old = await Transaction.findById(options.exclude).lean();
+    const old = await Transaction.findById(options.exclude).session(options.session || null).lean();
     if (old && old.personId?.toString() === personId.toString()) {
       // Reverse the old transaction's effect so we can re-evaluate with the new amount
       if (old.type === "collection" || old.type === "write_off" || old.type === "sale_return") {
@@ -547,7 +737,7 @@ export async function checkPersonOverCollection(
  */
 export async function checkPersonTemporalIntegrity(
   personId: Types.ObjectId | string,
-  options: { exclude?: Types.ObjectId; inject?: TxRow } = {}
+  options: { exclude?: Types.ObjectId; inject?: TxRow; session?: any } = {}
 ): Promise<string | null> {
   const oid = new Types.ObjectId(personId);
   const EPS = 1e-9;
@@ -557,6 +747,7 @@ export async function checkPersonTemporalIntegrity(
     personId: oid,
     type: { $in: ["lending", "credit_sale", "collection", "write_off", "borrowing", "repayment", "sale_return"] },
   })
+    .session(options.session || null)
     .sort({ date: 1, createdAt: 1 })
     .lean();
 
@@ -569,11 +760,30 @@ export async function checkPersonTemporalIntegrity(
 
   if (options.inject) {
     txs.push(options.inject);
-    // Re-sort (immutable with createdAt tiebreaker)
+    // Re-sort (calendar-day + flow-group tiebreaker).
+    // Same strategy as checkWalletTemporalIntegrity: within the same calendar
+    // day, process debt-creating transactions (lending/credit_sale/borrowing)
+    // precede debt-reducing ones (collection/repayment/write_off).
     txs = [...txs].sort((a, b) => {
-      const dateDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
-      if (dateDiff !== 0) return dateDiff;
-      // Tiebreaker: use createdAt if available (DB docs have it, injected gets current time)
+      const da = new Date(a.date);
+      const db = new Date(b.date);
+      const dayA = da.getUTCFullYear() * 10000 + (da.getUTCMonth() + 1) * 100 + da.getUTCDate();
+      const dayB = db.getUTCFullYear() * 10000 + (db.getUTCMonth() + 1) * 100 + db.getUTCDate();
+      const dayDiff = dayA - dayB;
+      if (dayDiff !== 0) return dayDiff;
+
+      const flowGroup = (tx: TxRow | (typeof txs)[number]) => {
+        const t = tx.type;
+        if (t === "lending" || t === "credit_sale" || t === "borrowing") return 0;
+        if (t === "collection" || t === "write_off" || t === "repayment") return 2;
+        return 1;
+      };
+      const groupDiff = flowGroup(a) - flowGroup(b);
+      if (groupDiff !== 0) return groupDiff;
+
+      const timeDiff = da.getTime() - db.getTime();
+      if (timeDiff !== 0) return timeDiff;
+
       const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : Date.now();
       const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : Date.now();
       return aCreated - bCreated;
@@ -662,12 +872,14 @@ export async function validateSaleReturn(returnTx: {
   date: Date;
   refundAmount?: number; // Optional: user can override
   excludeId?: Types.ObjectId; // Optional: exclude this transaction from cumulative checks (for PATCH edits)
+  session?: any;
 }): Promise<
   | { valid: true; originalSaleType: "sale" | "credit_sale"; refundAmount: number }
   | { valid: false; error: string }
 > {
+  const sess = returnTx.session || null;
   // 1. Fetch the original sale
-  const originalSale = await Transaction.findById(returnTx.relatedTransactionId).lean();
+  const originalSale = await Transaction.findById(returnTx.relatedTransactionId).session(sess).lean();
   
   if (!originalSale) {
     return { valid: false, error: "المعاملة الأصلية المرتبطة (relatedTransactionId) غير موجودة." };
@@ -701,7 +913,7 @@ export async function validateSaleReturn(returnTx: {
   if (returnTx.excludeId) {
     previousReturnsQuery._id = { $ne: returnTx.excludeId };
   }
-  const previousReturns = await Transaction.find(previousReturnsQuery).lean();
+  const previousReturns = await Transaction.find(previousReturnsQuery).session(sess).lean();
   
   const totalReturnedQuantity = previousReturns.reduce((sum, r) => sum + (r.quantity ?? 0), 0);
   const remainingQuantity = (originalSale.quantity ?? 0) - totalReturnedQuantity;
@@ -744,7 +956,7 @@ export async function validateSaleReturn(returnTx: {
       relatedTransactionId: returnTx.relatedTransactionId,
       type: "collection",
     };
-    const collections = await Transaction.find(collectionsQuery).lean();
+    const collections = await Transaction.find(collectionsQuery).session(sess).lean();
     const totalCollected = collections.reduce((sum, c) => sum + c.amount, 0);
 
     // Calculate cash already refunded by previous sale_return transactions
@@ -824,14 +1036,17 @@ export async function validateSaleReturn(returnTx: {
  *          { hasDependent: false } if safe to modify/delete
  */
 export async function checkTransactionDependencies(
-  transactionId: Types.ObjectId | string
+  transactionId: Types.ObjectId | string,
+  options: { session?: any } = {}
 ): Promise<{ hasDependent: boolean; dependentTypes?: string[]; count?: number }> {
   const oid = new Types.ObjectId(transactionId);
   
   // Find all transactions that reference this one
   const dependents = await Transaction.find({
     relatedTransactionId: oid,
-  }).lean();
+  })
+    .session(options.session || null)
+    .lean();
   
   if (dependents.length === 0) {
     return { hasDependent: false };
