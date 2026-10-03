@@ -1,0 +1,531 @@
+// features/finance/components/NewTransactionModal.tsx
+"use client";
+
+import { useState } from "react";
+import {
+  TransactionType,
+  ClientWallet,
+  ClientFinancePerson,
+  ClientProduct,
+  ClientCategory,
+} from "../client-types";
+import { TRANSACTION_TYPE_CONFIG } from "../utils";
+
+interface NewTransactionModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+  wallets: ClientWallet[];
+  persons: ClientFinancePerson[];
+  products: ClientProduct[];
+  categories: ClientCategory[];
+  onRefreshData?: () => void;
+}
+
+const PRIMARY_TYPES: TransactionType[] = [
+  "income",
+  "expense",
+  "deposit",
+  "transfer",
+  "purchase",
+  "sale",
+  "credit_sale",
+  "collection",
+  "lending",
+  "borrowing",
+];
+
+export default function NewTransactionModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  wallets,
+  persons,
+  products,
+  categories,
+}: NewTransactionModalProps) {
+  const [type, setType] = useState<TransactionType>("expense");
+  const [amount, setAmount] = useState<string>("");
+  const [walletId, setWalletId] = useState<string>(wallets[0]?._id || "");
+  const [toWalletId, setToWalletId] = useState<string>("");
+  const [personId, setPersonId] = useState<string>("");
+  const [productId, setProductId] = useState<string>("");
+  const [quantity, setQuantity] = useState<string>("");
+  const [categoryId, setCategoryId] = useState<string>("");
+  const [date, setDate] = useState<string>(
+    new Date().toISOString().split("T")[0]
+  );
+  const [notes, setNotes] = useState<string>("");
+
+  // Down payment state for credit_sale
+  const [hasDownPayment, setHasDownPayment] = useState<boolean>(false);
+  const [downPayment, setDownPayment] = useState<string>("");
+  const [downPaymentWalletId, setDownPaymentWalletId] = useState<string>(
+    wallets[0]?._id || ""
+  );
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const numAmount = parseFloat(amount);
+    if (isNaN(numAmount) || numAmount <= 0) {
+      setError("يرجى إدخال مبلغ صحيح أكبر من الصفر.");
+      return;
+    }
+
+    const payload: Record<string, unknown> = {
+      type,
+      amount: numAmount,
+      date: new Date(date).toISOString(),
+      notes: notes.trim() || undefined,
+    };
+
+    if (type === "transfer") {
+      if (!walletId) {
+        setError("يرجى اختيار المحفظة المصدر.");
+        return;
+      }
+      if (!toWalletId) {
+        setError("يرجى اختيار المحفظة المحوّل إليها.");
+        return;
+      }
+      if (walletId === toWalletId) {
+        setError("لا يمكن التحويل إلى نفس المحفظة.");
+        return;
+      }
+      payload.walletId = walletId;
+      payload.toWalletId = toWalletId;
+    } else if (type === "purchase") {
+      if (!walletId) {
+        setError("يرجى اختيار المحفظة التي تم الشراء منها.");
+        return;
+      }
+      if (!productId) {
+        setError("يرجى اختيار المنتج / الأصل المشترى.");
+        return;
+      }
+      const numQty = parseFloat(quantity);
+      if (isNaN(numQty) || numQty <= 0) {
+        setError("يرجى إدخال كمية صحيحة (جرام أو عدد).");
+        return;
+      }
+      payload.walletId = walletId;
+      payload.productId = productId;
+      payload.quantity = numQty;
+    } else if (type === "sale") {
+      if (!walletId) {
+        setError("يرجى اختيار المحفظة المستلمة لمبلغ البيع.");
+        return;
+      }
+      if (!productId) {
+        setError("يرجى اختيار المنتج / الأصل المباع.");
+        return;
+      }
+      const numQty = parseFloat(quantity);
+      if (isNaN(numQty) || numQty <= 0) {
+        setError("يرجى إدخال كمية صحيحة.");
+        return;
+      }
+      payload.walletId = walletId;
+      payload.productId = productId;
+      payload.quantity = numQty;
+    } else if (type === "credit_sale") {
+      if (!personId) {
+        setError("يرجى اختيار العميل (المدين بكامل القيمة).");
+        return;
+      }
+      if (!productId) {
+        setError("يرجى اختيار المنتج / الأصل المباع.");
+        return;
+      }
+      const numQty = parseFloat(quantity);
+      if (isNaN(numQty) || numQty <= 0) {
+        setError("يرجى إدخال كمية صحيحة.");
+        return;
+      }
+      payload.personId = personId;
+      payload.productId = productId;
+      payload.quantity = numQty;
+
+      if (hasDownPayment) {
+        const dpNum = parseFloat(downPayment);
+        if (isNaN(dpNum) || dpNum <= 0) {
+          setError("يرجى إدخال مبلغ صحيح للدفعة المقدمة.");
+          return;
+        }
+        if (dpNum > numAmount) {
+          setError("الدفعة المقدمة لا يمكن أن تتجاوز إجمالي سعر البيع.");
+          return;
+        }
+        if (!downPaymentWalletId) {
+          setError("يرجى اختيار المحفظة المستلمة للدفعة المقدمة.");
+          return;
+        }
+        payload.downPayment = dpNum;
+        payload.downPaymentWalletId = downPaymentWalletId;
+      }
+    } else if (type === "lending" || type === "borrowing" || type === "collection") {
+      if (!walletId) {
+        setError("يرجى اختيار المحفظة.");
+        return;
+      }
+      if (!personId) {
+        setError("يرجى اختيار الشخص المعني.");
+        return;
+      }
+      payload.walletId = walletId;
+      payload.personId = personId;
+    } else {
+      // expense, deposit, income, withdrawal
+      if (!walletId) {
+        setError("يرجى اختيار المحفظة.");
+        return;
+      }
+      payload.walletId = walletId;
+      if (categoryId) payload.categoryId = categoryId;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/finance/transactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "حدث خطأ أثناء حفظ المعاملة.");
+      }
+
+      onSuccess();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const activeConfig = TRANSACTION_TYPE_CONFIG[type];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg bg-surface border border-border rounded-2xl shadow-2xl p-5 space-y-4 my-8 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-border pb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xl">{activeConfig.icon}</span>
+            <h2 className="text-base font-bold">تسجيل معاملة جديدة</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-text-muted hover:bg-border/40"
+          >
+            ✕
+          </button>
+        </div>
+
+        {error && (
+          <div className="p-3 text-xs font-bold text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Type Selector (Pills) */}
+          <div>
+            <label className="block text-xs font-bold text-text-muted mb-2">
+              نوع المعاملة *
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+              {PRIMARY_TYPES.map((t) => {
+                const conf = TRANSACTION_TYPE_CONFIG[t];
+                const isActive = type === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setType(t);
+                      setError(null);
+                    }}
+                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold transition-all border ${
+                      isActive
+                        ? `${conf.bgColor} ${conf.textColor} border-current shadow-xs scale-102`
+                        : "bg-bg border-border text-text-muted hover:border-text-muted/40"
+                    }`}
+                  >
+                    <div className="text-sm mb-0.5">{conf.icon}</div>
+                    <span className="block truncate">{conf.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Amount & Date */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                {type === "credit_sale" ? "إجمالي سعر البيع (ج.م) *" : "المبلغ (ج.م) *"}
+              </label>
+              <div className="relative">
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  placeholder="0.00"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text font-bold focus:outline-none focus:border-primary transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                التاريخ *
+              </label>
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+              />
+            </div>
+          </div>
+
+          {/* Primary Wallet (For types that touch wallet directly) */}
+          {type !== "credit_sale" && (
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                {type === "transfer"
+                  ? "من محفظة (المصدر) *"
+                  : type === "deposit" || type === "income" || type === "borrowing" || type === "collection" || type === "sale"
+                  ? "إيداع في محفظة *"
+                  : "سحب من محفظة *"}
+              </label>
+              <select
+                value={walletId}
+                onChange={(e) => setWalletId(e.target.value)}
+                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+              >
+                <option value="">اختر المحفظة...</option>
+                {wallets.map((w) => (
+                  <option key={w._id} value={w._id}>
+                    {w.name} (رصيد: {w.balance ?? 0} ج.م)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* To Wallet (Transfer only) */}
+          {type === "transfer" && (
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                إلى محفظة (الوجهة) *
+              </label>
+              <select
+                value={toWalletId}
+                onChange={(e) => setToWalletId(e.target.value)}
+                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+              >
+                <option value="">اختر المحفظة المستلمة...</option>
+                {wallets
+                  .filter((w) => w._id !== walletId)
+                  .map((w) => (
+                    <option key={w._id} value={w._id}>
+                      {w.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+
+          {/* Product & Quantity (Purchase, Sale, Credit Sale) */}
+          {(type === "purchase" || type === "sale" || type === "credit_sale") && (
+            <div className="grid grid-cols-2 gap-3 p-3 bg-primary/5 border border-primary/15 rounded-xl">
+              <div>
+                <label className="block text-xs font-bold text-text-muted mb-1">
+                  المنتج / الأصل *
+                </label>
+                <select
+                  value={productId}
+                  onChange={(e) => setProductId(e.target.value)}
+                  className="w-full bg-bg border border-border rounded-xl px-2.5 py-2 text-xs text-text focus:outline-none focus:border-primary transition-colors"
+                >
+                  <option value="">اختر الأصل...</option>
+                  {products.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} (المتوفر: {p.quantity})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-text-muted mb-1">
+                  الكمية (جرام / عدد) *
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.001"
+                  required
+                  placeholder="مثال: 5 أو 10.5"
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                  className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs text-text focus:outline-none focus:border-primary transition-colors"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Person Selector (Lending, Borrowing, Collection, Credit Sale) */}
+          {(type === "lending" ||
+            type === "borrowing" ||
+            type === "collection" ||
+            type === "credit_sale") && (
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                {type === "credit_sale" ? "العميل المشتري (المدين) *" : "الشخص المعني *"}
+              </label>
+              <select
+                value={personId}
+                onChange={(e) => setPersonId(e.target.value)}
+                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+              >
+                <option value="">اختر الشخص...</option>
+                {persons.map((p) => (
+                  <option key={p._id} value={p._id}>
+                    {p.name} {p.phone ? `(${p.phone})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Down Payment Section (Only for credit_sale) */}
+          {type === "credit_sale" && (
+            <div className="p-3 bg-indigo-500/5 border border-indigo-500/20 rounded-xl space-y-3">
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-text">
+                <input
+                  type="checkbox"
+                  checked={hasDownPayment}
+                  onChange={(e) => setHasDownPayment(e.target.checked)}
+                  className="rounded border-border text-primary focus:ring-primary w-4 h-4"
+                />
+                <span>توجد دفعة مقدمة نقدية استلمتها الآن</span>
+              </label>
+
+              {hasDownPayment && (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted mb-1">
+                      مبلغ المقدم (ج.م) *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      required={hasDownPayment}
+                      placeholder="0.00"
+                      value={downPayment}
+                      onChange={(e) => setDownPayment(e.target.value)}
+                      className="w-full bg-bg border border-border rounded-lg px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted mb-1">
+                      محفظة استلام المقدم *
+                    </label>
+                    <select
+                      value={downPaymentWalletId}
+                      onChange={(e) => setDownPaymentWalletId(e.target.value)}
+                      className="w-full bg-bg border border-border rounded-lg px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                    >
+                      <option value="">اختر المحفظة...</option>
+                      {wallets.map((w) => (
+                        <option key={w._id} value={w._id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Category (Expense, Deposit, or Income) */}
+          {(type === "expense" || type === "deposit" || type === "income") && (
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                التصنيف (اختياري)
+              </label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+              >
+                <option value="">بدون تصنيف</option>
+                {categories.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Notes */}
+          <div>
+            <label className="block text-xs font-bold text-text-muted mb-1">
+              ملاحظات
+            </label>
+            <input
+              type="text"
+              placeholder="مثال: فاتورة رقم، سبب المعاملة..."
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+            />
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2 pt-2">
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex-1 py-2.5 px-4 bg-primary text-white font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50"
+            >
+              {loading ? "جاري الحفظ..." : "تسجيل المعاملة"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="py-2.5 px-4 bg-bg border border-border text-text font-bold text-sm rounded-xl active:scale-98 transition-transform"
+            >
+              إلغاء
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

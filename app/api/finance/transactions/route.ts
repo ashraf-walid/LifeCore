@@ -1,0 +1,470 @@
+// app/api/finance/transactions/route.ts
+// GET  → list transactions (with optional filters)
+// POST → create a new transaction
+//        - Temporal integrity check: replays the full chronological timeline
+//          for the affected product and/or wallet after inserting the new
+//          transaction. Rejects if quantity or balance would go negative at
+//          any historical point (not just the current snapshot).
+
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB, withTransactionSafe } from "@/lib/mongodb";
+import { Transaction, Product } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+import {
+  checkProductTemporalIntegrity,
+  checkWalletTemporalIntegrity,
+  checkPersonOverCollection,
+  checkPersonTemporalIntegrity,
+  validateSaleReturn,
+  getProductStockAndCost,
+} from "@/features/finance/services/finance-calculator";
+import type { TransactionType } from "@/features/finance/types";
+
+// ─────────────────────────────────────────────
+// Validation rules per transaction type
+// ─────────────────────────────────────────────
+function validateBody(body: Record<string, unknown>): string | null {
+  const { type, walletId, toWalletId, personId, productId, quantity, downPayment, downPaymentWalletId, amount } = body as {
+    type: TransactionType;
+    walletId?: string;
+    toWalletId?: string;
+    personId?: string;
+    productId?: string;
+    quantity?: number;
+    downPayment?: number;
+    downPaymentWalletId?: string;
+    amount?: number;
+  };
+
+  switch (type) {
+    case "transfer":
+      if (!walletId) return "التحويل يحتاج إلى محفظة مصدر (walletId).";
+      if (!toWalletId) return "التحويل يحتاج إلى محفظة مستلمة (toWalletId).";
+      if (walletId === toWalletId) return "المحفظة المصدر والوجهة لا يمكن أن تكون نفس المحفظة.";
+      break;
+
+    case "purchase":
+      if (!productId) return "الشراء يحتاج إلى تحديد المنتج (productId).";
+      if (!quantity || quantity <= 0) return "الشراء يحتاج إلى كمية موجبة.";
+      break;
+
+    case "sale":
+      if (!walletId) return "البيع النقدي يحتاج إلى محفظة استلام (walletId).";
+      if (!productId) return "البيع يحتاج إلى تحديد المنتج (productId).";
+      if (!quantity || quantity <= 0) return "البيع يحتاج إلى كمية موجبة.";
+      break;
+
+    case "credit_sale":
+      if (!personId) return "البيع الآجل يحتاج إلى تحديد العميل (personId).";
+      if (!productId) return "البيع الآجل يحتاج إلى تحديد المنتج (productId).";
+      if (!quantity || quantity <= 0) return "البيع الآجل يحتاج إلى كمية موجبة.";
+      if (downPayment && Number(downPayment) > 0) {
+        if (!downPaymentWalletId) return "عند وجود دفعة مقدمة يجب تحديد محفظة الاستلام.";
+        if (amount && Number(downPayment) > Number(amount)) return "الدفعة المقدمة لا يمكن أن تتجاوز إجمالي سعر البيع.";
+      }
+      break;
+
+    case "lending":
+    case "borrowing":
+    case "collection":
+    case "repayment":
+      if (!walletId) return `${type} يحتاج إلى محفظة (walletId).`;
+      if (!personId) return `${type} يحتاج إلى شخص (personId).`;
+      break;
+
+    case "deposit":
+    case "withdrawal":
+    case "income":
+    case "expense":
+      if (!walletId) return `${type} يحتاج إلى محفظة (walletId).`;
+      break;
+
+    case "sale_return":
+      if (!body.relatedTransactionId) return "مرتجع البيع يحتاج إلى ربطه بالبيعة الأصلية (relatedTransactionId).";
+      if (!productId) return "مرتجع البيع يحتاج إلى تحديد المنتج (productId).";
+      if (!quantity || quantity <= 0) return "مرتجع البيع يحتاج إلى كمية موجبة.";
+      // walletId or personId will be validated against original sale type in the detailed validation below
+      break;
+
+    case "purchase_return":
+      if (!walletId) return "مرتجع الشراء يحتاج إلى محفظة لاستلام المبلغ المسترد (walletId).";
+      if (!productId) return "مرتجع الشراء يحتاج إلى تحديد المنتج (productId).";
+      if (!quantity || quantity <= 0) return "مرتجع الشراء يحتاج إلى كمية موجبة.";
+      break;
+
+    case "write_off":
+      if (!personId) return "شطب الدين يحتاج إلى تحديد الشخص (personId).";
+      break;
+  }
+
+  return null;
+}
+
+// ─────────────────────────────────────────────
+// POST /api/finance/transactions
+// ─────────────────────────────────────────────
+export async function POST(req: NextRequest) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+
+    const body = await req.json();
+    const { type, productId, quantity, downPayment, downPaymentWalletId } = body;
+
+    if (!type) {
+      return NextResponse.json({ error: "نوع المعاملة مطلوب." }, { status: 400 });
+    }
+
+    if (!body.amount || body.amount <= 0) {
+      return NextResponse.json({ error: "المبلغ يجب أن يكون أكبر من الصفر." }, { status: 400 });
+    }
+
+    const validationError = validateBody(body);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
+    }
+
+    const txDate = body.date ? new Date(body.date) : new Date();
+
+    // ── Sale Return Validation ────────────────────────────────
+    // sale_return must reference an original sale and validate against it
+    if (type === "sale_return") {
+      if (!Types.ObjectId.isValid(body.relatedTransactionId)) {
+        return NextResponse.json({ error: "معرف المعاملة الأصلية (relatedTransactionId) غير صالح." }, { status: 400 });
+      }
+
+      const saleReturnValidation = await validateSaleReturn({
+        relatedTransactionId: new Types.ObjectId(body.relatedTransactionId),
+        productId: new Types.ObjectId(productId),
+        quantity: Number(quantity),
+        personId: body.personId ? new Types.ObjectId(body.personId) : undefined,
+        walletId: body.walletId ? new Types.ObjectId(body.walletId) : undefined,
+        amount: Number(body.amount),
+        date: txDate,
+        refundAmount: body.refundAmount !== undefined ? Number(body.refundAmount) : undefined,
+      });
+
+      if (!saleReturnValidation.valid) {
+        return NextResponse.json({ error: saleReturnValidation.error }, { status: 422 });
+      }
+
+      // Set the calculated refundAmount (from validation logic)
+      body.refundAmount = saleReturnValidation.refundAmount;
+
+      // Ensure correct field is provided based on original sale type
+      if (saleReturnValidation.originalSaleType === "sale" && !body.walletId) {
+        return NextResponse.json({ error: "مرتجع البيع النقدي يحتاج إلى محفظة لصرف الاسترداد (walletId)." }, { status: 400 });
+      }
+      if (saleReturnValidation.originalSaleType === "credit_sale" && !body.personId) {
+        return NextResponse.json({ error: "مرتجع البيع الآجل يحتاج إلى تحديد الشخص (personId)." }, { status: 400 });
+      }
+    }
+
+    // ── Temporal Integrity: Product ───────────────────────────
+    // For sale, credit_sale, sale_return, and purchase_return — inject the new
+    // transaction into the chronological replay and reject if quantity goes
+    // negative at any historical point.
+    if (
+      (type === "sale" || type === "credit_sale" || type === "sale_return" || type === "purchase_return") &&
+      productId &&
+      quantity
+    ) {
+      if (!Types.ObjectId.isValid(productId)) {
+        return NextResponse.json({ error: "معرف المنتج غير صالح." }, { status: 400 });
+      }
+
+      const product = await Product.findById(productId);
+      if (!product) {
+        return NextResponse.json({ error: "المنتج غير موجود." }, { status: 404 });
+      }
+
+      // ── Calculate unitCost for sale/credit_sale ─────────────────
+      // Store averageCost at time of sale for display/audit only.
+      // Rounded to 2dp (piasters) — the authoritative COGS is always replay-computed.
+      let calculatedUnitCost: number | undefined = undefined;
+      if (type === "sale" || type === "credit_sale") {
+        const stockData = await getProductStockAndCost(productId);
+        calculatedUnitCost = Math.round(stockData.averageCost * 100) / 100;
+        // Override body.unitCost with the calculated value
+        body.unitCost = calculatedUnitCost;
+      }
+
+      const productError = await checkProductTemporalIntegrity(productId, {
+        inject: {
+          type,
+          date: txDate,
+          amount: Number(body.amount),
+          quantity: Number(quantity),
+          unitCost: body.unitCost ? Number(body.unitCost) : undefined,
+        },
+      });
+      if (productError) {
+        return NextResponse.json({ error: productError }, { status: 422 });
+      }
+    }
+
+    // ── Over-Collection Guard ─────────────────────────────────
+    // collection, write_off, and sale_return (on credit) must not exceed person's debt
+    if ((type === "collection" || type === "write_off" || type === "sale_return") && body.personId) {
+      if (!Types.ObjectId.isValid(body.personId)) {
+        return NextResponse.json({ error: "معرف الشخص غير صالح." }, { status: 400 });
+      }
+      const overCollectionError = await checkPersonOverCollection(body.personId, {
+        inject: { type, amount: Number(body.amount) },
+      });
+      if (overCollectionError) {
+        return NextResponse.json({ error: overCollectionError }, { status: 422 });
+      }
+    }
+
+    // ── Temporal Integrity: Person ────────────────────────────
+    // For transactions affecting person debt balance (credit_sale, lending, collection,
+    // write_off, borrowing, repayment, sale_return[credit]), inject the new transaction
+    // into the person's chronological replay and reject if balance goes negative at any
+    // historical point (prevents over-collection or over-repayment).
+    if (
+      (type === "credit_sale" || type === "lending" || type === "collection" || 
+       type === "write_off" || type === "borrowing" || type === "repayment" ||
+       (type === "sale_return" && body.personId)) &&
+      body.personId
+    ) {
+      const personError = await checkPersonTemporalIntegrity(body.personId, {
+        inject: {
+          type,
+          date: txDate,
+          amount: Number(body.amount),
+          personId: new Types.ObjectId(body.personId),
+        },
+      });
+      if (personError) {
+        return NextResponse.json({ error: personError }, { status: 422 });
+      }
+    }
+
+    // ── Temporal Integrity: Wallet ────────────────────────────
+    // For transaction types that debit a wallet, inject the new transaction
+    // into the wallet's chronological replay and reject if balance goes negative.
+    // sale_return: only check if walletId is present (cash return)
+    const WALLET_DEBIT_TYPES: TransactionType[] = ["withdrawal", "expense", "lending", "purchase", "repayment"];
+    const shouldCheckWallet =
+      WALLET_DEBIT_TYPES.includes(type as TransactionType) ||
+      (type === "sale_return" && body.walletId);
+
+    if (shouldCheckWallet && body.walletId) {
+      if (!Types.ObjectId.isValid(body.walletId)) {
+        return NextResponse.json({ error: "معرف المحفظة غير صالح." }, { status: 400 });
+      }
+
+      const walletError = await checkWalletTemporalIntegrity(body.walletId, {
+        inject: {
+          type,
+          date: txDate,
+          amount: Number(body.amount),
+          walletId: new Types.ObjectId(body.walletId),
+        },
+      });
+      if (walletError) {
+        return NextResponse.json({ error: walletError }, { status: 422 });
+      }
+    }
+
+    // transfer: check both source and destination wallets
+    if (type === "transfer" && body.walletId) {
+      const walletError = await checkWalletTemporalIntegrity(body.walletId, {
+        inject: {
+          type: "transfer",
+          date: txDate,
+          amount: Number(body.amount),
+          walletId: new Types.ObjectId(body.walletId),
+          toWalletId: body.toWalletId ? new Types.ObjectId(body.toWalletId) : undefined,
+        },
+      });
+      if (walletError) {
+        return NextResponse.json({ error: walletError }, { status: 422 });
+      }
+
+      // Also validate destination wallet has capacity (though balance going positive is always OK,
+      // we replay to ensure historical integrity if transactions are backdated)
+      if (body.toWalletId && Types.ObjectId.isValid(body.toWalletId)) {
+        const toWalletError = await checkWalletTemporalIntegrity(body.toWalletId, {
+          inject: {
+            type: "transfer",
+            date: txDate,
+            amount: Number(body.amount),
+            walletId: new Types.ObjectId(body.walletId),
+            toWalletId: new Types.ObjectId(body.toWalletId),
+          },
+        });
+        if (toWalletError) {
+          return NextResponse.json({ error: `خطأ في المحفظة المستقبلة: ${toWalletError}` }, { status: 422 });
+        }
+      }
+    }
+
+    // ── Clean payload for Transaction creation ────────────────
+    const txPayload: Record<string, unknown> = {
+      amount: Number(body.amount),
+      type,
+      date: txDate,
+      notes: body.notes?.trim() || undefined,
+    };
+
+    if (body.walletId && Types.ObjectId.isValid(body.walletId)) {
+      txPayload.walletId = new Types.ObjectId(body.walletId);
+    }
+    if (body.toWalletId && Types.ObjectId.isValid(body.toWalletId)) {
+      txPayload.toWalletId = new Types.ObjectId(body.toWalletId);
+    }
+    if (body.personId && Types.ObjectId.isValid(body.personId)) {
+      txPayload.personId = new Types.ObjectId(body.personId);
+    }
+    if (body.productId && Types.ObjectId.isValid(body.productId)) {
+      txPayload.productId = new Types.ObjectId(body.productId);
+      // Round quantity to 3 decimal places (supports gold grams and similar fractional units)
+      txPayload.quantity = Math.round(Number(quantity) * 1000) / 1000;
+      if (body.unitCost !== undefined) txPayload.unitCost = Number(body.unitCost);
+    }
+    if (body.categoryId && Types.ObjectId.isValid(body.categoryId)) {
+      txPayload.categoryId = new Types.ObjectId(body.categoryId);
+    }
+    if (body.relatedTransactionId && Types.ObjectId.isValid(body.relatedTransactionId)) {
+      txPayload.relatedTransactionId = new Types.ObjectId(body.relatedTransactionId);
+    }
+    if (type === "sale_return" && body.refundAmount !== undefined) {
+      txPayload.refundAmount = Number(body.refundAmount);
+    }
+
+    // ── Atomic write: credit_sale + optional down-payment collection ─
+    // Both documents are created inside a single MongoDB transaction so
+    // they either both commit or both roll back.
+    // Falls back to sequential (non-transactional) execution on standalone
+    // MongoDB instances (local dev without --replSet).
+    const { transaction, downPaymentTransaction } = await withTransactionSafe(async (session) => {
+      const sessionOpt = session ? { session } : {};
+
+      // 1. Create main transaction
+      const [tx] = await Transaction.create([txPayload], sessionOpt);
+
+      // 2. If credit_sale has a down payment, record atomic collection linked to it
+      const dpNum = downPayment ? Number(downPayment) : 0;
+      let dpTx = null;
+
+      if (type === "credit_sale" && dpNum > 0 && downPaymentWalletId && Types.ObjectId.isValid(downPaymentWalletId)) {
+        const [created] = await Transaction.create(
+          [
+            {
+              type: "collection",
+              amount: dpNum,
+              walletId: new Types.ObjectId(downPaymentWalletId),
+              personId: new Types.ObjectId(body.personId),
+              relatedTransactionId: tx._id,
+              date: txDate,
+              notes: `دفعة مقدمة - ${body.notes ? body.notes.trim() : "بيع آجل"}`,
+            },
+          ],
+          sessionOpt
+        );
+        dpTx = created;
+      }
+
+      return { transaction: tx, downPaymentTransaction: dpTx };
+    });
+
+    return NextResponse.json(
+      {
+        ...transaction.toObject(),
+        downPaymentTransaction: downPaymentTransaction ? downPaymentTransaction.toObject() : undefined,
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("POST /api/finance/transactions error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+// ─────────────────────────────────────────────
+// GET /api/finance/transactions
+// Query params (all optional):
+//   type        → filter by transaction type
+//   walletId    → filter by wallet
+//   personId    → filter by person
+//   productId   → filter by product
+//   from        → start date (ISO string)
+//   to          → end date (ISO string)
+//   limit       → max results (default 50)
+//   page        → page number (default 1)
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+
+    const { searchParams } = new URL(req.url);
+
+    const filter: Record<string, unknown> = {};
+
+    const type = searchParams.get("type");
+    if (type) filter.type = type;
+
+    const walletId = searchParams.get("walletId");
+    if (walletId && Types.ObjectId.isValid(walletId)) {
+      filter.$or = [
+        { walletId: new Types.ObjectId(walletId) },
+        { toWalletId: new Types.ObjectId(walletId) },
+      ];
+    }
+
+    const personId = searchParams.get("personId");
+    if (personId && Types.ObjectId.isValid(personId)) {
+      filter.personId = new Types.ObjectId(personId);
+    }
+
+    const productId = searchParams.get("productId");
+    if (productId && Types.ObjectId.isValid(productId)) {
+      filter.productId = new Types.ObjectId(productId);
+    }
+
+    const from = searchParams.get("from");
+    const to = searchParams.get("to");
+    if (from || to) {
+      filter.date = {};
+      if (from) (filter.date as Record<string, Date>).$gte = new Date(from);
+      if (to) (filter.date as Record<string, Date>).$lte = new Date(to);
+    }
+
+    const limit = Math.min(parseInt(searchParams.get("limit") ?? "50"), 200);
+    const page = Math.max(parseInt(searchParams.get("page") ?? "1"), 1);
+    const skip = (page - 1) * limit;
+
+    const [transactions, total] = await Promise.all([
+      Transaction.find(filter)
+        .sort({ date: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate("walletId", "name type")
+        .populate("toWalletId", "name type")
+        .populate("personId", "name")
+        .populate("productId", "name purchasePrice")
+        .populate("categoryId", "name")
+        .lean(),
+      Transaction.countDocuments(filter),
+    ]);
+
+    return NextResponse.json({
+      data: transactions,
+      transactions,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    });
+  } catch (err) {
+    console.error("GET /api/finance/transactions error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

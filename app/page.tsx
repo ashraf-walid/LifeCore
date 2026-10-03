@@ -147,23 +147,23 @@ export default function HomePage() {
           <h2 className="font-semibold mb-2 px-1">⚡ إضافة سريعة</h2>
           <div className="grid grid-cols-3 gap-2">
             <Link
+              href="/finance"
+              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
+            >
+              💰 المالية
+            </Link>
+            <Link
+              href="/missions"
+              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
+            >
+              🎯 مهمة
+            </Link>
+            <Link
               href="/notes"
-              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
+              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
             >
               📝 ملاحظة
             </Link>
-            {/* <Link
-              href="/people"
-              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
-            >
-              👤 شخص
-            </Link>
-            <Link
-              href="/links"
-              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform"
-            >
-              🔗 رابط
-            </Link> */}
           </div>
         </div>
 

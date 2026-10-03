@@ -1,0 +1,528 @@
+// app/finance/page.tsx
+"use client";
+
+import { useEffect, useState, useCallback } from "react";
+import AppShell from "@/components/layout/AppShell";
+import {
+  TRANSACTION_TYPE_CONFIG,
+  WALLET_TYPE_CONFIG,
+  formatMoney,
+  formatNumber,
+} from "@/features/finance/utils";
+import NewTransactionModal from "@/features/finance/components/NewTransactionModal";
+import AddWalletModal from "@/features/finance/components/AddWalletModal";
+import AddProductModal from "@/features/finance/components/AddProductModal";
+import AddPersonModal from "@/features/finance/components/AddPersonModal";
+import LoginModal from "@/features/finance/components/LoginModal";
+import { useFinanceData, clearFinanceCache } from "@/features/finance/hooks/useFinanceData";
+
+type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
+type AuthStatus = "checking" | "authenticated" | "unauthenticated";
+
+const TABS: { id: ActiveTab; label: string; icon: string }[] = [
+  { id: "transactions", label: "المعاملات", icon: "🧾" },
+  { id: "wallets",      label: "المحافظ",   icon: "💳" },
+  { id: "assets",       label: "الأصول",    icon: "🪙" },
+  { id: "debts",        label: "الديون",    icon: "🤝" },
+];
+
+const TX_FILTERS = [
+  { id: "all",      label: "الكل"       },
+  { id: "expense",  label: "مصروفات"    },
+  { id: "income",   label: "مداخيل"     },
+  { id: "trading",  label: "بيع وشراء"  },
+  { id: "debts",    label: "ديون"       },
+  { id: "transfer", label: "تحويلات"    },
+];
+
+export default function FinancePage() {
+  const [authStatus, setAuthStatus]                 = useState<AuthStatus>("checking");
+  const [activeTab, setActiveTab]                   = useState<ActiveTab>("transactions");
+  const [isTxModalOpen, setIsTxModalOpen]           = useState(false);
+  const [isWalletModalOpen, setIsWalletModalOpen]   = useState(false);
+  const [isProductModalOpen, setIsProductModalOpen] = useState(false);
+  const [isPersonModalOpen, setIsPersonModalOpen]   = useState(false);
+  const [txFilter, setTxFilter]                     = useState("all");
+
+  // ── Auth check on mount ────────────────────────────────────
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/finance/summary");
+        setAuthStatus(res.status === 401 || res.status === 403 ? "unauthenticated" : "authenticated");
+      } catch {
+        setAuthStatus("unauthenticated");
+      }
+    })();
+  }, []);
+
+  const handleLogout = async () => {
+    clearFinanceCache();
+    await fetch("/api/auth/logout", { method: "POST" });
+    setAuthStatus("unauthenticated");
+  };
+
+  // ── Finance data — from session cache or network ───────────
+  const {
+    summary, wallets, transactions, products, persons, categories,
+    loading, refreshing, invalidate,
+  } = useFinanceData(authStatus === "authenticated");
+
+  const handleDeleteTransaction = useCallback(async (id: string) => {
+    if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
+    try {
+      const res = await fetch(`/api/finance/transactions/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        await invalidate();
+      } else {
+        const data = await res.json();
+        alert(data.error || "فشل حذف المعاملة.");
+      }
+    } catch {
+      alert("حدث خطأ أثناء الحذف.");
+    }
+  }, [invalidate]);
+
+  const filteredTransactions = transactions.filter((t) => {
+    if (txFilter === "all")      return true;
+    if (txFilter === "expense")  return t.type === "expense"  || t.type === "withdrawal";
+    if (txFilter === "income")   return t.type === "deposit"  || t.type === "income" || t.type === "sale";
+    if (txFilter === "trading")  return t.type === "purchase" || t.type === "sale"   || t.type === "credit_sale";
+    if (txFilter === "debts")    return ["lending","borrowing","collection","credit_sale"].includes(t.type);
+    if (txFilter === "transfer") return t.type === "transfer";
+    return true;
+  });
+
+  // ── Auth gates ─────────────────────────────────────────────
+  if (authStatus === "checking") {
+    return (
+      <AppShell>
+        <div className="flex items-center justify-center min-h-[60vh]">
+          <p className="text-sm text-text-muted animate-pulse">جاري التحقق...</p>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (authStatus === "unauthenticated") {
+    return (
+      <AppShell>
+        <LoginModal onSuccess={() => setAuthStatus("authenticated")} />
+      </AppShell>
+    );
+  }
+
+  // ── Tab badge counts ───────────────────────────────────────
+  const tabCount: Record<ActiveTab, number | null> = {
+    transactions: null,
+    wallets:      wallets.length,
+    assets:       products.length,
+    debts:        persons.length,
+  };
+
+  return (
+    <AppShell>
+      <div className="px-3 pt-3 pb-4 space-y-3 max-w-2xl mx-auto">
+
+        {/* ── Header ─────────────────────────────────────────── */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-lg font-black flex items-center gap-1.5 leading-tight">
+              <span>💰</span>
+              <span className="truncate">المالية والأصول</span>
+            </h1>
+            <p className="text-[11px] text-text-muted mt-0.5 leading-tight flex items-center gap-1.5">
+              <span>السيولة · الأصول · الديون</span>
+              {refreshing && (
+                <span className="text-[10px] text-primary animate-pulse">تحديث...</span>
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => setIsTxModalOpen(true)}
+              className="flex items-center gap-1 bg-primary text-white text-xs font-bold py-2 px-3 rounded-xl active:scale-95 transition-transform"
+            >
+              <span className="text-sm leading-none">+</span>
+              <span>جديدة</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              title="تسجيل الخروج"
+              className="w-8 h-8 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-rose-500 hover:border-rose-500/40 active:scale-95 transition-all text-base"
+            >
+              🚪
+            </button>
+          </div>
+        </div>
+
+        {/* ── Summary Cards ──────────────────────────────────── */}
+        {/* Net Worth — full width hero */}
+        <div className="bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs">
+          <div>
+            <p className="text-[11px] text-text-muted font-bold">صافي الثروة</p>
+            <p className="text-2xl font-black text-text mt-0.5 tracking-tight leading-none">
+              {summary ? formatMoney(summary.netWorth) : "—"}
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-xl shrink-0">
+            💎
+          </div>
+        </div>
+
+        {/* 3 metric cards — equal columns, no truncation risk */}
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { label: "السيولة",  icon: "💵", color: "text-emerald-500", val: summary?.liquidity },
+            { label: "الأصول",   icon: "📦", color: "text-amber-500",   val: summary?.inventoryValue },
+            { label: "الديون",   icon: "🤝", color: "text-violet-500",  val: summary ? summary.debtsOwedToMe - summary.debtsIOwe : undefined },
+          ].map(({ label, icon, color, val }) => (
+            <div key={label} className="bg-surface border border-border rounded-2xl p-3 flex flex-col gap-1.5">
+              <div className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
+                <span>{icon}</span>
+                <span>{label}</span>
+              </div>
+              <p className="text-xs font-black text-text leading-none">
+                {val !== undefined ? formatMoney(val) : "—"}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* ── Tab Bar — icon + short label, no overflow ──────── */}
+        <div className="grid grid-cols-4 gap-1 bg-surface border border-border p-1 rounded-2xl">
+          {TABS.map(({ id, label, icon }) => {
+            const count = tabCount[id];
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setActiveTab(id)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl text-[10px] font-bold transition-all leading-tight ${
+                  active
+                    ? "bg-primary text-white shadow-xs"
+                    : "text-text-muted hover:text-text"
+                }`}
+              >
+                <span className="text-base leading-none">{icon}</span>
+                <span>{label}</span>
+                {count !== null && count > 0 && (
+                  <span className={`text-[9px] font-black leading-none ${active ? "opacity-80" : "text-text-muted"}`}>
+                    ({count})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ══════════════════════════════════════════════════════
+            TAB 1 — Transactions
+        ══════════════════════════════════════════════════════ */}
+        {activeTab === "transactions" && (
+          <div className="space-y-3">
+
+            {/* Filter strip — horizontal scroll */}
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none -mx-3 px-3">
+              {TX_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setTxFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap border text-xs font-bold shrink-0 transition-all ${
+                    txFilter === f.id
+                      ? "bg-primary/10 border-primary text-primary"
+                      : "bg-surface border-border text-text-muted"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {loading ? (
+              <div className="py-10 text-center text-text-muted text-xs animate-pulse">
+                جاري تحميل المعاملات...
+              </div>
+            ) : filteredTransactions.length === 0 ? (
+              <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
+                <span className="text-4xl block">🧾</span>
+                <p className="text-sm font-bold">لا توجد معاملات</p>
+                <p className="text-xs text-text-muted">اضغط على + جديدة لتسجيل أول معاملة</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {filteredTransactions.map((tx) => {
+                  const cfg       = TRANSACTION_TYPE_CONFIG[tx.type];
+                  const walletObj = typeof tx.walletId  === "object" ? tx.walletId  : null;
+                  const personObj = typeof tx.personId  === "object" ? tx.personId  : null;
+                  const productObj= typeof tx.productId === "object" ? tx.productId : null;
+                  const catObj    = typeof tx.categoryId=== "object" ? tx.categoryId: null;
+
+                  const amountColor =
+                    cfg.sign === "+" ? "text-emerald-500"
+                    : cfg.sign === "-" ? "text-rose-500"
+                    : "text-sky-500";
+
+                  return (
+                    <div
+                      key={tx._id}
+                      className="bg-surface border border-border rounded-2xl p-3 flex items-center gap-3 shadow-2xs"
+                    >
+                      {/* Icon */}
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
+                        {cfg.icon}
+                      </div>
+
+                      {/* Body — takes remaining space, clips gracefully */}
+                      <div className="flex-1 min-w-0 space-y-0.5">
+                        {/* Row 1: type label + tags */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-bold shrink-0">{cfg.label}</span>
+                          {catObj && (
+                            <span className="text-[10px] bg-bg px-1.5 py-0.5 rounded-md text-text-muted border border-border shrink-0">
+                              {catObj.name}
+                            </span>
+                          )}
+                          {productObj && (
+                            <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[90px] truncate">
+                              {productObj.name}{tx.quantity ? ` ×${tx.quantity}` : ""}
+                            </span>
+                          )}
+                          {personObj && (
+                            <span className="text-[10px] bg-violet-500/10 text-violet-600 dark:text-violet-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[80px] truncate">
+                              👤 {personObj.name}
+                            </span>
+                          )}
+                        </div>
+                        {/* Row 2: meta */}
+                        <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap leading-tight">
+                          {walletObj && <span className="truncate max-w-[70px]">💳 {walletObj.name}</span>}
+                          <span>
+                            {new Date(tx.date).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
+                          </span>
+                          {tx.notes && (
+                            <span className="truncate max-w-[100px]">{tx.notes}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Amount + delete */}
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <p className={`text-sm font-black leading-none ${amountColor}`}>
+                          {cfg.sign} {formatMoney(tx.amount)}
+                        </p>
+                        <button
+                          onClick={() => handleDeleteTransaction(tx._id)}
+                          className="text-[10px] text-text-muted hover:text-rose-500 px-1.5 py-0.5 rounded-lg hover:bg-rose-500/10 transition-colors leading-none"
+                          title="حذف"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════
+            TAB 2 — Wallets
+        ══════════════════════════════════════════════════════ */}
+        {activeTab === "wallets" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">المحافظ النشطة</h3>
+              <button
+                onClick={() => setIsWalletModalOpen(true)}
+                className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
+              >
+                + إضافة
+              </button>
+            </div>
+
+            {wallets.length === 0 ? (
+              <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
+                <span className="text-4xl block">💳</span>
+                <p className="text-sm font-bold">لا توجد محافظ</p>
+                <p className="text-xs text-text-muted">أضف محفظتك الأولى (كاش، بنك، إلكترونية)</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {wallets.map((w) => {
+                  const cfg = WALLET_TYPE_CONFIG[w.type] ?? { label: "أخرى", icon: "💳" };
+                  return (
+                    <div
+                      key={w._id}
+                      className="bg-surface border border-border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-2xl shrink-0">{cfg.icon}</span>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold truncate">{w.name}</h4>
+                          <span className="text-[10px] text-text-muted">{cfg.label}</span>
+                        </div>
+                      </div>
+                      <div className="pt-2 border-t border-border/50 flex items-center justify-between">
+                        <span className="text-[10px] text-text-muted">الرصيد</span>
+                        <span className="text-sm font-black text-primary">{formatMoney(w.balance ?? 0)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════
+            TAB 3 — Assets & Gold
+        ══════════════════════════════════════════════════════ */}
+        {activeTab === "assets" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold">الأصول والمخزون</h3>
+                <p className="text-[11px] text-text-muted">تُحدَّث تلقائياً مع كل شراء أو بيع</p>
+              </div>
+              <button
+                onClick={() => setIsProductModalOpen(true)}
+                className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
+              >
+                + إضافة
+              </button>
+            </div>
+
+            {products.length === 0 ? (
+              <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
+                <span className="text-4xl block">📦</span>
+                <p className="text-sm font-bold">لا توجد أصول</p>
+                <p className="text-xs text-text-muted">أضف الذهب أو البضاعة لتتبع قيمتها</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {products.map((p) => (
+                  <div
+                    key={p._id}
+                    className="bg-surface border border-border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500 flex items-center justify-center text-lg shrink-0">
+                      🪙
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-text-muted mt-0.5">
+                        <span>الكمية: {formatNumber(p.quantity)}</span>
+                        <span>·</span>
+                        <span>سعر الشراء: {formatMoney(p.purchasePrice)}</span>
+                      </div>
+                    </div>
+                    <div className="text-left shrink-0">
+                      <p className="text-[10px] text-text-muted font-bold">القيمة</p>
+                      <p className="text-sm font-black text-amber-600 dark:text-amber-400">
+                        {formatMoney((p.quantity || 0) * (p.purchasePrice || 0))}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════
+            TAB 4 — Debts & Persons
+        ══════════════════════════════════════════════════════ */}
+        {activeTab === "debts" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold">الديون والمستحقات</h3>
+                <p className="text-[11px] text-text-muted">معاملات الآجل والديون</p>
+              </div>
+              <button
+                onClick={() => setIsPersonModalOpen(true)}
+                className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
+              >
+                + إضافة
+              </button>
+            </div>
+
+            {persons.length === 0 ? (
+              <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
+                <span className="text-4xl block">👥</span>
+                <p className="text-sm font-bold">لا توجد جهات مالية</p>
+                <p className="text-xs text-text-muted">أضف الأشخاص لتتبع الديون والأقساط</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {persons.map((p) => {
+                  const bal    = p.balance ?? 0;
+                  const owesMe = bal > 0;
+                  const iOwe   = bal < 0;
+                  return (
+                    <div
+                      key={p._id}
+                      className="bg-surface border border-border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-500 flex items-center justify-center text-base shrink-0">
+                        👤
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                        {(p.phone || p.notes) && (
+                          <div className="flex gap-2 text-[10px] text-text-muted mt-0.5">
+                            {p.phone && <span className="truncate">📞 {p.phone}</span>}
+                            {p.notes && <span className="truncate">{p.notes}</span>}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-left shrink-0">
+                        <p className="text-[10px] text-text-muted font-bold leading-none mb-0.5">
+                          {owesMe ? "يدين لك" : iOwe ? "تدين له" : "مسوَّى"}
+                        </p>
+                        <p className={`text-sm font-black leading-none ${
+                          owesMe ? "text-emerald-500" : iOwe ? "text-rose-500" : "text-text-muted"
+                        }`}>
+                          {formatMoney(Math.abs(bal))}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Modals ─────────────────────────────────────────── */}
+        <NewTransactionModal
+          isOpen={isTxModalOpen}
+          onClose={() => setIsTxModalOpen(false)}
+          onSuccess={invalidate}
+          wallets={wallets}
+          persons={persons}
+          products={products}
+          categories={categories}
+        />
+        <AddWalletModal
+          isOpen={isWalletModalOpen}
+          onClose={() => setIsWalletModalOpen(false)}
+          onSuccess={invalidate}
+        />
+        <AddProductModal
+          isOpen={isProductModalOpen}
+          onClose={() => setIsProductModalOpen(false)}
+          onSuccess={invalidate}
+          wallets={wallets}
+        />
+        <AddPersonModal
+          isOpen={isPersonModalOpen}
+          onClose={() => setIsPersonModalOpen(false)}
+          onSuccess={invalidate}
+        />
+      </div>
+    </AppShell>
+  );
+}
