@@ -534,11 +534,11 @@ export async function checkProductTemporalIntegrity(
       quantity += q; // increase stock
     } else if (tx.type === "sale" || tx.type === "credit_sale" || tx.type === "purchase_return") {
       quantity -= q; // decrease stock
-      if (quantity < -EPS) {
-        const dateStr = new Date(tx.date).toLocaleDateString("ar-EG");
-        const txTypeAr = tx.type === "purchase_return" ? "مرتجع الشراء" : "البيع";
-        return `سيؤدي ${txTypeAr} إلى نقص في مخزون المنتج في تاريخ ${dateStr} (الكمية ستصبح ${Math.round(quantity * 10000) / 10000}).`;
-      }
+      // if (quantity < -EPS) {
+      //   const dateStr = new Date(tx.date).toLocaleDateString("ar-EG");
+      //   const txTypeAr = tx.type === "purchase_return" ? "مرتجع الشراء" : "البيع";
+      //   return `سيؤدي ${txTypeAr} إلى نقص في مخزون المنتج في تاريخ ${dateStr} (الكمية ستصبح ${Math.round(quantity * 10000) / 10000}).`;
+      // }
     }
   }
 

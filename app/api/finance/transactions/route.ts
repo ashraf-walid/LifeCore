@@ -26,7 +26,7 @@ import type { TransactionType } from "@/features/finance/types";
 // Validation rules per transaction type
 // ─────────────────────────────────────────────
 function validateBody(body: Record<string, unknown>): string | null {
-  const { type, walletId, toWalletId, personId, productId, quantity, downPayment, downPaymentWalletId, amount } = body as {
+  const { type, walletId, toWalletId, personId, productId, quantity, downPayment, downPaymentWalletId, paidAmount, amount } = body as {
     type: TransactionType;
     walletId?: string;
     toWalletId?: string;
@@ -35,6 +35,7 @@ function validateBody(body: Record<string, unknown>): string | null {
     quantity?: number;
     downPayment?: number;
     downPaymentWalletId?: string;
+    paidAmount?: number;
     amount?: number;
   };
 
@@ -48,6 +49,11 @@ function validateBody(body: Record<string, unknown>): string | null {
     case "purchase":
       if (!productId) return "الشراء يحتاج إلى تحديد المنتج (productId).";
       if (!quantity || quantity <= 0) return "الشراء يحتاج إلى كمية موجبة.";
+      // walletId is required UNLESS personId is provided (credit purchase from supplier)
+      if (!walletId && !personId) return "الشراء يحتاج إلى محفظة (walletId) أو تحديد المورد (personId) للشراء الآجل.";
+      // If partial payment (paidAmount), walletId is required
+      if (paidAmount && Number(paidAmount) > 0 && !walletId) return "عند الدفع الجزئي يجب تحديد المحفظة (walletId).";
+      if (paidAmount && amount && Number(paidAmount) > Number(amount)) return "المبلغ المدفوع لا يمكن أن يتجاوز إجمالي مبلغ الشراء.";
       break;
 
     case "sale":
@@ -111,7 +117,7 @@ export async function POST(req: NextRequest) {
     await connectDB();
 
     const body = await req.json();
-    const { type, productId, quantity, downPayment, downPaymentWalletId } = body;
+    const { type, productId, quantity, downPayment, downPaymentWalletId, paidAmount: rawPaidAmount } = body;
 
     if (!type) {
       return NextResponse.json({ error: "نوع المعاملة مطلوب." }, { status: 400 });
@@ -381,8 +387,29 @@ export async function POST(req: NextRequest) {
     // they either both commit or both roll back.
     // Falls back to sequential (non-transactional) execution on standalone
     // MongoDB instances (local dev without --replSet).
-    const { transaction, downPaymentTransaction } = await withTransactionSafe(async (session) => {
+    const { transaction, downPaymentTransaction, borrowingTransaction } = await withTransactionSafe(async (session) => {
       const sessionOpt = session ? { session } : {};
+
+      // ── Credit Purchase: adjust amount to paidAmount if partial payment ──
+      // For credit purchases with personId, the main purchase transaction amount
+      // equals paidAmount (wallet outflow). The unpaid portion creates a borrowing.
+      const purchasePaidNum = rawPaidAmount ? Number(rawPaidAmount) : 0;
+      const isPurchaseWithPerson = type === "purchase" && body.personId && Types.ObjectId.isValid(body.personId);
+      const purchaseUnpaid = isPurchaseWithPerson
+        ? Number(body.amount) - purchasePaidNum
+        : 0;
+
+      // If credit purchase with partial or zero payment, adjust main tx:
+      // - If paidAmount > 0: wallet pays paidAmount, rest is borrowing
+      // - If paidAmount = 0 (full credit): no wallet needed, full borrowing
+      if (isPurchaseWithPerson && purchasePaidNum === 0) {
+        // Full credit purchase — no wallet outflow
+        delete txPayload.walletId;
+      } else if (isPurchaseWithPerson && purchasePaidNum > 0 && purchasePaidNum < Number(body.amount)) {
+        // Partial payment — wallet pays paidAmount only
+        txPayload.amount = purchasePaidNum;
+      }
+      // If paidAmount === full amount, it's a normal purchase (wallet pays all)
 
       // 1. Create main transaction
       const [tx] = await Transaction.create([txPayload], sessionOpt);
@@ -409,6 +436,32 @@ export async function POST(req: NextRequest) {
         dpTx = created;
       }
 
+      // 2b. If credit purchase has unpaid portion, create automatic borrowing
+      let borrowTx = null;
+      if (isPurchaseWithPerson && purchaseUnpaid > 0) {
+        // Choose wallet for the borrowing record:
+        // Use the same walletId if partial payment, else use first available wallet
+        const borrowWalletId = txPayload.walletId
+          ? (txPayload.walletId as Types.ObjectId)
+          : body.walletId && Types.ObjectId.isValid(body.walletId)
+            ? new Types.ObjectId(body.walletId)
+            : undefined;
+
+        // Create borrowing: money borrowed from supplier (person) → your liability
+        const borrowPayload: Record<string, unknown> = {
+          type: "borrowing",
+          amount: purchaseUnpaid,
+          personId: new Types.ObjectId(body.personId),
+          relatedTransactionId: tx._id,
+          date: txDate,
+          notes: `دين شراء - ${body.notes ? body.notes.trim() : "شراء آجل"}`,
+        };
+        if (borrowWalletId) borrowPayload.walletId = borrowWalletId;
+
+        const [created] = await Transaction.create([borrowPayload], sessionOpt);
+        borrowTx = created;
+      }
+
       // 3. ═══════ CACHE COHERENCY ═══════
       // Recompute and overwrite Wallet.balance for EVERY wallet touched by this write.
       // This guarantees the cached balance field stays equal to the SSOT replay.
@@ -416,6 +469,7 @@ export async function POST(req: NextRequest) {
       if (txPayload.walletId) walletsToSync.add((txPayload.walletId as Types.ObjectId).toString());
       if (txPayload.toWalletId) walletsToSync.add((txPayload.toWalletId as Types.ObjectId).toString());
       if (dpTx?.walletId) walletsToSync.add(dpTx.walletId.toString());
+      if (borrowTx?.walletId) walletsToSync.add(borrowTx.walletId.toString());
 
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const syncReport: Array<{ id: string; drift: number }> = [];
@@ -427,13 +481,14 @@ export async function POST(req: NextRequest) {
         console.debug("[wallet-cache-sync] auto-reconciled drifts:", syncReport);
       }
 
-      return { transaction: tx, downPaymentTransaction: dpTx };
+      return { transaction: tx, downPaymentTransaction: dpTx, borrowingTransaction: borrowTx };
     });
 
     return NextResponse.json(
       {
         ...transaction.toObject(),
         downPaymentTransaction: downPaymentTransaction ? downPaymentTransaction.toObject() : undefined,
+        borrowingTransaction: borrowingTransaction ? borrowingTransaction.toObject() : undefined,
       },
       { status: 201 }
     );

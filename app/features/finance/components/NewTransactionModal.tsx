@@ -65,6 +65,10 @@ export default function NewTransactionModal({
     wallets[0]?._id || ""
   );
 
+  // Credit purchase state (purchase with supplier/person)
+  const [purchasePaymentMode, setPurchasePaymentMode] = useState<"full" | "partial" | "credit">("full");
+  const [paidAmount, setPaidAmount] = useState<string>("");
+
   // Inline category creation
   const [showAddCategory, setShowAddCategory] = useState<boolean>(false);
   const [newCategoryName, setNewCategoryName] = useState<string>("");
@@ -119,6 +123,8 @@ export default function NewTransactionModal({
       setNotes("");
       setHasDownPayment(false);
       setDownPayment("");
+      setPurchasePaymentMode("full");
+      setPaidAmount("");
       setDate(new Date().toISOString().split("T")[0]);
     }
   }, [isOpen, categories, wallets]);
@@ -162,10 +168,6 @@ export default function NewTransactionModal({
       payload.walletId = walletId;
       payload.toWalletId = toWalletId;
     } else if (type === "purchase") {
-      if (!walletId) {
-        setError("يرجى اختيار المحفظة التي تم الشراء منها.");
-        return;
-      }
       if (!productId) {
         setError("يرجى اختيار المنتج / الأصل المشترى.");
         return;
@@ -175,9 +177,41 @@ export default function NewTransactionModal({
         setError("يرجى إدخال كمية صحيحة (جرام أو عدد).");
         return;
       }
-      payload.walletId = walletId;
       payload.productId = productId;
       payload.quantity = numQty;
+
+      if (personId && purchasePaymentMode === "credit") {
+        // Full credit purchase — no wallet needed
+        payload.personId = personId;
+        payload.paidAmount = 0;
+      } else if (personId && purchasePaymentMode === "partial") {
+        // Partial payment
+        if (!walletId) {
+          setError("يرجى اختيار المحفظة للدفع الجزئي.");
+          return;
+        }
+        const numPaid = parseFloat(paidAmount);
+        if (isNaN(numPaid) || numPaid <= 0) {
+          setError("يرجى إدخال المبلغ المدفوع.");
+          return;
+        }
+        if (numPaid >= numAmount) {
+          setError("المبلغ المدفوع يجب أن يكون أقل من إجمالي مبلغ الشراء. للدفع الكامل اختر \"دفع كامل\".");
+          return;
+        }
+        payload.walletId = walletId;
+        payload.personId = personId;
+        payload.paidAmount = numPaid;
+      } else {
+        // Full cash payment (no person or full mode)
+        if (!walletId) {
+          setError("يرجى اختيار المحفظة التي تم الشراء منها.");
+          return;
+        }
+        payload.walletId = walletId;
+        if (personId) payload.personId = personId;
+        payload.paidAmount = numAmount;
+      }
     } else if (type === "sale") {
       if (!walletId) {
         setError("يرجى اختيار المحفظة المستلمة لمبلغ البيع.");
@@ -371,13 +405,15 @@ export default function NewTransactionModal({
           </div>
 
           {/* Primary Wallet (For types that touch wallet directly) */}
-          {type !== "credit_sale" && (
+          {type !== "credit_sale" && !(type === "purchase" && personId && purchasePaymentMode === "credit") && (
             <div>
               <label className="block text-xs font-bold text-text-muted mb-1">
                 {type === "transfer"
                   ? "من محفظة (المصدر) *"
                   : type === "deposit" || type === "income" || type === "borrowing" || type === "collection" || type === "sale"
                   ? "إيداع في محفظة *"
+                  : type === "purchase" && personId && purchasePaymentMode === "partial"
+                  ? "محفظة الدفع الجزئي *"
                   : "سحب من محفظة *"}
               </label>
               <select
@@ -456,27 +492,109 @@ export default function NewTransactionModal({
             </div>
           )}
 
-          {/* Person Selector (Lending, Borrowing, Collection, Credit Sale) */}
+          {/* Person Selector (Lending, Borrowing, Collection, Credit Sale, Purchase) */}
           {(type === "lending" ||
             type === "borrowing" ||
             type === "collection" ||
-            type === "credit_sale") && (
+            type === "credit_sale" ||
+            type === "purchase") && (
             <div>
               <label className="block text-xs font-bold text-text-muted mb-1">
-                {type === "credit_sale" ? "العميل المشتري (المدين) *" : "الشخص المعني *"}
+                {type === "credit_sale" ? "العميل المشتري (المدين) *" :
+                 type === "purchase" ? "المورد / البائع (اختياري)" :
+                 "الشخص المعني *"}
               </label>
               <select
                 value={personId}
-                onChange={(e) => setPersonId(e.target.value)}
+                onChange={(e) => {
+                  setPersonId(e.target.value);
+                  if (!e.target.value && type === "purchase") {
+                    setPurchasePaymentMode("full");
+                  }
+                }}
                 className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
               >
-                <option value="">اختر الشخص...</option>
+                <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : "اختر الشخص..."}</option>
                 {persons.map((p) => (
                   <option key={p._id} value={p._id}>
                     {p.name} {p.phone ? `(${p.phone})` : ""}
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {/* Purchase Payment Mode (only when purchase + person selected) */}
+          {type === "purchase" && personId && (
+            <div className="p-3 bg-indigo-500/5 border border-indigo-500/20 rounded-xl space-y-3">
+              <label className="block text-xs font-bold text-text mb-1.5">طريقة الدفع</label>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPurchasePaymentMode("full")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
+                    purchasePaymentMode === "full"
+                      ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "border-border bg-bg text-text-muted"
+                  }`}
+                >
+                  <span className="block text-sm mb-0.5">💰</span>
+                  دفع كامل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPurchasePaymentMode("partial")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
+                    purchasePaymentMode === "partial"
+                      ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      : "border-border bg-bg text-text-muted"
+                  }`}
+                >
+                  <span className="block text-sm mb-0.5">💳</span>
+                  دفع جزئي
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPurchasePaymentMode("credit")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
+                    purchasePaymentMode === "credit"
+                      ? "border-rose-500 bg-rose-500/10 text-rose-500"
+                      : "border-border bg-bg text-text-muted"
+                  }`}
+                >
+                  <span className="block text-sm mb-0.5">📋</span>
+                  آجل بالكامل
+                </button>
+              </div>
+
+              {purchasePaymentMode === "partial" && (
+                <div>
+                  <label className="block text-[11px] font-bold text-text-muted mb-1">
+                    المبلغ المدفوع الآن (ج.م) *
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    required
+                    placeholder="0.00"
+                    value={paidAmount}
+                    onChange={(e) => setPaidAmount(e.target.value)}
+                    className="w-full bg-bg border border-border rounded-lg px-2.5 py-1.5 text-xs text-text font-bold focus:outline-none focus:border-primary"
+                  />
+                  {amount && paidAmount && parseFloat(paidAmount) > 0 && parseFloat(paidAmount) < parseFloat(amount) && (
+                    <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                      ⚠️ سيتم تسجيل دين {(parseFloat(amount) - parseFloat(paidAmount)).toFixed(2)} ج.م على ذمتك للمورد
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {purchasePaymentMode === "credit" && (
+                <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
+                  ⚠️ سيتم تسجيل كامل المبلغ ({amount || "0"} ج.م) كدين على ذمتك للمورد
+                </p>
+              )}
             </div>
           )}
 

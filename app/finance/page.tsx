@@ -645,6 +645,7 @@ export default function FinancePage() {
           personId={selectedPersonId}
           onClose={() => setSelectedPersonId(null)}
           onMutated={() => { setSelectedPersonId(null); invalidate(); }}
+          wallets={wallets}
         />
       </div>
     </AppShell>

@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { formatMoney, TRANSACTION_TYPE_CONFIG } from "../utils";
-import type { ClientTransaction } from "../client-types";
+import type { ClientTransaction, ClientWallet } from "../client-types";
 
 interface PersonDetail {
   _id: string;
@@ -19,18 +19,19 @@ interface PersonDrawerProps {
   personId: string | null;
   onClose: () => void;
   onMutated: () => void;
+  wallets: ClientWallet[];
 }
 
 type DrawerTab = "transactions" | "init";
 type BalanceDir = "lending" | "borrowing";
 
-export default function PersonDrawer({ personId, onClose, onMutated }: PersonDrawerProps) {
+export default function PersonDrawer({ personId, onClose, onMutated, wallets }: PersonDrawerProps) {
   const [person, setPerson]         = useState<PersonDetail | null>(null);
   const [fetching, setFetching]     = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab]   = useState<DrawerTab>("transactions");
 
-  // ── Edit mode ──────────────────────────────────────────
+  // ── Edit person ─────────────────────────────────────────
   const [editing, setEditing]     = useState(false);
   const [editName, setEditName]   = useState("");
   const [editPhone, setEditPhone] = useState("");
@@ -38,7 +39,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
   const [saving, setSaving]       = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // ── Delete ─────────────────────────────────────────────
+  // ── Delete person ─────────────────────────────────────────────
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting]           = useState(false);
   const [deleteError, setDeleteError]     = useState<string | null>(null);
@@ -51,6 +52,20 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
   const [initSaving, setInitSaving] = useState(false);
   const [initError, setInitError]   = useState<string | null>(null);
 
+  // ── Per-transaction delete ─────────────────────────────
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
+  const [deletingTxId, setDeletingTxId]           = useState<string | null>(null);
+  const [txDeleteErrors, setTxDeleteErrors]       = useState<Record<string, string>>({});
+
+  // ── Per-transaction edit ───────────────────────────────
+  const [editingTxId, setEditingTxId]     = useState<string | null>(null);
+  const [txEditAmount, setTxEditAmount]   = useState("");
+  const [txEditDate, setTxEditDate]       = useState("");
+  const [txEditWalletId, setTxEditWalletId] = useState("");
+  const [txEditNotes, setTxEditNotes]     = useState("");
+  const [txEditSaving, setTxEditSaving]   = useState(false);
+  const [txEditError, setTxEditError]     = useState<string | null>(null);
+
   // ── Fetch ──────────────────────────────────────────────
   const fetchPerson = useCallback(async (id: string) => {
     setFetching(true);
@@ -59,6 +74,9 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
     setEditing(false);
     setConfirmDelete(false);
     setDeleteError(null);
+    setEditingTxId(null);
+    setConfirmDeleteTxId(null);
+    setTxDeleteErrors({});
     setDrawerTab("transactions");
     try {
       const res = await fetch(`/api/finance/persons/${id}`);
@@ -95,7 +113,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
     if (personId) fetchPerson(personId);
   }, [personId, fetchPerson]);
 
-  // ── Save edit ──────────────────────────────────────────
+  // ── Save person edit ──────────────────────────────────    
   const handleSave = async () => {
     if (!person) return;
     if (!editName.trim()) { setSaveError("الاسم لا يمكن أن يكون فارغاً."); return; }
@@ -119,7 +137,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
     }
   };
 
-  // ── Delete ─────────────────────────────────────────────
+  // ── Delete person ─────────────────────────────────────────────
   const handleDelete = async () => {
     if (!person) return;
     setDeleting(true);
@@ -135,6 +153,160 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
       setConfirmDelete(false);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  // ── Delete a single transaction ────────────────────────
+  const handleDeleteTx = async (txId: string) => {
+    setDeletingTxId(txId);
+    setTxDeleteErrors((prev) => { const n = { ...prev }; delete n[txId]; return n; });
+    try {
+      const res = await fetch(`/api/finance/transactions/${txId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "فشل حذف المعاملة.");
+      setConfirmDeleteTxId(null);
+      await refreshPerson();
+      onMutated();
+    } catch (err) {
+      setTxDeleteErrors((prev) => ({
+        ...prev,
+        [txId]: err instanceof Error ? err.message : String(err),
+      }));
+      setConfirmDeleteTxId(null);
+    } finally {
+      setDeletingTxId(null);
+    }
+  };
+
+  // ── Open edit form for a transaction ──────────────────
+  const openTxEdit = (tx: ClientTransaction) => {
+    setEditingTxId(tx._id);
+    setTxEditAmount(String(tx.amount));
+    setTxEditDate(tx.date.slice(0, 10));
+    const walletObj = typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId;
+    setTxEditWalletId(walletObj ?? "");
+    setTxEditNotes(tx.notes ?? "");
+    setTxEditError(null);
+    setConfirmDeleteTxId(null);
+  };
+
+  // ── Save transaction edit ──────────────────────────────
+  const handleSaveTxEdit = async (tx: ClientTransaction) => {
+    setTxEditSaving(true);
+    setTxEditError(null);
+
+    const newAmount = parseFloat(txEditAmount);
+    if (isNaN(newAmount) || newAmount <= 0) {
+      setTxEditError("أدخل مبلغاً صحيحاً أكبر من الصفر.");
+      setTxEditSaving(false);
+      return;
+    }
+
+    const origWalletId = typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId;
+    const origDate = tx.date.slice(0, 10);
+
+    const amountChanged   = newAmount !== tx.amount;
+    const dateChanged     = txEditDate !== origDate;
+    const walletChanged   = txEditWalletId !== (origWalletId ?? "");
+    const notesChanged    = txEditNotes !== (tx.notes ?? "");
+
+    const structuralChange = amountChanged || dateChanged || walletChanged;
+
+    try {
+      if (!structuralChange) {
+        // ── Notes-only PATCH ──
+        if (!notesChanged) {
+          setEditingTxId(null);
+          setTxEditSaving(false);
+          return;
+        }
+        const res = await fetch(`/api/finance/transactions/${tx._id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notes: txEditNotes.trim() || undefined }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "فشل التحديث.");
+        // Update locally
+        setPerson((p) =>
+          p
+            ? {
+                ...p,
+                transactions: p.transactions.map((t) =>
+                  t._id === tx._id ? { ...t, notes: txEditNotes.trim() || undefined } : t
+                ),
+              }
+            : p
+        );
+        setEditingTxId(null);
+        onMutated();
+      } else {
+        // ── Structural edit: DELETE + POST ──
+        // 1. Delete old
+        const delRes = await fetch(`/api/finance/transactions/${tx._id}`, { method: "DELETE" });
+        const delData = await delRes.json();
+        if (!delRes.ok) throw new Error(delData.error || "فشل حذف المعاملة القديمة.");
+
+        // 2. Build new payload reusing all immutable fields
+        const txDate = (() => {
+          const now = new Date();
+          const d = new Date(txEditDate);
+          d.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+          return d.toISOString();
+        })();
+
+        const payload: Record<string, unknown> = {
+          type: tx.type,
+          amount: newAmount,
+          date: txDate,
+          notes: txEditNotes.trim() || undefined,
+        };
+
+        // Preserve personId
+        if (tx.personId) {
+          payload.personId = typeof tx.personId === "object" ? tx.personId._id : tx.personId;
+        }
+        // Preserve productId & quantity
+        if (tx.productId) {
+          payload.productId = typeof tx.productId === "object" ? tx.productId._id : tx.productId;
+          if (tx.quantity) payload.quantity = tx.quantity;
+          if (tx.unitCost !== undefined) payload.unitCost = tx.unitCost;
+        }
+        // Wallet
+        if (txEditWalletId) {
+          payload.walletId = txEditWalletId;
+        } else if (origWalletId) {
+          payload.walletId = origWalletId;
+        }
+        // toWalletId (if transfer)
+        if (tx.toWalletId) {
+          payload.toWalletId = typeof tx.toWalletId === "object" ? tx.toWalletId._id : tx.toWalletId;
+        }
+        // categoryId
+        if (tx.categoryId) {
+          payload.categoryId = typeof tx.categoryId === "object" ? tx.categoryId._id : tx.categoryId;
+        }
+        // relatedTransactionId
+        if (tx.relatedTransactionId) {
+          payload.relatedTransactionId = tx.relatedTransactionId;
+        }
+
+        const postRes = await fetch("/api/finance/transactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const postData = await postRes.json();
+        if (!postRes.ok) throw new Error(postData.error || "فشل إنشاء المعاملة المعدَّلة.");
+
+        setEditingTxId(null);
+        await refreshPerson();
+        onMutated();
+      }
+    } catch (err) {
+      setTxEditError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTxEditSaving(false);
     }
   };
 
@@ -161,13 +333,11 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل تسجيل الرصيد الافتتاحي.");
-      // Reset form
       setInitAmount("");
       setInitNotes("");
       setInitDate(new Date().toISOString().slice(0, 10));
-      // Refresh person data (balance + transactions) without closing drawer
       await refreshPerson();
-      onMutated(); // also update parent list
+      onMutated();
     } catch (err) {
       setInitError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -180,6 +350,10 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
   const bal    = person?.balance ?? 0;
   const owesMe = bal > 0;
   const iOwe   = bal < 0;
+
+  // Whether a tx type typically has a wallet field
+  const txHasWallet = (type: ClientTransaction["type"]) =>
+    !["credit_sale", "purchase", "write_off"].includes(type);
 
   return (
     <>
@@ -247,7 +421,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
                     <button
                       onClick={() => { setEditing(true); setSaveError(null); }}
                       className="w-8 h-8 flex items-center justify-center rounded-xl bg-bg border border-border text-text-muted hover:text-primary hover:border-primary transition-colors text-sm"
-                      title="تعديل"
+                      title="تعديل بيانات الشخص"
                     >✏️</button>
                   )}
                   <button
@@ -257,7 +431,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
                 </div>
               </div>
 
-              {/* Edit fields */}
+              {/* Edit person fields */}
               {editing && (
                 <div className="mt-3 space-y-2">
                   <input type="tel" placeholder="رقم الهاتف" value={editPhone}
@@ -321,7 +495,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
                     <span className="text-4xl block">🧾</span>
                     <p className="text-sm font-bold">لا توجد معاملات</p>
                     <p className="text-xs text-text-muted">
-                      يمكنك إضافة رصيد افتتاحي من تبويب "تهيئة الرصيد"
+                      يمكنك إضافة رصيد افتتاحي من تبويب &quot;تهيئة الرصيد&quot;
                     </p>
                   </div>
                 ) : (
@@ -333,39 +507,204 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
                       cfg.sign === "+" ? "text-emerald-500" :
                       cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
                     const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
+                    const isEditingThis = editingTxId === tx._id;
+                    const isConfirmingDelete = confirmDeleteTxId === tx._id;
+                    const isDeletingThis = deletingTxId === tx._id;
+                    const txError = txDeleteErrors[tx._id];
 
                     return (
-                      <div key={tx._id} className="bg-bg border border-border rounded-2xl p-3 flex items-center gap-3">
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
-                          {cfg.icon}
-                        </div>
-                        <div className="flex-1 min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-bold">{cfg.label}</span>
-                            {isInit && (
-                              <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                                تهيئة
-                              </span>
-                            )}
-                            {productObj && (
-                              <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                                {productObj.name}
-                              </span>
-                            )}
+                      <div key={tx._id} className="bg-bg border border-border rounded-2xl overflow-hidden">
+                        {/* Transaction row */}
+                        <div className="p-3 flex items-center gap-3">
+                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
+                            {cfg.icon}
                           </div>
-                          <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap">
-                            {walletObj && <span>💳 {walletObj.name}</span>}
-                            <span>
-                              {new Date(tx.date).toLocaleDateString("ar-EG", {
-                                day: "numeric", month: "short", year: "numeric",
-                              })}
-                            </span>
-                            {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
+                          <div className="flex-1 min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold">{cfg.label}</span>
+                              {isInit && (
+                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                  تهيئة
+                                </span>
+                              )}
+                              {productObj && (
+                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                  {productObj.name}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap">
+                              {walletObj && <span>💳 {walletObj.name}</span>}
+                              <span>
+                                {new Date(tx.date).toLocaleDateString("ar-EG", {
+                                  day: "numeric", month: "short", year: "numeric",
+                                })}
+                              </span>
+                              {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
+                            </div>
+                          </div>
+
+                          {/* Amount + action buttons */}
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <p className={`text-sm font-black leading-none ${amountColor}`}>
+                              {cfg.sign !== "⚖️" && cfg.sign !== "⇄" ? cfg.sign : ""} {formatMoney(tx.amount)}
+                            </p>
+                            <div className="flex items-center gap-1">
+                              {/* Edit button */}
+                              <button
+                                onClick={() => isEditingThis ? setEditingTxId(null) : openTxEdit(tx)}
+                                disabled={!!deletingTxId}
+                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${
+                                  isEditingThis
+                                    ? "bg-primary/15 text-primary"
+                                    : "text-text-muted hover:text-primary hover:bg-primary/10"
+                                }`}
+                                title="تعديل"
+                              >
+                                ✏️
+                              </button>
+                              {/* Delete button */}
+                              <button
+                                onClick={() =>
+                                  isConfirmingDelete
+                                    ? setConfirmDeleteTxId(null)
+                                    : setConfirmDeleteTxId(tx._id)
+                                }
+                                disabled={isDeletingThis || !!deletingTxId}
+                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${
+                                  isConfirmingDelete
+                                    ? "bg-rose-500/15 text-rose-500"
+                                    : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
+                                }`}
+                                title="حذف"
+                              >
+                                {isDeletingThis ? "..." : "🗑️"}
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <p className={`text-sm font-black shrink-0 ${amountColor}`}>
-                          {cfg.sign !== "⚖️" && cfg.sign !== "⇄" ? cfg.sign : ""} {formatMoney(tx.amount)}
-                        </p>
+
+                        {/* ── Delete confirm panel ── */}
+                        {isConfirmingDelete && (
+                          <div className="px-3 pb-3 pt-0">
+                            {txError && (
+                              <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2 mb-2">
+                                {txError}
+                              </p>
+                            )}
+                            <div className="flex items-center gap-2 bg-rose-500/8 border border-rose-500/20 rounded-xl px-3 py-2">
+                              <p className="flex-1 text-[11px] text-rose-500 font-bold">
+                                حذف هذه المعاملة وعكس أثرها المحاسبي؟
+                              </p>
+                              <button
+                                onClick={() => handleDeleteTx(tx._id)}
+                                disabled={isDeletingThis}
+                                className="py-1 px-3 bg-rose-500 text-white text-[11px] font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-50 shrink-0"
+                              >
+                                {isDeletingThis ? "..." : "تأكيد الحذف"}
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteTxId(null)}
+                                className="py-1 px-2 bg-bg border border-border text-[11px] font-bold rounded-lg active:scale-95 transition-transform shrink-0"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* ── Edit panel ── */}
+                        {isEditingThis && (
+                          <div className="px-3 pb-3 pt-0 space-y-2.5">
+                            <div className="h-px bg-border/60" />
+
+                            {/* Amount */}
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-bold text-text-muted mb-1">المبلغ (ج.م)</label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0.01"
+                                  value={txEditAmount}
+                                  onChange={(e) => setTxEditAmount(e.target.value)}
+                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm font-bold text-text focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-text-muted mb-1">التاريخ</label>
+                                <input
+                                  type="date"
+                                  value={txEditDate}
+                                  onChange={(e) => setTxEditDate(e.target.value)}
+                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Wallet (only when applicable) */}
+                            {txHasWallet(tx.type) && wallets.length > 0 && (
+                              <div>
+                                <label className="block text-[10px] font-bold text-text-muted mb-1">المحفظة</label>
+                                <select
+                                  value={txEditWalletId}
+                                  onChange={(e) => setTxEditWalletId(e.target.value)}
+                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                >
+                                  <option value="">— بدون محفظة —</option>
+                                  {wallets.map((w) => (
+                                    <option key={w._id} value={w._id}>
+                                      {w.name} ({formatMoney(w.balance ?? 0)})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            {/* Notes */}
+                            <div>
+                              <label className="block text-[10px] font-bold text-text-muted mb-1">ملاحظات</label>
+                              <input
+                                type="text"
+                                value={txEditNotes}
+                                onChange={(e) => setTxEditNotes(e.target.value)}
+                                placeholder="ملاحظة اختيارية..."
+                                className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                              />
+                            </div>
+
+                            {/* Structural change notice */}
+                            {(parseFloat(txEditAmount) !== tx.amount ||
+                              txEditDate !== tx.date.slice(0, 10) ||
+                              txEditWalletId !== (typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId ?? "")) && (
+                              <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                                ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
+                              </p>
+                            )}
+
+                            {txEditError && (
+                              <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
+                                {txEditError}
+                              </p>
+                            )}
+
+                            <div className="flex gap-2">
+                              <button
+                                onClick={() => handleSaveTxEdit(tx)}
+                                disabled={txEditSaving}
+                                className="flex-1 py-1.5 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50"
+                              >
+                                {txEditSaving ? "جاري الحفظ..." : "حفظ التعديل"}
+                              </button>
+                              <button
+                                onClick={() => { setEditingTxId(null); setTxEditError(null); }}
+                                className="py-1.5 px-3 bg-bg border border-border text-xs font-bold rounded-xl active:scale-95 transition-transform"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -502,7 +841,7 @@ export default function PersonDrawer({ personId, onClose, onMutated }: PersonDra
               </div>
             )}
 
-            {/* ── Fixed footer — delete ──────────────────────────── */}
+            {/* ── Fixed footer — delete person ──────────────────────────── */}
             <div className="px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-border shrink-0">
               {deleteError && (
                 <p className="text-xs text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2 mb-2">
