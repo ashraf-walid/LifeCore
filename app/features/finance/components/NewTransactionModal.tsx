@@ -35,6 +35,17 @@ const PRIMARY_TYPES: TransactionType[] = [
   "borrowing",
 ];
 
+/**
+ * Today's date as YYYY-MM-DD in the user's LOCAL timezone.
+ * (toISOString() returns the UTC date, which is "yesterday" for a few hours
+ * after local midnight in timezones ahead of UTC, such as Egypt.)
+ */
+function todayLocal(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export default function NewTransactionModal({
   isOpen,
   onClose,
@@ -53,9 +64,7 @@ export default function NewTransactionModal({
   const [productId, setProductId] = useState<string>("");
   const [quantity, setQuantity] = useState<string>("");
   const [categoryId, setCategoryId] = useState<string>("");
-  const [date, setDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
-  );
+  const [date, setDate] = useState<string>(todayLocal());
   const [notes, setNotes] = useState<string>("");
 
   // Down payment state for credit_sale
@@ -125,7 +134,7 @@ export default function NewTransactionModal({
       setDownPayment("");
       setPurchasePaymentMode("full");
       setPaidAmount("");
-      setDate(new Date().toISOString().split("T")[0]);
+      setDate(todayLocal());
     }
   }, [isOpen, categories, wallets]);
   if (!isOpen) return null;

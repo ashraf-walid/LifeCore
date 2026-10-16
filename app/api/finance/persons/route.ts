@@ -3,30 +3,11 @@
 // POST → create a new finance person
 
 import { NextRequest, NextResponse } from "next/server";
-import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
-import { FinancePerson, Transaction } from "@/features/finance/models";
+import { FinancePerson } from "@/features/finance/models";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
-
-// ─────────────────────────────────────────────
-// Helper: compute a person's net balance from transactions
-// Positive → person owes YOU (lending + credit sales)
-// Negative → YOU owe person (borrowing)
-// ─────────────────────────────────────────────
-async function getPersonBalance(personId: Types.ObjectId): Promise<number> {
-  const oid = new Types.ObjectId(personId);
-  const [owedRes, paidRes] = await Promise.all([
-    Transaction.aggregate([
-      { $match: { personId: oid, type: { $in: ["lending", "sale"] } } },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
-    Transaction.aggregate([
-      { $match: { personId: oid, type: { $in: ["collection", "borrowing"] } } },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]),
-  ]);
-  return (owedRes[0]?.total ?? 0) - (paidRes[0]?.total ?? 0);
-}
+// Single source of truth for person balances (same function used by /summary)
+import { getPersonBalance } from "@/features/finance/services/finance-calculator";
 
 // ─────────────────────────────────────────────
 // GET /api/finance/persons

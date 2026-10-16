@@ -18,7 +18,7 @@ import {
   checkPersonTemporalIntegrity,
   validateSaleReturn,
   getProductStockAndCost,
-  syncWalletCachedBalance,
+  // syncWalletCachedBalance,
 } from "@/features/finance/services/finance-calculator";
 import type { TransactionType } from "@/features/finance/types";
 
@@ -473,10 +473,10 @@ export async function POST(req: NextRequest) {
 
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const syncReport: Array<{ id: string; drift: number }> = [];
-      for (const wid of walletsToSync) {
-        const { drift } = await syncWalletCachedBalance(wid, { session });
-        if (Math.abs(drift) > 1e-6) syncReport.push({ id: wid, drift });
-      }
+      // for (const wid of walletsToSync) {
+      //   const { drift } = await syncWalletCachedBalance(wid, { session });
+      //   if (Math.abs(drift) > 1e-6) syncReport.push({ id: wid, drift });
+      // }
       if (syncReport.length > 0) {
         console.debug("[wallet-cache-sync] auto-reconciled drifts:", syncReport);
       }

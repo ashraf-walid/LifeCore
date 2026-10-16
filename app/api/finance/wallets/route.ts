@@ -26,20 +26,23 @@ export async function GET(req: NextRequest) {
 
     const wallets = await Wallet.find().sort({ createdAt: 1 }).lean();
 
-    const walletsWithBalance = await Promise.all(
-      wallets.map(async (wallet) => {
-        const cachedBalance = wallet.balance ?? 0;
-        const balance = await getWalletBalance(wallet._id);
-        const drift = cachedBalance - balance;
-        return {
-          ...wallet,
-          balance,
-          cachedBalance,
-          balanceDrift: drift,
-          hasDrift: Math.abs(drift) > 1e-6,
-        };
-      })
-    );
+   const walletsWithBalance = await Promise.all(
+     wallets.map(async (w) => ({ ...w, balance: await getWalletBalance(w._id) }))
+   );
+    // const walletsWithBalance = await Promise.all(
+    //   wallets.map(async (wallet) => {
+    //     const cachedBalance = wallet.balance ?? 0;
+    //     const balance = await getWalletBalance(wallet._id);
+    //     const drift = cachedBalance - balance;
+    //     return {
+    //       ...wallet,
+    //       balance,
+    //       cachedBalance,
+    //       balanceDrift: drift,
+    //       hasDrift: Math.abs(drift) > 1e-6,
+    //     };
+    //   })
+    // );
 
     return NextResponse.json(walletsWithBalance);
   } catch (err) {

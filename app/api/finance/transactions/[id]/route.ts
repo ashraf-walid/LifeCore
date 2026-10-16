@@ -17,7 +17,7 @@ import {
   checkProductTemporalIntegrity,
   checkWalletTemporalIntegrity,
   checkTransactionDependencies,
-  syncWalletCachedBalance,
+  // syncWalletCachedBalance,
 } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 
@@ -214,14 +214,15 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     if (transaction.walletId) walletsToSync.add(transaction.walletId.toString());
     if (transaction.toWalletId) walletsToSync.add(transaction.toWalletId.toString());
 
-    await withTransactionSafe(async (session) => {
-      const sessionOpt = session ? { session } : {};
-      await Transaction.deleteOne({ _id: id }, sessionOpt);
+    await Transaction.deleteOne({ _id: id });
+    // await withTransactionSafe(async (session) => {
+    //   const sessionOpt = session ? { session } : {};
+    //   await Transaction.deleteOne({ _id: id }, sessionOpt);
 
-      for (const wid of walletsToSync) {
-        await syncWalletCachedBalance(wid, { session });
-      }
-    });
+    //   for (const wid of walletsToSync) {
+    //     await syncWalletCachedBalance(wid, { session });
+    //   }
+    // });
 
     return NextResponse.json({ message: "تم حذف المعاملة بنجاح وعكس تأثيرها التلقائي." });
   } catch (err) {

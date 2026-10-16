@@ -16,36 +16,38 @@ import AddPersonModal from "@/features/finance/components/AddPersonModal";
 import PersonDrawer from "@/features/finance/components/PersonDrawer";
 import LoginModal from "@/features/finance/components/LoginModal";
 import { useFinanceData, clearFinanceCache } from "@/features/finance/hooks/useFinanceData";
+import ExpenseTotalCard, { type ExpenseListView } from "@/features/finance/components/ExpenseTotalCard";
+import BackupButton from "@/features/finance/components/BackupButton";
 
 type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
 
 const TABS: { id: ActiveTab; label: string; icon: string }[] = [
   { id: "transactions", label: "المعاملات", icon: "🧾" },
-  { id: "wallets",      label: "المحافظ",   icon: "💳" },
-  { id: "assets",       label: "الأصول",    icon: "🪙" },
-  { id: "debts",        label: "الديون",    icon: "🤝" },
+  { id: "wallets", label: "المحافظ", icon: "💳" },
+  { id: "assets", label: "الأصول", icon: "🪙" },
+  { id: "debts", label: "الديون", icon: "🤝" },
 ];
 
 const TX_FILTERS = [
-  { id: "all",      label: "الكل"       },
-  { id: "expense",  label: "مصروفات"    },
-  { id: "income",   label: "مداخيل"     },
-  { id: "trading",  label: "بيع وشراء"  },
-  { id: "debts",    label: "ديون"       },
-  { id: "transfer", label: "تحويلات"    },
+  { id: "all", label: "الكل" },
+  { id: "expense", label: "مصروفات" },
+  { id: "income", label: "مداخيل" },
+  { id: "trading", label: "بيع وشراء" },
+  { id: "debts", label: "ديون" },
+  { id: "transfer", label: "تحويلات" },
 ];
 
 export default function FinancePage() {
-  const [authStatus, setAuthStatus]                 = useState<AuthStatus>("checking");
-  const [activeTab, setActiveTab]                   = useState<ActiveTab>("transactions");
-  const [isTxModalOpen, setIsTxModalOpen]           = useState(false);
-  const [isWalletModalOpen, setIsWalletModalOpen]   = useState(false);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("transactions");
+  const [isTxModalOpen, setIsTxModalOpen] = useState(false);
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
-  const [isPersonModalOpen, setIsPersonModalOpen]   = useState(false);
-  const [selectedPersonId, setSelectedPersonId]     = useState<string | null>(null);
-  const [txFilter, setTxFilter]                     = useState("all");
-  const [syncingWallets, setSyncingWallets]         = useState(false);
+  const [isPersonModalOpen, setIsPersonModalOpen] = useState(false);
+  const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [txFilter, setTxFilter] = useState("all");
+  const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
 
   // ── Auth check on mount ────────────────────────────────────
   useEffect(() => {
@@ -65,34 +67,34 @@ export default function FinancePage() {
     setAuthStatus("unauthenticated");
   };
 
-  const handleSyncWallets = async () => {
-    if (syncingWallets) return;
-    setSyncingWallets(true);
-    try {
-      const res = await fetch("/api/finance/wallets/sync", { method: "POST" });
-      const data = await res.json().catch(() => null);
-      if (res.ok) {
-        await invalidate();
-        const msg = data?.message || "تمت المزامنة بنجاح.";
-        if (data?.summary) {
-          const { walletsWithDrift, totalWallets, totalDriftAbs } = data.summary;
-          alert(
-            walletsWithDrift === 0
-              ? `✅ ${msg}`
-              : `✅ ${msg}\n\nالتفاصيل:\n  • عدد المحافظ: ${totalWallets}\n  • محافظ تم إصلاحها: ${walletsWithDrift}\n  • الانحراف الكلي المُزاح: ${totalDriftAbs} ج.م`
-          );
-        } else {
-          alert(`✅ ${msg}`);
-        }
-      } else {
-        alert(`❌ فشلت المزامنة: ${data?.error || res.status}`);
-      }
-    } catch {
-      alert("❌ حدث خطأ أثناء مزامنة المحافظ.");
-    } finally {
-      setSyncingWallets(false);
-    }
-  };
+  // const handleSyncWallets = async () => {
+  //   // if (syncingWallets) return;
+  //   // setSyncingWallets(true);
+  //   try {
+  //     const res = await fetch("/api/finance/wallets/sync", { method: "POST" });
+  //     const data = await res.json().catch(() => null);
+  //     if (res.ok) {
+  //       await invalidate();
+  //       const msg = data?.message || "تمت المزامنة بنجاح.";
+  //       if (data?.summary) {
+  //         const { walletsWithDrift, totalWallets, totalDriftAbs } = data.summary;
+  //         alert(
+  //           walletsWithDrift === 0
+  //             ? `✅ ${msg}`
+  //             : `✅ ${msg}\n\nالتفاصيل:\n  • عدد المحافظ: ${totalWallets}\n  • محافظ تم إصلاحها: ${walletsWithDrift}\n  • الانحراف الكلي المُزاح: ${totalDriftAbs} ج.م`
+  //         );
+  //       } else {
+  //         alert(`✅ ${msg}`);
+  //       }
+  //     } else {
+  //       alert(`❌ فشلت المزامنة: ${data?.error || res.status}`);
+  //     }
+  //   } catch {
+  //     alert("❌ حدث خطأ أثناء مزامنة المحافظ.");
+  //   } finally {
+  //     // setSyncingWallets(false);
+  //   }
+  // };
 
   // ── Finance data — from session cache or network ───────────
   const {
@@ -101,7 +103,7 @@ export default function FinancePage() {
   } = useFinanceData(authStatus === "authenticated");
 
   // ⚠️ MUST be declared AFTER useFinanceData hook (wallets must be defined)
-  const walletsWithDrift = wallets.filter((w) => w.hasDrift);
+  // const walletsWithDrift = wallets.filter((w) => w.hasDrift);
 
   const handleDeleteTransaction = useCallback(async (id: string) => {
     if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
@@ -118,15 +120,18 @@ export default function FinancePage() {
     }
   }, [invalidate]);
 
-  const filteredTransactions = transactions.filter((t) => {
-    if (txFilter === "all")      return true;
-    if (txFilter === "expense")  return t.type === "expense"  || t.type === "withdrawal";
-    if (txFilter === "income")   return t.type === "deposit"  || t.type === "income" || t.type === "sale";
-    if (txFilter === "trading")  return t.type === "purchase" || t.type === "sale"   || t.type === "credit_sale";
-    if (txFilter === "debts")    return ["lending","borrowing","collection","credit_sale"].includes(t.type);
+  const localFiltered = transactions.filter((t) => {
+    if (txFilter === "all") return true;
+    if (txFilter === "expense") return t.type === "expense" || t.type === "withdrawal";
+    if (txFilter === "income") return t.type === "deposit" || t.type === "income" || t.type === "sale";
+    if (txFilter === "trading") return t.type === "purchase" || t.type === "sale" || t.type === "credit_sale";
+    if (txFilter === "debts") return ["lending", "borrowing", "collection", "credit_sale"].includes(t.type);
     if (txFilter === "transfer") return t.type === "transfer";
     return true;
   });
+
+  const filteredTransactions =
+    txFilter === "expense" && expenseView ? expenseView.items : localFiltered;
 
   // ── Auth gates ─────────────────────────────────────────────
   if (authStatus === "checking") {
@@ -150,9 +155,9 @@ export default function FinancePage() {
   // ── Tab badge counts ───────────────────────────────────────
   const tabCount: Record<ActiveTab, number | null> = {
     transactions: null,
-    wallets:      wallets.length,
-    assets:       products.length,
-    debts:        persons.length,
+    wallets: wallets.length,
+    assets: products.length,
+    debts: persons.length,
   };
 
   return (
@@ -181,6 +186,7 @@ export default function FinancePage() {
               <span className="text-sm leading-none">+</span>
               <span>جديدة</span>
             </button>
+            <BackupButton />
             <button
               onClick={handleLogout}
               title="تسجيل الخروج"
@@ -195,22 +201,22 @@ export default function FinancePage() {
         {/* Net Worth — full width hero */}
         <div className="bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs">
           <div>
-            <p className="text-[11px] text-text-muted font-bold">صافي الثروة</p>
+            <p className="text-[11px] text-text-muted font-bold">السيولة</p>
             <p className="text-2xl font-black text-text mt-0.5 tracking-tight leading-none">
-              {summary ? formatMoney(summary.netWorth) : "—"}
+              {summary ? formatMoney(summary.liquidity) : "—"}
             </p>
           </div>
           <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-xl shrink-0">
-            💎
+            💵
           </div>
         </div>
 
         {/* 3 metric cards — equal columns, no truncation risk */}
         <div className="grid grid-cols-3 gap-2">
           {[
-            { label: "السيولة",  icon: "💵", color: "text-emerald-500", val: summary?.liquidity },
-            { label: "الأصول",   icon: "📦", color: "text-amber-500",   val: summary?.inventoryValue },
-            { label: "الديون",   icon: "🤝", color: "text-violet-500",  val: summary ? summary.debtsOwedToMe - summary.debtsIOwe : undefined },
+            { label: "مُتوقع ما أملك", icon: "💎", color: "text-emerald-500", val: summary?.netWorth },
+            { label: "الأصول", icon: "📦", color: "text-amber-500", val: summary?.inventoryValue },
+            { label: "الديون", icon: "🤝", color: "text-violet-500", val: summary ? summary.debtsOwedToMe - summary.debtsIOwe : undefined },
           ].map(({ label, icon, color, val }) => (
             <div key={label} className="bg-surface border border-border rounded-2xl p-3 flex flex-col gap-1.5">
               <div className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
@@ -233,11 +239,10 @@ export default function FinancePage() {
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl text-[10px] font-bold transition-all leading-tight ${
-                  active
+                className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl text-[10px] font-bold transition-all leading-tight ${active
                     ? "bg-primary text-white shadow-xs"
                     : "text-text-muted hover:text-text"
-                }`}
+                  }`}
               >
                 <span className="text-base leading-none">{icon}</span>
                 <span>{label}</span>
@@ -263,18 +268,19 @@ export default function FinancePage() {
                 <button
                   key={f.id}
                   onClick={() => setTxFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap border text-xs font-bold shrink-0 transition-all ${
-                    txFilter === f.id
+                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap border text-xs font-bold shrink-0 transition-all ${txFilter === f.id
                       ? "bg-primary/10 border-primary text-primary"
                       : "bg-surface border-border text-text-muted"
-                  }`}
+                    }`}
                 >
                   {f.label}
                 </button>
               ))}
             </div>
-
-            {loading ? (
+            {txFilter === "expense" && (
+              <ExpenseTotalCard refreshKey={transactions} onListChange={setExpenseView} />
+            )}
+            {loading || (txFilter === "expense" && expenseView?.loading) ? (
               <div className="py-10 text-center text-text-muted text-xs animate-pulse">
                 جاري تحميل المعاملات...
               </div>
@@ -287,16 +293,16 @@ export default function FinancePage() {
             ) : (
               <div className="space-y-2">
                 {filteredTransactions.map((tx) => {
-                  const cfg       = TRANSACTION_TYPE_CONFIG[tx.type];
-                  const walletObj = typeof tx.walletId  === "object" ? tx.walletId  : null;
-                  const personObj = typeof tx.personId  === "object" ? tx.personId  : null;
-                  const productObj= typeof tx.productId === "object" ? tx.productId : null;
-                  const catObj    = typeof tx.categoryId=== "object" ? tx.categoryId: null;
+                  const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
+                  const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
+                  const personObj = typeof tx.personId === "object" ? tx.personId : null;
+                  const productObj = typeof tx.productId === "object" ? tx.productId : null;
+                  const catObj = typeof tx.categoryId === "object" ? tx.categoryId : null;
 
                   const amountColor =
                     cfg.sign === "+" ? "text-emerald-500"
-                    : cfg.sign === "-" ? "text-rose-500"
-                    : "text-sky-500";
+                      : cfg.sign === "-" ? "text-rose-500"
+                        : "text-sky-500";
 
                   return (
                     <div
@@ -370,14 +376,14 @@ export default function FinancePage() {
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold">المحافظ النشطة</h3>
               <div className="flex items-center gap-2 shrink-0">
-                <button
+                {/* <button
                   onClick={handleSyncWallets}
-                  disabled={syncingWallets || loading || refreshing}
+                  disabled={loading || refreshing}
                   className="text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-3 py-1.5 rounded-xl active:scale-95 transition-all disabled:opacity-50"
                   title="إعادة حساب أرصدة جميع المحافظ من المعاملات وتصحيح أي انحراف"
                 >
                   {syncingWallets ? "جارٍ المزامنة..." : "🔄 مزامنة الأرصدة"}
-                </button>
+                </button> */}
                 <button
                   onClick={() => setIsWalletModalOpen(true)}
                   className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
@@ -388,7 +394,7 @@ export default function FinancePage() {
             </div>
 
             {/* ⚠️ Drift Warning Banner — appears when ANY wallet has cached vs SSOT misalignment */}
-            {walletsWithDrift.length > 0 && (
+            {/* {walletsWithDrift.length > 0 && (
               <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3.5 space-y-2">
                 <div className="flex items-start gap-2.5">
                   <span className="text-xl shrink-0">⚠️</span>
@@ -425,7 +431,7 @@ export default function FinancePage() {
                   </div>
                 </div>
               </div>
-            )}
+            )} */}
 
             {wallets.length === 0 ? (
               <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
@@ -437,48 +443,46 @@ export default function FinancePage() {
               <div className="grid grid-cols-2 gap-2">
                 {wallets.map((w) => {
                   const cfg = WALLET_TYPE_CONFIG[w.type] ?? { label: "أخرى", icon: "💳" };
-                  const isDrifted = Boolean(w.hasDrift);
+                  // const isDrifted = Boolean(w.hasDrift);
                   return (
                     <div
                       key={w._id}
-                      className={`bg-surface border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs transition-colors ${
-                        isDrifted
-                          ? "border-amber-500/40 ring-1 ring-amber-500/20"
-                          : "border-border"
-                      }`}
+                      className={`bg-surface border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs transition-colors ${"border-amber-500/40 ring-1 ring-amber-500/20"
+
+                        }`}
                     >
                       <div className="flex items-center gap-2">
                         <span className="text-2xl shrink-0">{cfg.icon}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <h4 className="text-sm font-bold truncate">{w.name}</h4>
-                            {isDrifted && (
+                            {/* {isDrifted && (
                               <span
                                 className="text-[9px] font-black text-amber-700 dark:text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded shrink-0"
                                 title="انحراف في الرصيد المخزن — اضغط مزامنة"
                               >
                                 ⚠️ انحراف
                               </span>
-                            )}
+                            )} */}
                           </div>
                           <span className="text-[10px] text-text-muted">{cfg.label}</span>
                         </div>
                       </div>
                       <div className="pt-2 border-t border-border/50 space-y-1">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] text-text-muted">الرصيد الحقيقي</span>
+                          <span className="text-[10px] text-text-muted">الرصيد</span>
                           <span className="text-sm font-black text-primary">
                             {formatMoney(w.balance ?? 0)}
                           </span>
                         </div>
-                        {isDrifted && (
+                        {/* {isDrifted && (
                           <div className="flex items-center justify-between text-[10px] text-amber-700/80 dark:text-amber-400/80">
                             <span>الرصيد المخزن</span>
                             <span className="font-bold line-through opacity-80">
                               {formatMoney(w.cachedBalance ?? 0)}
                             </span>
                           </div>
-                        )}
+                        )} */}
                       </div>
                     </div>
                   );
@@ -570,9 +574,9 @@ export default function FinancePage() {
             ) : (
               <div className="space-y-2">
                 {persons.map((p) => {
-                  const bal    = p.balance ?? 0;
+                  const bal = p.balance ?? 0;
                   const owesMe = bal > 0;
-                  const iOwe   = bal < 0;
+                  const iOwe = bal < 0;
                   return (
                     <button
                       key={p._id}
@@ -597,9 +601,8 @@ export default function FinancePage() {
                           <p className="text-[10px] text-text-muted font-bold leading-none mb-0.5">
                             {owesMe ? "يدين لك" : iOwe ? "تدين له" : "مسوَّى"}
                           </p>
-                          <p className={`text-sm font-black leading-none ${
-                            owesMe ? "text-emerald-500" : iOwe ? "text-rose-500" : "text-text-muted"
-                          }`}>
+                          <p className={`text-sm font-black leading-none ${owesMe ? "text-emerald-500" : iOwe ? "text-rose-500" : "text-text-muted"
+                            }`}>
                             {formatMoney(Math.abs(bal))}
                           </p>
                         </div>

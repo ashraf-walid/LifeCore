@@ -22,7 +22,7 @@ export interface IWallet {
    * Writers MUST call syncWalletCachedBalance() after any wallet-affecting
    * transaction to keep this field aligned. Default = 0 for new wallets.
    */
-  balance: number;
+  // balance: number;
   createdAt: Date;
   updatedAt: Date;
 }

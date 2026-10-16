@@ -27,7 +27,7 @@ export const TRANSACTION_TYPE_CONFIG: Record<
     icon: string;
     textColor: string;
     bgColor: string;
-    badgeClass: string;
+    badgeClass: string; 
     sign: "+" | "-" | "⇄" | "⚖️";
   }
 > = {

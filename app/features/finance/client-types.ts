@@ -12,11 +12,11 @@ export interface ClientWallet {
   /** Single Source of Truth — chronologically replayed from Transactions. */
   balance?: number;
   /** Cached snapshot in Wallet.balance doc — can drift. */
-  cachedBalance?: number;
+  // cachedBalance?: number;
   /** cachedBalance - balance. Non-zero = data is misaligned (sync required). */
-  balanceDrift?: number;
+  // balanceDrift?: number;
   /** true when |balanceDrift| > 0 (UI can use this for warnings). */
-  hasDrift?: boolean;
+  // hasDrift?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

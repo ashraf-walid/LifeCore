@@ -37,46 +37,46 @@ export function roundTo2(n: number): number {
  *
  * Returns { before, after, drift } for audit logs and diagnostics.
  */
-export async function syncWalletCachedBalance(
-  walletId: Types.ObjectId | string,
-  options: { session?: any } = {}
-): Promise<{ before: number; after: number; drift: number }> {
-  const oid = new Types.ObjectId(walletId);
-  const after = await getWalletBalance(oid);
-  const wallet = await Wallet.findById(oid).session(options.session || null).select("balance");
-  const before = wallet?.balance ?? 0;
-  const drift = after - before;
-  const EPS = 1e-6;
+// export async function syncWalletCachedBalance(
+//   walletId: Types.ObjectId | string,
+//   options: { session?: any } = {}
+// ): Promise<{ before: number; after: number; drift: number }> {
+//   const oid = new Types.ObjectId(walletId);
+//   const after = await getWalletBalance(oid, options);
+//   const wallet = await Wallet.findById(oid).session(options.session || null).select("balance");
+//   const before = wallet?.balance ?? 0;
+//   const drift = after - before;
+//   const EPS = 1e-6;
 
-  if (Math.abs(drift) > EPS && wallet) {
-    wallet.balance = after;
-    await wallet.save({ session: options.session || null });
-  }
+//   if (Math.abs(drift) > EPS && wallet) {
+//     wallet.balance = after;
+//     await wallet.save({ session: options.session || null });
+//   }
 
-  return { before, after, drift };
-}
+//   return { before, after, drift };
+// }
 
 /**
  * Batch reconcile all wallets (used by /wallets/sync endpoint and seed scripts).
  * Returns per-wallet drift report for logging / user notification.
  */
-export async function syncAllWalletCachedBalances(options: { session?: any } = {}): Promise<
-  Array<{ walletId: string; name: string; before: number; after: number; drift: number }>
-> {
-  const wallets = await Wallet.find({}).session(options.session || null).select("name balance").lean();
-  const report = [];
-  for (const w of wallets) {
-    const { before, after, drift } = await syncWalletCachedBalance(w._id, options);
-    report.push({
-      walletId: w._id.toString(),
-      name: w.name || "بدون اسم",
-      before,
-      after,
-      drift,
-    });
-  }
-  return report;
-}
+// export async function syncAllWalletCachedBalances(options: { session?: any } = {}): Promise<
+//   Array<{ walletId: string; name: string; before: number; after: number; drift: number }>
+// > {
+//   const wallets = await Wallet.find({}).session(options.session || null).select("name balance").lean();
+//   const report = [];
+//   for (const w of wallets) {
+//     const { before, after, drift } = await syncWalletCachedBalance(w._id, options);
+//     report.push({
+//       walletId: w._id.toString(),
+//       name: w.name || "بدون اسم",
+//       before,
+//       after,
+//       drift,
+//     });
+//   }
+//   return report;
+// }
 
 /**
  * Perpetual Moving Average (المتوسط المرجح المتحرك)

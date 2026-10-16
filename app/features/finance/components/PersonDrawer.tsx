@@ -26,45 +26,45 @@ type DrawerTab = "transactions" | "init";
 type BalanceDir = "lending" | "borrowing";
 
 export default function PersonDrawer({ personId, onClose, onMutated, wallets }: PersonDrawerProps) {
-  const [person, setPerson]         = useState<PersonDetail | null>(null);
-  const [fetching, setFetching]     = useState(false);
+  const [person, setPerson] = useState<PersonDetail | null>(null);
+  const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [drawerTab, setDrawerTab]   = useState<DrawerTab>("transactions");
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("transactions");
 
   // ── Edit person ─────────────────────────────────────────
-  const [editing, setEditing]     = useState(false);
-  const [editName, setEditName]   = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editNotes, setEditNotes] = useState("");
-  const [saving, setSaving]       = useState(false);
+  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // ── Delete person ─────────────────────────────────────────────
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting]           = useState(false);
-  const [deleteError, setDeleteError]     = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // ── Init-balance form ─────────────────────────────────
-  const [initDir, setInitDir]       = useState<BalanceDir>("lending");
+  const [initDir, setInitDir] = useState<BalanceDir>("lending");
   const [initAmount, setInitAmount] = useState("");
-  const [initDate, setInitDate]     = useState(() => new Date().toISOString().slice(0, 10));
-  const [initNotes, setInitNotes]   = useState("");
+  const [initDate, setInitDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [initNotes, setInitNotes] = useState("");
   const [initSaving, setInitSaving] = useState(false);
-  const [initError, setInitError]   = useState<string | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
 
   // ── Per-transaction delete ─────────────────────────────
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
-  const [deletingTxId, setDeletingTxId]           = useState<string | null>(null);
-  const [txDeleteErrors, setTxDeleteErrors]       = useState<Record<string, string>>({});
+  const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
+  const [txDeleteErrors, setTxDeleteErrors] = useState<Record<string, string>>({});
 
   // ── Per-transaction edit ───────────────────────────────
-  const [editingTxId, setEditingTxId]     = useState<string | null>(null);
-  const [txEditAmount, setTxEditAmount]   = useState("");
-  const [txEditDate, setTxEditDate]       = useState("");
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [txEditAmount, setTxEditAmount] = useState("");
+  const [txEditDate, setTxEditDate] = useState("");
   const [txEditWalletId, setTxEditWalletId] = useState("");
-  const [txEditNotes, setTxEditNotes]     = useState("");
-  const [txEditSaving, setTxEditSaving]   = useState(false);
-  const [txEditError, setTxEditError]     = useState<string | null>(null);
+  const [txEditNotes, setTxEditNotes] = useState("");
+  const [txEditSaving, setTxEditSaving] = useState(false);
+  const [txEditError, setTxEditError] = useState<string | null>(null);
 
   // ── Fetch ──────────────────────────────────────────────
   const fetchPerson = useCallback(async (id: string) => {
@@ -205,10 +205,10 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
     const origWalletId = typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId;
     const origDate = tx.date.slice(0, 10);
 
-    const amountChanged   = newAmount !== tx.amount;
-    const dateChanged     = txEditDate !== origDate;
-    const walletChanged   = txEditWalletId !== (origWalletId ?? "");
-    const notesChanged    = txEditNotes !== (tx.notes ?? "");
+    const amountChanged = newAmount !== tx.amount;
+    const dateChanged = txEditDate !== origDate;
+    const walletChanged = txEditWalletId !== (origWalletId ?? "");
+    const notesChanged = txEditNotes !== (tx.notes ?? "");
 
     const structuralChange = amountChanged || dateChanged || walletChanged;
 
@@ -231,11 +231,11 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
         setPerson((p) =>
           p
             ? {
-                ...p,
-                transactions: p.transactions.map((t) =>
-                  t._id === tx._id ? { ...t, notes: txEditNotes.trim() || undefined } : t
-                ),
-              }
+              ...p,
+              transactions: p.transactions.map((t) =>
+                t._id === tx._id ? { ...t, notes: txEditNotes.trim() || undefined } : t
+              ),
+            }
             : p
         );
         setEditingTxId(null);
@@ -347,9 +347,9 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
 
   if (!personId) return null;
 
-  const bal    = person?.balance ?? 0;
+  const bal = person?.balance ?? 0;
   const owesMe = bal > 0;
-  const iOwe   = bal < 0;
+  const iOwe = bal < 0;
 
   // Whether a tx type typically has a wallet field
   const txHasWallet = (type: ClientTransaction["type"]) =>
@@ -404,14 +404,13 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                     ) : (
                       <h2 className="text-base font-bold truncate">{person.name}</h2>
                     )}
-                    <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg mt-0.5 ${
-                      owesMe ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" :
-                      iOwe   ? "bg-rose-500/10 text-rose-500" :
-                               "bg-border/60 text-text-muted"
-                    }`}>
+                    <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg mt-0.5 ${owesMe ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" :
+                      iOwe ? "bg-rose-500/10 text-rose-500" :
+                        "bg-border/60 text-text-muted"
+                      }`}>
                       {owesMe ? `يدين لك ${formatMoney(bal)}` :
-                       iOwe   ? `تدين له ${formatMoney(Math.abs(bal))}` :
-                                "مسوَّى الحساب"}
+                        iOwe ? `تدين له ${formatMoney(Math.abs(bal))}` :
+                          "مسوَّى الحساب"}
                     </span>
                   </div>
                 </div>
@@ -469,17 +468,15 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                 <div className="grid grid-cols-2 gap-1 mt-3 bg-bg border border-border p-1 rounded-2xl">
                   <button
                     onClick={() => setDrawerTab("transactions")}
-                    className={`py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      drawerTab === "transactions" ? "bg-primary text-white shadow-xs" : "text-text-muted"
-                    }`}
+                    className={`py-1.5 rounded-xl text-xs font-bold transition-all ${drawerTab === "transactions" ? "bg-primary text-white shadow-xs" : "text-text-muted"
+                      }`}
                   >
                     🧾 المعاملات ({person.transactionCount})
                   </button>
                   <button
                     onClick={() => setDrawerTab("init")}
-                    className={`py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      drawerTab === "init" ? "bg-primary text-white shadow-xs" : "text-text-muted"
-                    }`}
+                    className={`py-1.5 rounded-xl text-xs font-bold transition-all ${drawerTab === "init" ? "bg-primary text-white shadow-xs" : "text-text-muted"
+                      }`}
                   >
                     ⚙️ تهيئة الرصيد
                   </button>
@@ -500,12 +497,13 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                   </div>
                 ) : (
                   person.transactions.map((tx) => {
-                    const cfg        = TRANSACTION_TYPE_CONFIG[tx.type];
-                    const walletObj  = typeof tx.walletId  === "object" ? tx.walletId  : null;
+                    const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
+                    const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
                     const productObj = typeof tx.productId === "object" ? tx.productId : null;
                     const amountColor =
-                      cfg.sign === "+" ? "text-emerald-500" :
-                      cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
+                      tx.type === "purchase" ? "text-text-primary" :
+                        cfg.sign === "+" ? "text-emerald-500" :
+                          cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
                     const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
                     const isEditingThis = editingTxId === tx._id;
                     const isConfirmingDelete = confirmDeleteTxId === tx._id;
@@ -546,19 +544,25 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
 
                           {/* Amount + action buttons */}
                           <div className="flex flex-col items-end gap-1.5 shrink-0">
+
                             <p className={`text-sm font-black leading-none ${amountColor}`}>
-                              {cfg.sign !== "⚖️" && cfg.sign !== "⇄" ? cfg.sign : ""} {formatMoney(tx.amount)}
+                              {tx.type === "purchase"
+                                ? "خالص"
+                                : cfg.sign !== "⚖️" && cfg.sign !== "⇄"
+                                  ? cfg.sign
+                                  : ""}{" "}
+                              {formatMoney(tx.amount)}
                             </p>
+
                             <div className="flex items-center gap-1">
                               {/* Edit button */}
                               <button
                                 onClick={() => isEditingThis ? setEditingTxId(null) : openTxEdit(tx)}
                                 disabled={!!deletingTxId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${
-                                  isEditingThis
-                                    ? "bg-primary/15 text-primary"
-                                    : "text-text-muted hover:text-primary hover:bg-primary/10"
-                                }`}
+                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isEditingThis
+                                  ? "bg-primary/15 text-primary"
+                                  : "text-text-muted hover:text-primary hover:bg-primary/10"
+                                  }`}
                                 title="تعديل"
                               >
                                 ✏️
@@ -571,11 +575,10 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                                     : setConfirmDeleteTxId(tx._id)
                                 }
                                 disabled={isDeletingThis || !!deletingTxId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${
-                                  isConfirmingDelete
-                                    ? "bg-rose-500/15 text-rose-500"
-                                    : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
-                                }`}
+                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isConfirmingDelete
+                                  ? "bg-rose-500/15 text-rose-500"
+                                  : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
+                                  }`}
                                 title="حذف"
                               >
                                 {isDeletingThis ? "..." : "🗑️"}
@@ -677,10 +680,10 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                             {(parseFloat(txEditAmount) !== tx.amount ||
                               txEditDate !== tx.date.slice(0, 10) ||
                               txEditWalletId !== (typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId ?? "")) && (
-                              <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
-                                ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
-                              </p>
-                            )}
+                                <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                                  ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
+                                </p>
+                              )}
 
                             {txEditError && (
                               <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
@@ -731,20 +734,18 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                     <label className="block text-xs font-bold text-text-muted mb-1.5">نوع الرصيد</label>
                     <div className="grid grid-cols-2 gap-2">
                       <button type="button" onClick={() => setInitDir("lending")}
-                        className={`py-2.5 rounded-xl border text-xs font-bold transition-all ${
-                          initDir === "lending"
-                            ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                            : "border-border bg-bg text-text-muted"
-                        }`}>
+                        className={`py-2.5 rounded-xl border text-xs font-bold transition-all ${initDir === "lending"
+                          ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                          : "border-border bg-bg text-text-muted"
+                          }`}>
                         <span className="block text-lg mb-0.5">📥</span>
                         يدين لك
                       </button>
                       <button type="button" onClick={() => setInitDir("borrowing")}
-                        className={`py-2.5 rounded-xl border text-xs font-bold transition-all ${
-                          initDir === "borrowing"
-                            ? "border-rose-500 bg-rose-500/10 text-rose-500"
-                            : "border-border bg-bg text-text-muted"
-                        }`}>
+                        className={`py-2.5 rounded-xl border text-xs font-bold transition-all ${initDir === "borrowing"
+                          ? "border-rose-500 bg-rose-500/10 text-rose-500"
+                          : "border-border bg-bg text-text-muted"
+                          }`}>
                         <span className="block text-lg mb-0.5">📤</span>
                         تدين له
                       </button>
@@ -805,39 +806,38 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                   (tx.type === "lending" || tx.type === "borrowing") &&
                   typeof tx.walletId !== "object" && !tx.walletId
                 ) && (
-                  <div className="mt-5 space-y-2">
-                    <p className="text-xs font-bold text-text-muted">مدخلات التهيئة المسجّلة</p>
-                    {person.transactions
-                      .filter((tx) =>
-                        (tx.type === "lending" || tx.type === "borrowing") &&
-                        typeof tx.walletId !== "object" && !tx.walletId
-                      )
-                      .map((tx) => {
-                        const isLending = tx.type === "lending";
-                        return (
-                          <div key={tx._id} className="bg-bg border border-border rounded-2xl p-3 flex items-center gap-3">
-                            <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-base shrink-0 ${
-                              isLending ? "bg-emerald-500/10" : "bg-rose-500/10"
-                            }`}>
-                              {isLending ? "📥" : "📤"}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className={`text-xs font-bold ${isLending ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500"}`}>
-                                {isLending ? "يدين لك" : "تدين له"}
-                              </p>
-                              <div className="flex gap-2 text-[10px] text-text-muted mt-0.5">
-                                <span>{new Date(tx.date).toLocaleDateString("ar-EG", { day: "numeric", month: "short", year: "numeric" })}</span>
-                                {tx.notes && <span>· {tx.notes}</span>}
+                    <div className="mt-5 space-y-2">
+                      <p className="text-xs font-bold text-text-muted">مدخلات التهيئة المسجّلة</p>
+                      {person.transactions
+                        .filter((tx) =>
+                          (tx.type === "lending" || tx.type === "borrowing") &&
+                          typeof tx.walletId !== "object" && !tx.walletId
+                        )
+                        .map((tx) => {
+                          const isLending = tx.type === "lending";
+                          return (
+                            <div key={tx._id} className="bg-bg border border-border rounded-2xl p-3 flex items-center gap-3">
+                              <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-base shrink-0 ${isLending ? "bg-emerald-500/10" : "bg-rose-500/10"
+                                }`}>
+                                {isLending ? "📥" : "📤"}
                               </div>
+                              <div className="flex-1 min-w-0">
+                                <p className={`text-xs font-bold ${isLending ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500"}`}>
+                                  {isLending ? "يدين لك" : "تدين له"}
+                                </p>
+                                <div className="flex gap-2 text-[10px] text-text-muted mt-0.5">
+                                  <span>{new Date(tx.date).toLocaleDateString("ar-EG", { day: "numeric", month: "short", year: "numeric" })}</span>
+                                  {tx.notes && <span>· {tx.notes}</span>}
+                                </div>
+                              </div>
+                              <p className={`text-sm font-black shrink-0 ${isLending ? "text-emerald-500" : "text-rose-500"}`}>
+                                {formatMoney(tx.amount)}
+                              </p>
                             </div>
-                            <p className={`text-sm font-black shrink-0 ${isLending ? "text-emerald-500" : "text-rose-500"}`}>
-                              {formatMoney(tx.amount)}
-                            </p>
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
+                          );
+                        })}
+                    </div>
+                  )}
               </div>
             )}
 
