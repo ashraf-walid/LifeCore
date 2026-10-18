@@ -1,23 +1,29 @@
 // app/features/suppliers/components/SupplierDrawer.tsx
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
-import { CONDITION_LABELS, CONDITION_COLORS, CATEGORY_LABELS, CATEGORY_ICONS, type ClientSupplierDetail, type ClientSupplierProduct } from "../client-types";
-import { parseProductsCsv } from "../csv-import";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { CONDITION_LABELS, CONDITION_COLORS, CATEGORY_LABELS, CATEGORY_ICONS, type ClientSupplier, type ClientSupplierDetail, type ClientSupplierProduct } from "../client-types";
+import { parseProductsCsv, parsePrice } from "../csv-import";
 import { normalizeQuery, matchesProduct } from "../search";
+import { telHref, whatsappHref } from "../phone";
 import ProductFormModal from "./ProductFormModal";
+import PasteProductsModal from "./PasteProductsModal";
 import ImportHelpModal from "./ImportHelpModal";
+import { useToast, ToastViewport } from "./Toast";
 
 interface SupplierDrawerProps {
   supplierId: string | null;
   onClose: () => void;
   onMutated: () => void;
   onEditSupplier: () => void;
+  /** بيانات المورد من القائمة لفتح فوري دون شاشة تحميل */
+  initialData?: ClientSupplier;
 }
 
-export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditSupplier }: SupplierDrawerProps) {
+export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditSupplier, initialData }: SupplierDrawerProps) {
   const [supplier, setSupplier] = useState<ClientSupplierDetail | null>(null);
   const [fetching, setFetching] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Product form
@@ -39,36 +45,64 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
   // Search/filter within products
   const [productSearch, setProductSearch] = useState("");
 
+  // لصق من Excel
+  const [isPasteOpen, setIsPasteOpen] = useState(false);
+
+  // تحديث السعر السريع داخل الدرج
+  const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
+  const [priceSavingId, setPriceSavingId] = useState<string | null>(null);
+
+  // حفظ أحدث بيانات قائمة لفتح فوري دون إعادة تشغيل الأثر عند كل تحديث
+  const initialDataRef = useRef<ClientSupplier | undefined>(undefined);
+  useEffect(() => { initialDataRef.current = initialData; }, [initialData]);
+
+  // المعرّف المفتوح حالياً: لتجاهل الردود المتأخرة لمورد لم يعد مفتوحاً
+  const activeIdRef = useRef<string | null>(null);
+  useEffect(() => { activeIdRef.current = supplierId; }, [supplierId]);
+
   // CSV import
   const [importing, setImporting] = useState(false);
   const [isImportHelpOpen, setIsImportHelpOpen] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const { toasts, show, dismiss } = useToast();
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (background = false) => {
     if (!supplierId) return;
-    setFetching(true); setFetchError(null);
+    if (background) setSyncing(true); else setFetching(true);
+    setFetchError(null);
     try {
       const res = await fetch(`/api/suppliers/${supplierId}`);
       const data = await res.json();
+      if (activeIdRef.current !== supplierId) return; // ردّ متأخر لمورد لم يعد مفتوحاً
       if (!res.ok) throw new Error(data.error || "فشل تحميل بيانات المورد.");
       setSupplier(data);
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : String(err));
     } finally {
-      setFetching(false);
+      setFetching(false); setSyncing(false);
     }
   }, [supplierId]);
 
   useEffect(() => {
     if (supplierId) {
-      refresh();
+      const seed = initialDataRef.current;
+      if (seed && String(seed._id) === supplierId) {
+        // فتح فوري من بيانات القائمة، ثم مزامنة كاملة (تشمل سجل الأسعار) في الخلفية
+        setSupplier({ ...seed, products: seed.products ?? [] } as ClientSupplierDetail);
+        refresh(true);
+      } else {
+        setSupplier(null);
+        refresh(false);
+      }
       setConfirmDelete(false);
       setDeleteError(null);
       setExpandedProductId(null);
       setProductSearch("");
+      setPriceDraft({});
     } else {
       setSupplier(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierId, refresh]);
 
   const handleDeactivate = async () => {
@@ -99,7 +133,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
       setSupplier((s) => s ? { ...s, products: s.products.filter((p) => p._id !== productId) } : s);
       onMutated();
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      show(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setDeletingProductId(null); setConfirmDeleteProductId(null);
     }
@@ -140,7 +174,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
     try {
       const { items, errors } = parseProductsCsv(await file.text());
       if (items.length === 0) {
-        alert(errors.length ? errors.join("\n") : "لا توجد صفوف صالحة للاستيراد.");
+        show(errors.length ? errors.join("\n") : "لا توجد صفوف صالحة للاستيراد.", "error");
         return;
       }
       const res = await fetch(`/api/suppliers/${supplier._id}/products`, {
@@ -154,14 +188,46 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
       const messages = [`تم الاستيراد:\n• جديد: ${data.created}\n• محدَّث: ${data.updated}`];
       const allErrors: string[] = [...errors, ...((data.errors as string[] | undefined) ?? [])];
       if (allErrors.length) messages.push(`\nتنبيهات (${allErrors.length}):\n${allErrors.slice(0, 15).join("\n")}`);
-      alert(messages.join("\n"));
+      show(messages.join("\n"), allErrors.length ? "info" : "success");
 
-      await refresh();
+      await refresh(true);
       onMutated();
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      show(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setImporting(false);
+    }
+  };
+
+  const specSuggestions = useMemo(() => {
+    const uniq = (vals: (string | undefined)[]) =>
+      [...new Set(vals.map((v) => (v ?? "").trim()).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+    const prods = supplier?.products ?? [];
+    return { cpu: uniq(prods.map((p) => p.cpu)), ram: uniq(prods.map((p) => p.ram)), storage: uniq(prods.map((p) => p.storage)) };
+  }, [supplier]);
+
+  const handleQuickPrice = async (product: ClientSupplierProduct) => {
+    if (!supplier) return;
+    const raw = priceDraft[product._id];
+    if (raw === undefined) return;
+    const p = parsePrice(raw);
+    if (!Number.isFinite(p) || p < 0) { show("السعر غير صالح.", "error"); return; }
+    if (p === product.price) { setPriceDraft((d) => { const n = { ...d }; delete n[product._id]; return n; }); return; }
+    setPriceSavingId(product._id);
+    try {
+      const res = await fetch(`/api/suppliers/${supplier._id}/products/${product._id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ price: p }),
+      });
+      if (!res.ok) { const d = await res.json(); throw new Error(d.error || "فشل تحديث السعر."); }
+      setSupplier((s) => s ? { ...s, products: s.products.map((x) => x._id === product._id ? { ...x, price: p, priceHistory: [...(x.priceHistory ?? []), { price: p, date: new Date().toISOString() }] } : x) } : s);
+      setPriceDraft((d) => { const n = { ...d }; delete n[product._id]; return n; });
+      onMutated();
+      show("تم تحديث السعر.", "success");
+    } catch (err) {
+      show(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setPriceSavingId(null);
     }
   };
 
@@ -192,20 +258,25 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto">
-          {fetching && (
+          {fetching && !supplier && (
             <div className="flex items-center justify-center py-20">
               <p className="text-sm text-text-muted animate-pulse">جاري التحميل...</p>
             </div>
           )}
 
-          {fetchError && (
+          {fetchError && !supplier && (
             <div className="p-4">
               <div className="p-3 text-xs text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl">{fetchError}</div>
             </div>
           )}
 
-          {supplier && !fetching && (
+          {supplier && supplier._id === supplierId && (
             <>
+              {syncing && (
+                <div className="px-4 pt-2">
+                  <p className="text-[11px] text-primary animate-pulse">يتم التحديث…</p>
+                </div>
+              )}
               {/* Supplier info card */}
               <div className="p-4 space-y-3">
                 <div className="bg-bg border border-border rounded-2xl p-4 space-y-2">
@@ -221,11 +292,21 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
 
                   {supplier.phones.length > 0 && (
                     <div className="flex flex-wrap gap-2">
-                      {supplier.phones.map((phone) => (
-                        <a key={phone} href={`tel:${phone}`} className="text-xs text-primary bg-primary/10 px-2 py-1 rounded-lg font-mono hover:bg-primary/20 transition-colors">
-                          📞 {phone}
-                        </a>
-                      ))}
+                      {supplier.phones.map((phone) => {
+                        const wa = whatsappHref(phone);
+                        return (
+                          <div key={phone} className="flex items-stretch rounded-lg overflow-hidden border border-border">
+                            <a href={telHref(phone)} className="text-xs text-primary bg-primary/10 px-2.5 py-1.5 font-mono hover:bg-primary/20 transition-colors">
+                              📞 {phone}
+                            </a>
+                            {wa && (
+                              <a href={wa} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-emerald-600 bg-emerald-500/10 px-2.5 py-1.5 hover:bg-emerald-500/20 transition-colors flex items-center">
+                                واتساب
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -299,6 +380,13 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                     📖
                   </button>
                   <button
+                    onClick={() => setIsPasteOpen(true)}
+                    title="لصق صفوف منسوخة من Excel"
+                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
+                  >
+                    📋 لصق
+                  </button>
+                  <button
                     onClick={handleExportSupplierCSV}
                     className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
                   >
@@ -313,12 +401,12 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                 {supplier.products.length > 3 && (
                   <div className="relative">
                     <input
-                      type="text" value={productSearch} onChange={(e) => setProductSearch(e.target.value)}
+                      type="text" enterKeyHint="search" value={productSearch} onChange={(e) => setProductSearch(e.target.value)}
                       placeholder="بحث في المنتجات..."
-                      className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors pr-8"
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors pr-3 pl-9"
                     />
                     {productSearch && (
-                      <button onClick={() => setProductSearch("")} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted text-xs">✕</button>
+                      <button onClick={() => setProductSearch("")} aria-label="مسح البحث" className="absolute left-1 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-lg text-text-muted text-sm active:bg-border">✕</button>
                     )}
                   </div>
                 )}
@@ -408,11 +496,11 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                           )}
 
                           {/* Price history */}
-                          {product.priceHistory.length > 1 && (
+                          {(product.priceHistory?.length ?? 0) > 1 && (
                             <div>
                               <p className="text-[10px] font-bold text-text-muted mb-1">سجل الأسعار:</p>
                               <div className="space-y-1">
-                                {[...product.priceHistory].reverse().slice(0, 5).map((entry, i) => (
+                                {[...(product.priceHistory ?? [])].reverse().slice(0, 5).map((entry, i) => (
                                   <div key={i} className="flex items-center justify-between text-xs text-text-muted">
                                     <span>{new Date(entry.date).toLocaleDateString("ar-EG")}</span>
                                     <span className="font-bold text-text">{entry.price.toLocaleString("ar-EG")} ج.م</span>
@@ -421,6 +509,25 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                               </div>
                             </div>
                           )}
+
+                          {/* تحديث السعر السريع */}
+                          <div className="flex items-center gap-2 pt-1">
+                            <label className="text-[11px] font-bold text-text-muted shrink-0">تحديث السعر:</label>
+                            <input
+                              type="text" inputMode="decimal"
+                              value={priceDraft[product._id] ?? String(product.price)}
+                              onChange={(e) => setPriceDraft((d) => ({ ...d, [product._id]: e.target.value }))}
+                              onKeyDown={(e) => { if (e.key === "Enter") handleQuickPrice(product); }}
+                              className="flex-1 min-w-0 h-11 bg-surface border border-border rounded-lg px-3 text-sm text-text focus:outline-none focus:border-primary"
+                            />
+                            <button
+                              onClick={() => handleQuickPrice(product)}
+                              disabled={priceSavingId === product._id || priceDraft[product._id] === undefined}
+                              className="shrink-0 h-11 px-4 bg-primary text-white text-sm font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-40"
+                            >
+                              {priceSavingId === product._id ? "..." : "تحديث"}
+                            </button>
+                          </div>
 
                           {/* Actions */}
                           <div className="flex gap-2 pt-1">
@@ -496,11 +603,23 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
         <ProductFormModal
           isOpen={isProductModalOpen}
           onClose={() => { setIsProductModalOpen(false); setEditingProduct(null); }}
-          onSuccess={() => { refresh(); onMutated(); }}
+          onSuccess={() => { refresh(true); onMutated(); }}
           supplierId={supplier._id}
           product={editingProduct}
+          specSuggestions={specSuggestions}
         />
       )}
+
+      {supplier && (
+        <PasteProductsModal
+          isOpen={isPasteOpen}
+          onClose={() => setIsPasteOpen(false)}
+          onSuccess={() => { refresh(true); onMutated(); }}
+          supplierId={supplier._id}
+        />
+      )}
+
+      <ToastViewport toasts={toasts} dismiss={dismiss} />
     </>
   );
 }

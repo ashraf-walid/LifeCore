@@ -64,6 +64,8 @@ export async function POST(req: NextRequest) {
           if (website) existing.website = website;
           if (facebook) existing.facebook = facebook;
           if (notes) existing.notes = notes;
+          // المورد المؤرشف الذي يظهر في الملف يُعاد تنشيطه وإلا بقي مخفياً بعد التحديث
+          if (!existing.isActive) existing.isActive = true;
           await existing.save();
           results.updated++;
           continue;

@@ -83,9 +83,7 @@ export function useSuppliersData(enabled: boolean): UseSuppliersDataReturn {
 
   const invalidate = useCallback(async () => {
     clearSuppliersCache();
-    hasFetched.current = false;
-    await fetchAll(false);
-    hasFetched.current = true;
+    await fetchAll(true);   // بلا وميض، ويظهر "يتحدث..." فقط
   }, [fetchAll]);
 
   return { suppliers, loading, refreshing, invalidate };

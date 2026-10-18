@@ -64,10 +64,22 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       return NextResponse.json(results, { status: results.created + results.updated > 0 ? 201 : 400 });
     }
 
-    // ── Single product ───────────────────────────────────────────────────────
+    // ── Single product (with duplicate prevention) ───────────────────────────
     const f = pickProductFields(body as Record<string, unknown>);
     if (!f.name) return NextResponse.json({ error: "اسم المنتج مطلوب." }, { status: 400 });
     if (typeof f.price !== "number" || !(f.price >= 0)) return NextResponse.json({ error: "السعر غير صالح." }, { status: 400 });
+
+    // منع التكرار: نفس الاسم + المواصفات الهيكلية → تحديث الموجود بدل إنشاء نسخة جديدة
+    const key = makeProductKey(f);
+    const existingDocs = await SupplierProduct.find({ supplierId: id });
+    const match = existingDocs.find((d) => makeProductKey(d) === key);
+    if (match) {
+      if (match.price !== f.price) match.priceHistory.push({ price: f.price as number, date: new Date() });
+      match.set(f);
+      await match.save();
+      return NextResponse.json({ ...match.toObject(), deduped: true }, { status: 200 });
+    }
+
     const product = await SupplierProduct.create({
       ...f, name: f.name, price: f.price, supplierId: id,
       priceHistory: [{ price: f.price, date: new Date() }],

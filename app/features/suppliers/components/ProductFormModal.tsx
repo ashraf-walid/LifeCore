@@ -1,7 +1,7 @@
 // app/features/suppliers/components/ProductFormModal.tsx
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   CONDITION_LABELS,
   CATEGORY_LABELS,
@@ -13,6 +13,7 @@ import {
   type ProductCategory,
   type ProductCondition,
 } from "../client-types";
+import { parsePrice } from "../csv-import";
 
 interface ProductFormModalProps {
   isOpen: boolean;
@@ -24,6 +25,8 @@ interface ProductFormModalProps {
   suppliers?: Pick<ClientSupplier, "_id" | "name" | "code">[];
   /** If provided, edits this product */
   product?: ClientSupplierProduct | null;
+  /** قيم سابقة لاقتراحها في حقول cpu/ram/storage (datalist) */
+  specSuggestions?: { cpu: string[]; ram: string[]; storage: string[] };
 }
 
 const CONDITIONS: ProductCondition[] = ["new", "imported", "used"];
@@ -52,7 +55,7 @@ interface SpecField {
   onChange: (value: string) => void;
 }
 
-export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierId, suppliers, product }: ProductFormModalProps) {
+export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierId, suppliers, product, specSuggestions }: ProductFormModalProps) {
   const isEdit = !!product;
 
   const [selectedSupplierId, setSelectedSupplierId] = useState("");
@@ -70,6 +73,8 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
   const [isAvailable, setIsAvailable] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (product) {
@@ -92,6 +97,7 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
       setIsAvailable(true);
     }
     setError(null);
+    setFlash(null);
   }, [product, isOpen]);
 
   if (!isOpen) return null;
@@ -106,29 +112,32 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
   ] as Array<{ key: string; label: string | null; placeholder?: string; value: string; onChange: (v: string) => void }>)
     .filter((f): f is SpecField => f.label !== null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SyntheticEvent, addAnother = false) => {
     e.preventDefault();
-    setError(null);
+    setError(null); setFlash(null);
     if (!name.trim()) { setError("اسم المنتج مطلوب."); return; }
-    const priceNum = parseFloat(price);
-    if (isNaN(priceNum) || priceNum < 0) { setError("السعر غير صالح."); return; }
+    const priceNum = parsePrice(price);
+    if (!Number.isFinite(priceNum) || priceNum < 0) { setError("السعر غير صالح."); return; }
     const targetSupplierId = supplierId || selectedSupplierId;
     if (!targetSupplierId) { setError("اختر المورد أولاً."); return; }
 
     setLoading(true);
     try {
+      // عند التعديل نرسل النص كما هو (ولو فارغ) ليطبَّق المسح على السيرفر؛
+      // أما عند الإضافة فنتجاهل الحقول الفارغة.
+      const opt = (v: string) => (isEdit ? v.trim() : v.trim() || undefined);
       const body = {
         name: name.trim(),
         price: priceNum,
-        category: category || undefined,
-        condition: condition || undefined,
-        cpu: cpu.trim() || undefined,
-        ram: ram.trim() || undefined,
-        storage: storage.trim() || undefined,
-        screenSize: screenSize.trim() || undefined,
-        gpu: gpu.trim() || undefined,
-        specs: specs.trim() || undefined,
-        notes: notes.trim() || undefined,
+        category: isEdit ? category : category || undefined,
+        condition: isEdit ? condition : condition || undefined,
+        cpu: opt(cpu),
+        ram: opt(ram),
+        storage: opt(storage),
+        screenSize: opt(screenSize),
+        gpu: opt(gpu),
+        specs: opt(specs),
+        notes: opt(notes),
         isAvailable,
       };
 
@@ -140,7 +149,18 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل الحفظ.");
-      onSuccess();
+
+      onSuccess(); // تحديث القائمة/الدرج في الخلفية
+
+      if (addAnother && !isEdit) {
+        // نُبقي المورد والتصنيف والحالة، ونُفرّغ الحقول الخاصة بالمنتج
+        setName(""); setPrice(""); setCpu(""); setRam(""); setStorage("");
+        setScreenSize(""); setGpu(""); setSpecs(""); setNotes(""); setIsAvailable(true);
+        setFlash(data.deduped ? "تم تحديث منتج مطابق بدل تكراره — أكمل الإضافة." : "تم الحفظ. أضف المنتج التالي.");
+        nameRef.current?.focus();
+        return; // إبقاء النموذج مفتوحاً
+      }
+      if (data.deduped) setFlash("تم تحديث منتج مطابق بدل تكراره.");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -169,6 +189,11 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
             <span>⚠️</span><span>{error}</span>
           </div>
         )}
+        {flash && (
+          <div className="flex items-center gap-2 p-2.5 text-xs font-bold text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
+            <span>✓</span><span>{flash}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-2.5">
           {/* Supplier picker (الإضافة المباشرة بدون مورد محدّد) */}
@@ -194,7 +219,7 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
           <div>
             <label className="block text-xs font-bold text-text-muted mb-1">اسم المنتج <span className="text-rose-500">*</span></label>
             <input
-              autoFocus type="text" required value={name} onChange={(e) => setName(e.target.value)}
+              ref={nameRef} autoFocus type="text" required value={name} onChange={(e) => setName(e.target.value)}
               placeholder={specConfig.namePlaceholder ?? "مثال: لاب توب Dell XPS 13"}
               className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
             />
@@ -219,7 +244,7 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
             <div>
               <label className="block text-xs font-bold text-text-muted mb-1">السعر <span className="text-rose-500">*</span></label>
               <input
-                type="number" min={0} step="0.01" required value={price} onChange={(e) => setPrice(e.target.value)}
+                type="text" inputMode="decimal" required value={price} onChange={(e) => setPrice(e.target.value)}
                 placeholder="0.00"
                 className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
               />
@@ -239,15 +264,24 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
           {/* Category-driven spec fields */}
           {specFields.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">
-              {specFields.map((f) => (
-                <div key={f.key}>
-                  <label className="block text-xs font-bold text-text-muted mb-1">{f.label}</label>
-                  <input
-                    type="text" value={f.value} onChange={(e) => f.onChange(e.target.value)} placeholder={f.placeholder}
-                    className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
-                  />
-                </div>
-              ))}
+              {specFields.map((f) => {
+                const suggestKey = f.key === "cpu" || f.key === "ram" || f.key === "storage" ? f.key : null;
+                const listId = suggestKey && specSuggestions?.[suggestKey]?.length ? `spec-${suggestKey}` : undefined;
+                return (
+                  <div key={f.key}>
+                    <label className="block text-xs font-bold text-text-muted mb-1">{f.label}</label>
+                    <input
+                      type="text" value={f.value} onChange={(e) => f.onChange(e.target.value)} placeholder={f.placeholder} list={listId}
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
+                    />
+                    {listId && suggestKey && (
+                      <datalist id={listId}>
+                        {(specSuggestions?.[suggestKey] ?? []).map((v) => <option key={v} value={v} />)}
+                      </datalist>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -273,12 +307,30 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
             <span className="text-sm text-text-muted">{isAvailable ? "متوفر" : "غير متوفر"}</span>
           </label>
 
-          <button
-            type="submit" disabled={loading}
-            className="w-full py-2 bg-primary text-white font-bold text-sm rounded-xl active:scale-95 transition-transform disabled:opacity-60"
-          >
-            {loading ? "جاري الحفظ..." : isEdit ? "حفظ التعديلات" : "إضافة المنتج"}
-          </button>
+          {isEdit ? (
+            <button
+              type="submit" disabled={loading}
+              className="w-full py-2.5 bg-primary text-white font-bold text-sm rounded-xl active:scale-95 transition-transform disabled:opacity-60"
+            >
+              {loading ? "جاري الحفظ..." : "حفظ التعديلات"}
+            </button>
+          ) : (
+            <div className="flex gap-2">
+              <button
+                type="submit" disabled={loading}
+                className="flex-1 py-2.5 bg-primary text-white font-bold text-sm rounded-xl active:scale-95 transition-transform disabled:opacity-60"
+              >
+                {loading ? "جاري الحفظ..." : "إضافة المنتج"}
+              </button>
+              <button
+                type="button" disabled={loading}
+                onClick={(e) => handleSubmit(e, true)}
+                className="flex-1 py-2.5 bg-primary/10 text-primary font-bold text-sm rounded-xl active:scale-95 transition-transform disabled:opacity-60"
+              >
+                حفظ وإضافة آخر
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

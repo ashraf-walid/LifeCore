@@ -79,10 +79,14 @@ export function pickProductFields(body: Record<string, unknown>): ProductInput {
   const out: ProductInput = {};
   for (const k of ["name", "cpu", "ram", "storage", "screenSize", "gpu", "specs", "notes"] as const)
     if (body[k] !== undefined) out[k] = String(body[k]).trim();
-  if (body.category !== undefined && PRODUCT_CATEGORIES.includes(String(body.category)))
-    out.category = body.category as ProductCategory;
-  if (body.condition !== undefined && CONDITIONS.includes(String(body.condition)))
-    out.condition = body.condition as ProductCondition;
+  if (body.category !== undefined) {
+    if (body.category === "") out.category = undefined;
+    else if (PRODUCT_CATEGORIES.includes(String(body.category))) out.category = body.category as ProductCategory;
+  }
+  if (body.condition !== undefined) {
+    if (body.condition === "") out.condition = undefined;
+    else if (CONDITIONS.includes(String(body.condition))) out.condition = body.condition as ProductCondition;
+  }
   if (body.isAvailable !== undefined) out.isAvailable = Boolean(body.isAvailable);
   if (body.price !== undefined) out.price = Number(body.price);
   return out;

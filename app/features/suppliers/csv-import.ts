@@ -54,11 +54,36 @@ const CONDITION_BY_LABEL = new Map<string, ProductCondition>(
 );
 
 /**
+ * يقرأ عامود CSV الفعلي من رأس الجدول: Excel بإعدادات عربية/أوروبية قد يحفظ
+ * الملف بفاصلة منقوطة ; أو تاب \t بدل الفاصلة .
+ */
+function detectDelimiter(src: string): string {
+  const first = src.split(/\r?\n/, 1)[0] ?? "";
+  const counts: [string, number][] = [",", ";", "\t"].map((d) => [d, first.split(d).length - 1]);
+  counts.sort((a, b) => b[1] - a[1]);
+  return counts[0][1] > 0 ? counts[0][0] : ",";
+}
+
+/**
+ * يحوّل نص سعر إلى رقم، ويتحمّل للأرقام العربية (٠-٩) وفواصل الآلاف
+ * ورموز العملة، مثل «25,000» أو «٢٥٠٠٠» أو «25000 ج.م».
+ */
+export function parsePrice(raw: string): number {
+  const s = raw
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[٬,\s]/g, "")
+    .replace(/٫/g, ".");
+  const m = s.match(/\d+(\.\d+)?/);
+  return m ? Number(m[0]) : NaN;
+}
+
+/**
  * محلّل CSV متوافق مع RFC-4180: يدعم الحقول المُقتبسة، علامات الاقتباس المهرَّبة ("")
  * وأسطر CRLF/LF، ويتجاهل BOM في بداية الملف.
  */
 export function parseCsv(text: string): string[][] {
   const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const delim = detectDelimiter(src);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -74,7 +99,7 @@ export function parseCsv(text: string): string[][] {
       continue;
     }
     if (ch === '"') inQuotes = true;
-    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === delim) { row.push(field); field = ""; }
     else if (ch === "\r") { /* يُتجاهل، السطر ينتهي بـ \n */ }
     else if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
     else field += ch;
@@ -141,7 +166,7 @@ export function parseProductsCsv(text: string): ParsedImport {
     if (!name) { errors.push(`سطر ${rowNo}: اسم المنتج مطلوب`); continue; }
 
     const priceRaw = cellAt(row, "price");
-    const price = Number(priceRaw);
+    const price = parsePrice(priceRaw);
     if (priceRaw === "" || !Number.isFinite(price) || price < 0) { errors.push(`سطر ${rowNo}: السعر غير صالح`); continue; }
 
     const item: ImportItem = { name, price };
@@ -159,6 +184,31 @@ export function parseProductsCsv(text: string): ParsedImport {
     items.push(item);
   }
 
+  return { items, errors };
+}
+
+/** يطابق سطراً بصيغة «الاسم - السعر» (يُفصل بشرطة/شرطة طويلة/نقطتين/خط عمودي)، مع عملة اختيارية. */
+const NAME_PRICE_LINE = /^(.+?)\s*[-–—:|]\s*([\d٠-٩][\d٠-٩.,٬٫]*)\s*(?:ج\S*|جنيه|egp|le)?\s*$/i;
+
+/**
+ * يحلّل نصاً مُلصقاً من الواتساب/Notepad. يستخدم محلل CSV أولاً (إن وُجد رأس جدول)
+ * وإلا يقرأ أسطر «الاسم - السعر» أو «الاسم\tالسعر».
+ */
+export function parsePastedProducts(text: string): ParsedImport {
+  const byHeader = parseProductsCsv(text);
+  if (byHeader.items.length > 0 || !byHeader.errors.some((e) => e.startsWith("تعذّر العثور"))) return byHeader;
+  const items: ImportItem[] = [];
+  const errors: string[] = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    const t = line.trim();
+    if (!t) return;
+    let name: string | undefined;
+    let price = NaN;
+    if (t.includes("\t")) { const c = t.split("\t"); name = c[0].trim(); price = parsePrice(c[1] ?? ""); }
+    else { const m = t.match(NAME_PRICE_LINE); if (m) { name = m[1].trim(); price = parsePrice(m[2]); } }
+    if (!name || !Number.isFinite(price) || price < 0) { errors.push(`سطر ${i + 1}: تعذّر قراءة الاسم والسعر`); return; }
+    items.push({ name, price });
+  });
   return { items, errors };
 }
 

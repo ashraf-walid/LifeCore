@@ -72,7 +72,7 @@ export default function SupplierFormModal({ isOpen, onClose, onSuccess, supplier
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs" onClick={onClose}>
-      <div className="w-full max-w-sm bg-surface border border-border rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-sm bg-surface border border-border rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border pb-3">
           <h2 className="text-base font-bold flex items-center gap-2">

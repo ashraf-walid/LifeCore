@@ -10,6 +10,7 @@ export async function GET(req: NextRequest) {
     const suppliers = await Supplier.find({ isActive: true }).sort({ name: 1 }).lean();
     const products = await SupplierProduct.find({ supplierId: { $in: suppliers.map((s) => s._id) } })
       .sort({ name: 1 })
+      .select("-priceHistory") // سجل الأسعار يُجلب لاحقاً في تفاصيل المورد؛ يحسّن حجم القائمة
       .lean();
     const bySupplier = new Map<string, typeof products>();
     for (const p of products) {

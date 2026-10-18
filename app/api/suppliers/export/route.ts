@@ -10,6 +10,17 @@ const CATEGORY_AR: Record<string, string> = {
   tablet: "تابلت", printer: "طابعة", networking: "شبكات", storage: "وحدة تخزين", other: "أخرى",
 };
 
+/**
+ * صياغة خلية CSV آمنة: تهرّب علامات الاقتباس، وتمنع تنفيذ الحقول التي تبدأ
+ * بـ = أو @ أو +/− (غير رقمية) كصيغ عند فتح الملف في Excel. الأرقام والهواتف
+ * التي تبدأ بـ ‎+20‎ لا تتأثر.
+ */
+const csvCell = (v: unknown) => {
+  let s = String(v ?? "");
+  if (/^[=@]|^[+\-](?![\d\s])/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+};
+
 export async function GET(req: NextRequest) {
   try {
     requireAdmin(req); await connectDB();
@@ -24,7 +35,7 @@ export async function GET(req: NextRequest) {
       const rows = suppliers.map((s) => [
         s.code, s.name, s.phones.join("، "), s.address ?? "",
         s.website ?? "", s.facebook ?? "", s.notes ?? "", s.isActive ? "نشط" : "موقوف",
-      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
+      ].map(csvCell).join(","));
       const csv = "\uFEFF" + [header.join(","), ...rows].join("\r\n");
       return new NextResponse(csv, {
         headers: {
@@ -55,7 +66,7 @@ export async function GET(req: NextRequest) {
           String(p.price),
           p.isAvailable ? "نعم" : "لا",
           p.notes ?? "",
-        ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
+        ].map(csvCell).join(",");
       });
 
       const csv = "\uFEFF" + [header.join(","), ...rows].join("\r\n"); // BOM for Excel Arabic support
