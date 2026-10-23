@@ -8,6 +8,7 @@ import {
   ClientFinancePerson,
   ClientProduct,
   ClientCategory,
+  ClientTransaction,
 } from "../client-types";
 import { TRANSACTION_TYPE_CONFIG } from "../utils";
 
@@ -20,6 +21,8 @@ interface NewTransactionModalProps {
   products: ClientProduct[];
   categories: ClientCategory[];
   onRefreshData?: () => void;
+  /** When provided, the modal opens in edit mode pre-filled with this transaction */
+  editTransaction?: ClientTransaction;
 }
 
 const PRIMARY_TYPES: TransactionType[] = [
@@ -55,7 +58,10 @@ export default function NewTransactionModal({
   products,
   categories,
   onRefreshData,
+  editTransaction,
 }: NewTransactionModalProps) {
+  const isEditMode = Boolean(editTransaction);
+
   const [type, setType] = useState<TransactionType>("expense");
   const [amount, setAmount] = useState<string>("");
   const [walletId, setWalletId] = useState<string>(wallets[0]?._id || "");
@@ -86,6 +92,8 @@ export default function NewTransactionModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+
 
   const handleAddCategory = async () => {
     const name = newCategoryName.trim();
@@ -119,24 +127,92 @@ export default function NewTransactionModal({
   useEffect(() => {
     if (isOpen) {
       setLocalCategories(categories);
-      setCategoryId("");
       setShowAddCategory(false);
       setNewCategoryName("");
-      setWalletId(wallets[0]?._id || "");
-      setDownPaymentWalletId(wallets[0]?._id || "");
-      setToWalletId("");
-      setPersonId("");
-      setProductId("");
-      setQuantity("");
-      setAmount("");
-      setNotes("");
-      setHasDownPayment(false);
-      setDownPayment("");
-      setPurchasePaymentMode("full");
-      setPaidAmount("");
-      setDate(todayLocal());
+      setError(null);
+
+      if (editTransaction) {
+        // ── Edit mode: pre-fill from existing transaction ──────
+        setType(editTransaction.type);
+        setAmount(String(editTransaction.amount));
+        setNotes(editTransaction.notes || "");
+
+        // Date: convert ISO string → YYYY-MM-DD local
+        const d = new Date(editTransaction.date);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        setDate(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+
+        // Wallet IDs
+        const wId = typeof editTransaction.walletId === "object"
+          ? editTransaction.walletId._id
+          : (editTransaction.walletId || "");
+        setWalletId(wId);
+
+        const twId = typeof editTransaction.toWalletId === "object"
+          ? editTransaction.toWalletId._id
+          : (editTransaction.toWalletId || "");
+        setToWalletId(twId);
+
+        // Person
+        const pId = typeof editTransaction.personId === "object"
+          ? editTransaction.personId._id
+          : (editTransaction.personId || "");
+        setPersonId(pId);
+
+        // Product
+        const prodId = typeof editTransaction.productId === "object"
+          ? editTransaction.productId._id
+          : (editTransaction.productId || "");
+        setProductId(prodId);
+        setQuantity(editTransaction.quantity ? String(editTransaction.quantity) : "");
+
+        // Category
+        const catId = typeof editTransaction.categoryId === "object"
+          ? editTransaction.categoryId._id
+          : (editTransaction.categoryId || "");
+        setCategoryId(catId);
+
+        // Infer purchase payment mode from existing data
+        // The original transaction stores paidAmount implicitly:
+        // - credit (paidAmount=0): no walletId on purchase
+        // - partial: walletId present + personId present + paidAmount < amount
+        // We use a heuristic: if type=purchase and personId present
+        // We can't recover paidAmount from ClientTransaction directly,
+        // so we default to "full" and let user adjust
+        if (editTransaction.type === "purchase" && pId) {
+          setPurchasePaymentMode("full");
+          setPaidAmount("");
+        } else {
+          setPurchasePaymentMode("full");
+          setPaidAmount("");
+        }
+
+        // credit_sale down payment — not recoverable from ClientTransaction
+        setHasDownPayment(false);
+        setDownPayment("");
+        setDownPaymentWalletId(wallets[0]?._id || "");
+
+
+      } else {
+        // ── Create mode: reset all fields ─────────────────────
+        setCategoryId("");
+        setWalletId(wallets[0]?._id || "");
+        setDownPaymentWalletId(wallets[0]?._id || "");
+        setToWalletId("");
+        setPersonId("");
+        setProductId("");
+        setQuantity("");
+        setAmount("");
+        setNotes("");
+        setHasDownPayment(false);
+        setDownPayment("");
+        setPurchasePaymentMode("full");
+        setPaidAmount("");
+        setDate(todayLocal());
+        setType("expense");
+      }
     }
-  }, [isOpen, categories, wallets]);
+  }, [isOpen, categories, wallets, editTransaction]);
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -296,15 +372,29 @@ export default function NewTransactionModal({
 
     setLoading(true);
     try {
-      const res = await fetch("/api/finance/transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      if (isEditMode && editTransaction) {
+        // ── Atomic PUT: update transaction without deleting ──
+        const res = await fetch(`/api/finance/transactions/${editTransaction._id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "حدث خطأ أثناء حفظ المعاملة.");
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "حدث خطأ أثناء تعديل المعاملة.");
+        }
+      } else {
+        const res = await fetch("/api/finance/transactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "حدث خطأ أثناء حفظ المعاملة.");
+        }
       }
 
       onSuccess();
@@ -330,7 +420,9 @@ export default function NewTransactionModal({
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <span className="text-xl">{activeConfig.icon}</span>
-            <h2 className="text-base font-bold">تسجيل معاملة جديدة</h2>
+            <h2 className="text-base font-bold">
+              {isEditMode ? "تعديل المعاملة" : "تسجيل معاملة جديدة"}
+            </h2>
           </div>
           <button
             type="button"
@@ -346,6 +438,8 @@ export default function NewTransactionModal({
             {error}
           </div>
         )}
+
+
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Type Selector (Pills) */}
@@ -757,21 +851,34 @@ export default function NewTransactionModal({
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2 pt-2">
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 py-2.5 px-4 bg-primary text-white font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50"
-            >
-              {loading ? "جاري الحفظ..." : "تسجيل المعاملة"}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="py-2.5 px-4 bg-bg border border-border text-text font-bold text-sm rounded-xl active:scale-98 transition-transform"
-            >
-              إلغاء
-            </button>
+          <div className="flex flex-col gap-2 pt-2">
+            {isEditMode && (
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-2 text-center">
+                تعديل بيانات المعاملة وتحديث أثرها المالي تلقائياً
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={loading}
+                className={`flex-1 py-2.5 px-4 font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50 ${
+                  isEditMode
+                    ? "bg-amber-500 text-white"
+                    : "bg-primary text-white"
+                }`}
+              >
+                {loading
+                  ? (isEditMode ? "جاري التعديل..." : "جاري الحفظ...")
+                  : (isEditMode ? "💾 حفظ التعديلات" : "تسجيل المعاملة")}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="py-2.5 px-4 bg-bg border border-border text-text font-bold text-sm rounded-xl active:scale-98 transition-transform"
+              >
+                إلغاء
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -448,6 +448,7 @@ export async function POST(req: NextRequest) {
             : undefined;
 
         // Create borrowing: money borrowed from supplier (person) → your liability
+        // Note: walletId is omitted because this is merchandise credit, not a cash loan into the wallet
         const borrowPayload: Record<string, unknown> = {
           type: "borrowing",
           amount: purchaseUnpaid,
@@ -456,7 +457,6 @@ export async function POST(req: NextRequest) {
           date: txDate,
           notes: `دين شراء - ${body.notes ? body.notes.trim() : "شراء آجل"}`,
         };
-        if (borrowWalletId) borrowPayload.walletId = borrowWalletId;
 
         const [created] = await Transaction.create([borrowPayload], sessionOpt);
         borrowTx = created;

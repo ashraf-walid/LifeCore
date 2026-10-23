@@ -17,6 +17,7 @@ import PersonDrawer from "@/features/finance/components/PersonDrawer";
 import LoginModal from "@/features/finance/components/LoginModal";
 import { useFinanceData, clearFinanceCache } from "@/features/finance/hooks/useFinanceData";
 import ExpenseTotalCard, { type ExpenseListView } from "@/features/finance/components/ExpenseTotalCard";
+import CategoryExpensesView from "@/features/finance/components/CategoryExpensesView";
 import BackupButton from "@/features/finance/components/BackupButton";
 
 type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
@@ -32,6 +33,7 @@ const TABS: { id: ActiveTab; label: string; icon: string }[] = [
 const TX_FILTERS = [
   { id: "all", label: "الكل" },
   { id: "expense", label: "مصروفات" },
+  { id: "categories", label: "التصنيفات 🏷️" },
   { id: "income", label: "مداخيل" },
   { id: "trading", label: "بيع وشراء" },
   { id: "debts", label: "ديون" },
@@ -48,6 +50,7 @@ export default function FinancePage() {
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [txFilter, setTxFilter] = useState("all");
   const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
+  const [editingTransaction, setEditingTransaction] = useState<import("@/features/finance/client-types").ClientTransaction | null>(null);
 
   // ── Auth check on mount ────────────────────────────────────
   useEffect(() => {
@@ -277,93 +280,112 @@ export default function FinancePage() {
                 </button>
               ))}
             </div>
-            {txFilter === "expense" && (
-              <ExpenseTotalCard refreshKey={transactions} onListChange={setExpenseView} />
-            )}
-            {loading || (txFilter === "expense" && expenseView?.loading) ? (
-              <div className="py-10 text-center text-text-muted text-xs animate-pulse">
-                جاري تحميل المعاملات...
-              </div>
-            ) : filteredTransactions.length === 0 ? (
-              <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
-                <span className="text-4xl block">🧾</span>
-                <p className="text-sm font-bold">لا توجد معاملات</p>
-                <p className="text-xs text-text-muted">اضغط على + جديدة لتسجيل أول معاملة</p>
-              </div>
+            {txFilter === "categories" ? (
+              <CategoryExpensesView
+                refreshKey={transactions}
+                onEditTransaction={(tx) => setEditingTransaction(tx)}
+                onDeleteTransaction={(id) => handleDeleteTransaction(id)}
+              />
             ) : (
-              <div className="space-y-2">
-                {filteredTransactions.map((tx) => {
-                  const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
-                  const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
-                  const personObj = typeof tx.personId === "object" ? tx.personId : null;
-                  const productObj = typeof tx.productId === "object" ? tx.productId : null;
-                  const catObj = typeof tx.categoryId === "object" ? tx.categoryId : null;
+              <>
+                {txFilter === "expense" && (
+                  <ExpenseTotalCard refreshKey={transactions} onListChange={setExpenseView} />
+                )}
+                {loading || (txFilter === "expense" && expenseView?.loading) ? (
+                  <div className="py-10 text-center text-text-muted text-xs animate-pulse">
+                    جاري تحميل المعاملات...
+                  </div>
+                ) : filteredTransactions.length === 0 ? (
+                  <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
+                    <span className="text-4xl block">🧾</span>
+                    <p className="text-sm font-bold">لا توجد معاملات</p>
+                    <p className="text-xs text-text-muted">اضغط على + جديدة لتسجيل أول معاملة</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredTransactions.map((tx) => {
+                      const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
+                      const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
+                      const personObj = typeof tx.personId === "object" ? tx.personId : null;
+                      const productObj = typeof tx.productId === "object" ? tx.productId : null;
+                      const catObj = typeof tx.categoryId === "object" ? tx.categoryId : null;
 
-                  const amountColor =
-                    cfg.sign === "+" ? "text-emerald-500"
-                      : cfg.sign === "-" ? "text-rose-500"
-                        : "text-sky-500";
+                      const amountColor =
+                        cfg.sign === "+" ? "text-emerald-500"
+                          : cfg.sign === "-" ? "text-rose-500"
+                            : "text-sky-500";
 
-                  return (
-                    <div
-                      key={tx._id}
-                      className="bg-surface border border-border rounded-2xl p-3 flex items-center gap-3 shadow-2xs"
-                    >
-                      {/* Icon */}
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
-                        {cfg.icon}
-                      </div>
-
-                      {/* Body — takes remaining space, clips gracefully */}
-                      <div className="flex-1 min-w-0 space-y-0.5">
-                        {/* Row 1: type label + tags */}
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-bold shrink-0">{cfg.label}</span>
-                          {catObj && (
-                            <span className="text-[10px] bg-bg px-1.5 py-0.5 rounded-md text-text-muted border border-border shrink-0">
-                              {catObj.name}
-                            </span>
-                          )}
-                          {productObj && (
-                            <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[90px] truncate">
-                              {productObj.name}{tx.quantity ? ` ×${tx.quantity}` : ""}
-                            </span>
-                          )}
-                          {personObj && (
-                            <span className="text-[10px] bg-violet-500/10 text-violet-600 dark:text-violet-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[80px] truncate">
-                              👤 {personObj.name}
-                            </span>
-                          )}
-                        </div>
-                        {/* Row 2: meta */}
-                        <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap leading-tight">
-                          {walletObj && <span className="truncate max-w-[70px]">💳 {walletObj.name}</span>}
-                          <span>
-                            {new Date(tx.date).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
-                          </span>
-                          {tx.notes && (
-                            <span className="truncate max-w-[100px]">{tx.notes}</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Amount + delete */}
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <p className={`text-sm font-black leading-none ${amountColor}`}>
-                          {cfg.sign} {formatMoney(tx.amount)}
-                        </p>
-                        <button
-                          onClick={() => handleDeleteTransaction(tx._id)}
-                          className="text-[10px] text-text-muted hover:text-rose-500 px-1.5 py-0.5 rounded-lg hover:bg-rose-500/10 transition-colors leading-none"
-                          title="حذف"
+                      return (
+                        <div
+                          key={tx._id}
+                          className="bg-surface border border-border rounded-2xl p-3 flex items-center gap-3 shadow-2xs"
                         >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                          {/* Icon */}
+                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
+                            {cfg.icon}
+                          </div>
+
+                          {/* Body — takes remaining space, clips gracefully */}
+                          <div className="flex-1 min-w-0 space-y-0.5">
+                            {/* Row 1: type label + tags */}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold shrink-0">{cfg.label}</span>
+                              {catObj && (
+                                <span className="text-[10px] bg-bg px-1.5 py-0.5 rounded-md text-text-muted border border-border shrink-0">
+                                  {catObj.name}
+                                </span>
+                              )}
+                              {productObj && (
+                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[90px] truncate">
+                                  {productObj.name}{tx.quantity ? ` ×${tx.quantity}` : ""}
+                                </span>
+                              )}
+                              {personObj && (
+                                <span className="text-[10px] bg-violet-500/10 text-violet-600 dark:text-violet-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[80px] truncate">
+                                  👤 {personObj.name}
+                                </span>
+                              )}
+                            </div>
+                            {/* Row 2: meta */}
+                            <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap leading-tight">
+                              {walletObj && <span className="truncate max-w-[70px]">💳 {walletObj.name}</span>}
+                              <span>
+                                {new Date(tx.date).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
+                              </span>
+                              {tx.notes && (
+                                <span className="truncate max-w-[100px]">{tx.notes}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Amount + actions */}
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <p className={`text-sm font-black leading-none ${amountColor}`}>
+                              {cfg.sign} {formatMoney(tx.amount)}
+                            </p>
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                onClick={() => setEditingTransaction(tx)}
+                                className="text-[10px] text-text-muted hover:text-amber-500 px-1.5 py-0.5 rounded-lg hover:bg-amber-500/10 transition-colors leading-none"
+                                title="تعديل"
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                onClick={() => handleDeleteTransaction(tx._id)}
+                                className="text-[10px] text-text-muted hover:text-rose-500 px-1.5 py-0.5 rounded-lg hover:bg-rose-500/10 transition-colors leading-none"
+                                title="حذف"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -618,14 +640,15 @@ export default function FinancePage() {
 
         {/* ── Modals ─────────────────────────────────────────── */}
         <NewTransactionModal
-          isOpen={isTxModalOpen}
-          onClose={() => setIsTxModalOpen(false)}
+          isOpen={isTxModalOpen || Boolean(editingTransaction)}
+          onClose={() => { setIsTxModalOpen(false); setEditingTransaction(null); }}
           onSuccess={invalidate}
           onRefreshData={invalidate}
           wallets={wallets}
           persons={persons}
           products={products}
           categories={categories}
+          editTransaction={editingTransaction ?? undefined}
         />
         <AddWalletModal
           isOpen={isWalletModalOpen}

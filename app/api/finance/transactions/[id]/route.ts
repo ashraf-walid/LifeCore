@@ -60,7 +60,251 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
 }
 
 // ─────────────────────────────────────────────
-// PATCH /api/finance/transactions/[id]
+// PUT /api/finance/transactions/[id]
+// Atomic update of a transaction without deleting and re-creating.
+// Preserves temporal integrity for products and wallets without
+// causing false negative-inventory errors when an asset has already been sold.
+// ─────────────────────────────────────────────
+export async function PUT(req: NextRequest, { params }: RouteContext) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+    const { id } = await params;
+
+    if (!Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
+    }
+
+    const existing = await Transaction.findById(id);
+    if (!existing) {
+      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
+    }
+
+    const body = await req.json();
+    const {
+      type = existing.type,
+      amount,
+      paidAmount: rawPaidAmount,
+      productId,
+      quantity,
+      walletId,
+      personId,
+      toWalletId,
+      categoryId,
+      notes,
+      date,
+    } = body;
+
+    if (!amount || Number(amount) <= 0) {
+      return NextResponse.json({ error: "المبلغ يجب أن يكون أكبر من الصفر." }, { status: 400 });
+    }
+
+    const numAmount = Number(amount);
+    const txDate = date ? new Date(date) : new Date(existing.date);
+
+    // ── Purchase Type Handling ──
+    if (type === "purchase") {
+      const prodId = productId || existing.productId?.toString();
+      const numQty = quantity !== undefined ? Number(quantity) : (existing.quantity || 1);
+
+      if (!prodId) {
+        return NextResponse.json({ error: "الشراء يحتاج إلى تحديد المنتج." }, { status: 400 });
+      }
+      if (numQty <= 0) {
+        return NextResponse.json({ error: "الشراء يحتاج إلى كمية موجبة." }, { status: 400 });
+      }
+
+      // If quantity or product changed, check temporal integrity.
+      // If product and quantity are unchanged (e.g. ONLY price / supplier debt edited),
+      // inventory stock is NOT affected, so skip product temporal check!
+      const prodUnchanged =
+        existing.productId?.toString() === prodId &&
+        Math.abs((existing.quantity || 0) - numQty) < 1e-6;
+
+      if (!prodUnchanged) {
+        const prodErr = await checkProductTemporalIntegrity(prodId, {
+          exclude: existing._id,
+          inject: {
+            type: "purchase",
+            date: txDate,
+            amount: numAmount,
+            quantity: numQty,
+          },
+        });
+        if (prodErr) {
+          return NextResponse.json({ error: prodErr }, { status: 422 });
+        }
+      }
+
+      // Check payment & supplier debt
+      const targetPersonId = personId || existing.personId?.toString();
+      const purchasePaidNum = rawPaidAmount !== undefined
+        ? Number(rawPaidAmount)
+        : (walletId ? numAmount : 0);
+      const isPurchaseWithPerson = Boolean(targetPersonId && Types.ObjectId.isValid(targetPersonId));
+      const purchaseUnpaid = isPurchaseWithPerson
+        ? Math.max(0, numAmount - purchasePaidNum)
+        : 0;
+
+      // Wallet temporal check if wallet is used
+      const targetWalletId = purchasePaidNum > 0 ? (walletId || existing.walletId?.toString()) : null;
+      if (purchasePaidNum > 0 && !targetWalletId) {
+        return NextResponse.json({ error: "يرجى اختيار المحفظة للدفع." }, { status: 400 });
+      }
+
+      if (targetWalletId) {
+        const walletErr = await checkWalletTemporalIntegrity(targetWalletId, {
+          exclude: existing._id,
+          inject: {
+            type: "purchase",
+            date: txDate,
+            amount: purchasePaidNum,
+            walletId: new Types.ObjectId(targetWalletId),
+          },
+        });
+        if (walletErr) {
+          return NextResponse.json({ error: walletErr }, { status: 422 });
+        }
+      }
+
+      // Update existing transaction
+      existing.type = "purchase";
+      // If partial payment (purchasePaidNum > 0 and purchaseUnpaid > 0),
+      // the wallet outflow is ONLY the cash paid (purchasePaidNum).
+      // The credit portion (purchaseUnpaid) is debt to the supplier and MUST NOT be debited from the wallet.
+      // If full credit (purchasePaidNum === 0), no cash is paid, so no wallet is touched.
+      // If full cash (purchaseUnpaid === 0), the full amount is paid from wallet.
+      if (isPurchaseWithPerson && purchasePaidNum > 0 && purchaseUnpaid > 0) {
+        existing.amount = purchasePaidNum;
+      } else {
+        existing.amount = numAmount;
+      }
+      existing.date = txDate;
+      existing.notes = notes?.trim() || undefined;
+      existing.productId = new Types.ObjectId(prodId);
+      existing.quantity = Math.round(numQty * 1000) / 1000;
+      existing.unitCost = Math.round((numAmount / numQty) * 100) / 100;
+      if (categoryId && Types.ObjectId.isValid(categoryId)) {
+        existing.categoryId = new Types.ObjectId(categoryId);
+      } else {
+        existing.set("categoryId", undefined);
+      }
+      if (targetPersonId) {
+        existing.personId = new Types.ObjectId(targetPersonId);
+      } else {
+        existing.set("personId", undefined);
+      }
+      if (isPurchaseWithPerson && purchasePaidNum === 0) {
+        // Full credit purchase — no wallet outflow
+        existing.set("walletId", undefined);
+      } else if (targetWalletId && purchasePaidNum > 0) {
+        existing.walletId = new Types.ObjectId(targetWalletId);
+      } else {
+        existing.set("walletId", undefined);
+      }
+      await existing.save();
+
+      // Manage linked borrowing transaction for supplier debt
+      const linkedBorrowing = await Transaction.findOne({
+        relatedTransactionId: existing._id,
+        type: "borrowing",
+      });
+
+      if (isPurchaseWithPerson && purchaseUnpaid > 0) {
+        if (linkedBorrowing) {
+          linkedBorrowing.amount = purchaseUnpaid;
+          linkedBorrowing.personId = new Types.ObjectId(targetPersonId);
+          linkedBorrowing.date = txDate;
+          linkedBorrowing.notes = `دين شراء (تعديل) - ${notes ? notes.trim() : "شراء آجل"}`;
+          linkedBorrowing.set("walletId", undefined); // debt to supplier does NOT touch wallet
+          await linkedBorrowing.save();
+        } else {
+          await Transaction.create({
+            type: "borrowing",
+            amount: purchaseUnpaid,
+            personId: new Types.ObjectId(targetPersonId),
+            relatedTransactionId: existing._id,
+            date: txDate,
+            notes: `دين شراء (تعديل) - ${notes ? notes.trim() : "شراء آجل"}`,
+          });
+        }
+      } else if (linkedBorrowing) {
+        // If no longer unpaid, delete the linked borrowing
+        await Transaction.deleteOne({ _id: linkedBorrowing._id });
+      }
+
+      const updated = await Transaction.findById(existing._id)
+        .populate("walletId", "name type")
+        .populate("toWalletId", "name type")
+        .populate("personId", "name phone")
+        .populate("productId", "name purchasePrice")
+        .populate("categoryId", "name")
+        .lean();
+
+      return NextResponse.json(updated);
+    }
+
+    // ── Generic fallback for other transaction types ──
+    if (existing.productId) {
+      const prodErr = await checkProductTemporalIntegrity(existing.productId, {
+        exclude: existing._id,
+        inject: {
+          type,
+          date: txDate,
+          amount: numAmount,
+          quantity: quantity ? Number(quantity) : existing.quantity,
+        },
+      });
+      if (prodErr) return NextResponse.json({ error: prodErr }, { status: 422 });
+    }
+
+    const effWalletId = walletId || existing.walletId?.toString();
+    if (effWalletId) {
+      const walletErr = await checkWalletTemporalIntegrity(effWalletId, {
+        exclude: existing._id,
+        inject: {
+          type,
+          date: txDate,
+          amount: numAmount,
+          walletId: new Types.ObjectId(effWalletId),
+          toWalletId: toWalletId ? new Types.ObjectId(toWalletId) : undefined,
+        },
+      });
+      if (walletErr) return NextResponse.json({ error: walletErr }, { status: 422 });
+    }
+
+    existing.amount = numAmount;
+    existing.type = type;
+    existing.date = txDate;
+    existing.notes = notes?.trim() || undefined;
+    if (walletId) existing.walletId = new Types.ObjectId(walletId);
+    if (toWalletId) existing.toWalletId = new Types.ObjectId(toWalletId);
+    if (personId) existing.personId = new Types.ObjectId(personId);
+    if (productId) existing.productId = new Types.ObjectId(productId);
+    if (quantity !== undefined) existing.quantity = Number(quantity);
+    if (categoryId) existing.categoryId = new Types.ObjectId(categoryId);
+
+    await existing.save();
+
+    const updated = await Transaction.findById(existing._id)
+      .populate("walletId", "name type")
+      .populate("toWalletId", "name type")
+      .populate("personId", "name phone")
+      .populate("productId", "name purchasePrice")
+      .populate("categoryId", "name")
+      .lean();
+
+    return NextResponse.json(updated);
+  } catch (err) {
+    console.error("PUT /api/finance/transactions/[id] error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+
 // Editable fields: date, amount, notes, categoryId, walletId, quantity
 // Type, productId, personId, and toWalletId are intentionally immutable
 // (changing them would alter the semantic meaning of the transaction).
