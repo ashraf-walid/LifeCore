@@ -1,7 +1,7 @@
 // app/finance/page.tsx
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import AppShell from "@/components/layout/AppShell";
 import {
   TRANSACTION_TYPE_CONFIG,
@@ -14,6 +14,9 @@ import AddWalletModal from "@/features/finance/components/AddWalletModal";
 import AddProductModal from "@/features/finance/components/AddProductModal";
 import AddPersonModal from "@/features/finance/components/AddPersonModal";
 import PersonDrawer from "@/features/finance/components/PersonDrawer";
+import ProductDrawer from "@/features/finance/components/ProductDrawer";
+import FinanceSettingsModal from "@/features/finance/components/FinanceSettingsModal";
+import SensitiveDataUnlockModal from "@/features/finance/components/SensitiveDataUnlockModal";
 import LoginModal from "@/features/finance/components/LoginModal";
 import { useFinanceData, clearFinanceCache } from "@/features/finance/hooks/useFinanceData";
 import ExpenseTotalCard, { type ExpenseListView } from "@/features/finance/components/ExpenseTotalCard";
@@ -48,6 +51,10 @@ export default function FinancePage() {
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [isPersonModalOpen, setIsPersonModalOpen] = useState(false);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSensitiveRevealed, setIsSensitiveRevealed] = useState(false);
+  const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
   const [txFilter, setTxFilter] = useState("all");
   const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<import("@/features/finance/client-types").ClientTransaction | null>(null);
@@ -136,6 +143,42 @@ export default function FinancePage() {
   const filteredTransactions =
     txFilter === "expense" && expenseView ? expenseView.items : localFiltered;
 
+  const sortedProducts = useMemo(() => {
+    const getVal = (p: (typeof products)[number]) =>
+      p.inventoryValue !== undefined && p.inventoryValue !== null && p.inventoryValue > 0
+        ? p.inventoryValue
+        : (p.quantity || 0) * ((p.averageCost && p.averageCost > 0) ? p.averageCost : (p.purchasePrice || 0));
+
+    return [...products].sort((a, b) => getVal(b) - getVal(a));
+  }, [products]);
+
+  const sortedPersons = useMemo(() => {
+    return [...persons].sort((a, b) => {
+      const balA = a.balance ?? 0;
+      const balB = b.balance ?? 0;
+
+      const groupA = balA > 0 ? 1 : balA < 0 ? 2 : 3;
+      const groupB = balB > 0 ? 1 : balB < 0 ? 2 : 3;
+
+      if (groupA !== groupB) {
+        return groupA - groupB;
+      }
+
+      // Group 1: bal > 0 (يدين لي) -> from highest to lowest
+      if (groupA === 1) {
+        return balB - balA;
+      }
+
+      // Group 2: bal < 0 (أدين له) -> from highest absolute debt to lowest
+      if (groupA === 2) {
+        return Math.abs(balB) - Math.abs(balA);
+      }
+
+      // Group 3: bal === 0 (مسوَّى) -> sort alphabetically by name
+      return (a.name || "").localeCompare(b.name || "", "ar");
+    });
+  }, [persons]);
+
   // ── Auth gates ─────────────────────────────────────────────
   if (authStatus === "checking") {
     return (
@@ -191,6 +234,13 @@ export default function FinancePage() {
             </button>
             <BackupButton />
             <button
+              onClick={() => setIsSettingsOpen(true)}
+              title="إعدادات وبيانات المالية"
+              className="w-8 h-8 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-base"
+            >
+              ⚙️
+            </button>
+            <button
               onClick={handleLogout}
               title="تسجيل الخروج"
               className="w-8 h-8 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-rose-500 hover:border-rose-500/40 active:scale-95 transition-all text-base"
@@ -214,22 +264,71 @@ export default function FinancePage() {
           </div>
         </div>
 
-        {/* 3 metric cards — equal columns, no truncation risk */}
+        {/* Sensitive metrics control header */}
+        <div className="flex items-center justify-between text-xs px-1">
+          <span className="text-[11px] font-bold text-text-muted flex items-center gap-1.5">
+            <span>{isSensitiveRevealed ? "🔓" : "🔒"}</span>
+            <span>بيانات {isSensitiveRevealed ? "(مكشوفة)" : "(محمية)"}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (isSensitiveRevealed) {
+                setIsSensitiveRevealed(false);
+              } else {
+                setIsUnlockModalOpen(true);
+              }
+            }}
+            className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer ${
+              isSensitiveRevealed
+                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 hover:bg-amber-500/20"
+                : "bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
+            }`}
+          >
+            <span>{isSensitiveRevealed ? "🔒 قفل وإخفاء" : "🔑 فك القفل"}</span>
+          </button>
+        </div>
+
+        {/* 3 metric cards — equal columns, protected by password */}
         <div className="grid grid-cols-3 gap-2">
           {[
             { label: "مُتوقع ما أملك", icon: "💎", color: "text-emerald-500", val: summary?.netWorth },
             { label: "الأصول", icon: "📦", color: "text-amber-500", val: summary?.inventoryValue },
             { label: "الديون", icon: "🤝", color: "text-violet-500", val: summary ? summary.debtsOwedToMe - summary.debtsIOwe : undefined },
           ].map(({ label, icon, color, val }) => (
-            <div key={label} className="bg-surface border border-border rounded-2xl p-3 flex flex-col gap-1.5">
-              <div className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
-                <span>{icon}</span>
-                <span>{label}</span>
+            <button
+              key={label}
+              type="button"
+              onClick={() => {
+                if (!isSensitiveRevealed) {
+                  setIsUnlockModalOpen(true);
+                }
+              }}
+              className={`bg-surface border rounded-2xl p-3 flex flex-col gap-1.5 text-right transition-all ${
+                !isSensitiveRevealed
+                  ? "border-border hover:border-primary/40 cursor-pointer group shadow-2xs"
+                  : "border-border cursor-default shadow-2xs"
+              }`}
+            >
+              <div className={`flex items-center justify-between text-[10px] font-bold ${color}`}>
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="shrink-0">{icon}</span>
+                  <span className="truncate">{label}</span>
+                </div>
+                {!isSensitiveRevealed && (
+                  <span className="text-[10px] opacity-60 group-hover:opacity-100 transition-opacity shrink-0">🔒</span>
+                )}
               </div>
-              <p className="text-xs font-black text-text leading-none">
-                {val !== undefined ? formatMoney(val) : "—"}
+              <p className={`text-xs font-black leading-none ${
+                !isSensitiveRevealed
+                  ? "text-text-muted tracking-widest select-none py-0.5"
+                  : "text-text"
+              }`}>
+                {isSensitiveRevealed
+                  ? (val !== undefined ? formatMoney(val) : "—")
+                  : "••••••"}
               </p>
-            </div>
+            </button>
           ))}
         </div>
 
@@ -285,6 +384,7 @@ export default function FinancePage() {
                 refreshKey={transactions}
                 onEditTransaction={(tx) => setEditingTransaction(tx)}
                 onDeleteTransaction={(id) => handleDeleteTransaction(id)}
+                onManageCategories={() => setIsSettingsOpen(true)}
               />
             ) : (
               <>
@@ -522,7 +622,7 @@ export default function FinancePage() {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-sm font-bold">الأصول والمخزون</h3>
-                <p className="text-[11px] text-text-muted">تُحدَّث تلقائياً مع كل شراء أو بيع</p>
+                <p className="text-[11px] text-text-muted">اضغط على الأصل لعرض تفاصيله ومعاملاته وتعديله</p>
               </div>
               <button
                 onClick={() => setIsProductModalOpen(true)}
@@ -540,30 +640,45 @@ export default function FinancePage() {
               </div>
             ) : (
               <div className="space-y-2">
-                {products.map((p) => (
-                  <div
-                    key={p._id}
-                    className="bg-surface border border-border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500 flex items-center justify-center text-lg shrink-0">
-                      🪙
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-sm font-bold truncate">{p.name}</h4>
-                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-text-muted mt-0.5">
-                        <span>الكمية: {formatNumber(p.quantity)}</span>
-                        <span>·</span>
-                        <span>سعر الشراء: {formatMoney(p.purchasePrice)}</span>
+                {sortedProducts.map((p) => {
+                  const assetValue = (p.inventoryValue !== undefined && p.inventoryValue !== null && p.inventoryValue > 0)
+                    ? p.inventoryValue
+                    : (p.quantity || 0) * ((p.averageCost && p.averageCost > 0) ? p.averageCost : (p.purchasePrice || 0));
+
+                  const unitCost = (p.averageCost && p.averageCost > 0)
+                    ? p.averageCost
+                    : (p.purchasePrice || (p.quantity > 0 && assetValue > 0 ? assetValue / p.quantity : 0));
+
+                  return (
+                    <button
+                      key={p._id}
+                      type="button"
+                      onClick={() => setSelectedProductId(p._id)}
+                      className="w-full bg-surface border border-border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs active:scale-[0.98] transition-transform text-right hover:border-amber-500/30 cursor-pointer"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500 flex items-center justify-center text-lg shrink-0">
+                        🪙
                       </div>
-                    </div>
-                    <div className="text-left shrink-0">
-                      <p className="text-[10px] text-text-muted font-bold">القيمة</p>
-                      <p className="text-sm font-black text-amber-600 dark:text-amber-400">
-                        {formatMoney((p.quantity || 0) * (p.purchasePrice || 0))}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+                      <div className="flex-1 min-w-0">
+                        <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                        <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-text-muted mt-0.5">
+                          <span>الكمية: {formatNumber(p.quantity)}</span>
+                          <span>·</span>
+                          <span>متوسط التكلفة: {formatMoney(unitCost)}</span>
+                        </div>
+                      </div>
+                      <div className="text-left shrink-0 flex items-center gap-2">
+                        <div>
+                          <p className="text-[10px] text-text-muted font-bold leading-none mb-0.5">القيمة</p>
+                          <p className="text-sm font-black text-amber-600 dark:text-amber-400 leading-none">
+                            {formatMoney(assetValue)}
+                          </p>
+                        </div>
+                        <span className="text-text-muted text-xs opacity-50">›</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -595,7 +710,7 @@ export default function FinancePage() {
               </div>
             ) : (
               <div className="space-y-2">
-                {persons.map((p) => {
+                {sortedPersons.map((p) => {
                   const bal = p.balance ?? 0;
                   const owesMe = bal > 0;
                   const iOwe = bal < 0;
@@ -672,6 +787,23 @@ export default function FinancePage() {
           onClose={() => setSelectedPersonId(null)}
           onMutated={() => { setSelectedPersonId(null); invalidate(); }}
           wallets={wallets}
+        />
+        <ProductDrawer
+          productId={selectedProductId}
+          onClose={() => setSelectedProductId(null)}
+          onMutated={invalidate}
+          onEditTransaction={(tx) => setEditingTransaction(tx)}
+        />
+        <FinanceSettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          categories={categories}
+          onMutated={invalidate}
+        />
+        <SensitiveDataUnlockModal
+          isOpen={isUnlockModalOpen}
+          onClose={() => setIsUnlockModalOpen(false)}
+          onSuccess={() => setIsSensitiveRevealed(true)}
         />
       </div>
     </AppShell>

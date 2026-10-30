@@ -31,6 +31,7 @@ interface Props {
   refreshKey?: unknown;
   onEditTransaction?: (tx: ClientTransaction) => void;
   onDeleteTransaction?: (id: string) => void;
+  onManageCategories?: () => void;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -88,6 +89,7 @@ export default function CategoryExpensesView({
   refreshKey,
   onEditTransaction,
   onDeleteTransaction,
+  onManageCategories,
 }: Props) {
   const [mode, setMode] = useState<DateMode>("day");
   const [day, setDay] = useState(getTodayString());
@@ -174,13 +176,26 @@ export default function CategoryExpensesView({
               <p className="text-[10px] text-text-muted">عرض المبالغ المصروفة حسب التصنيف والتاريخ</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsAddingCategory((v) => !v)}
-            className="text-[11px] font-bold text-primary bg-primary/10 border border-primary/20 px-2.5 py-1 rounded-xl active:scale-95 transition-all shrink-0"
-          >
-            {isAddingCategory ? "إلغاء" : "+ تصنيف جديد"}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onManageCategories && (
+              <button
+                type="button"
+                onClick={onManageCategories}
+                className="text-[11px] font-bold text-text hover:text-primary bg-surface border border-border px-2 py-1 rounded-xl active:scale-95 transition-all flex items-center gap-1"
+                title="إدارة وتعديل أسماء التصنيفات"
+              >
+                <span>⚙️</span>
+                <span>تعديل الأسماء</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsAddingCategory((v) => !v)}
+              className="text-[11px] font-bold text-primary bg-primary/10 border border-primary/20 px-2.5 py-1 rounded-xl active:scale-95 transition-all shrink-0"
+            >
+              {isAddingCategory ? "إلغاء" : "+ تصنيف جديد"}
+            </button>
+          </div>
         </div>
 
         {/* Inline Add Category Form */}

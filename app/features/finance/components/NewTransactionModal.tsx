@@ -1,7 +1,7 @@
 // features/finance/components/NewTransactionModal.tsx
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   TransactionType,
   ClientWallet,
@@ -84,19 +84,29 @@ export default function NewTransactionModal({
   const [purchasePaymentMode, setPurchasePaymentMode] = useState<"full" | "partial" | "credit">("full");
   const [paidAmount, setPaidAmount] = useState<string>("");
 
-  // Inline category creation
+  // Inline category creation & search
   const [showAddCategory, setShowAddCategory] = useState<boolean>(false);
   const [newCategoryName, setNewCategoryName] = useState<string>("");
   const [addingCategory, setAddingCategory] = useState<boolean>(false);
   const [localCategories, setLocalCategories] = useState<ClientCategory[]>(categories);
+  const [isCategoryOpen, setIsCategoryOpen] = useState<boolean>(false);
+  const [categorySearch, setCategorySearch] = useState<string>("");
+
+  const selectedCategory = useMemo(() => {
+    return localCategories.find((c) => c._id === categoryId);
+  }, [localCategories, categoryId]);
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return localCategories;
+    return localCategories.filter((c) => c.name.toLowerCase().includes(q));
+  }, [localCategories, categorySearch]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-
-
-  const handleAddCategory = async () => {
-    const name = newCategoryName.trim();
+  const handleAddCategory = async (customName?: string) => {
+    const name = (customName !== undefined ? customName : newCategoryName).trim();
     if (!name) return;
     setAddingCategory(true);
     setError(null);
@@ -116,6 +126,8 @@ export default function NewTransactionModal({
       setCategoryId(newCat._id);
       setNewCategoryName("");
       setShowAddCategory(false);
+      setCategorySearch("");
+      setIsCategoryOpen(false);
       onRefreshData?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -129,6 +141,8 @@ export default function NewTransactionModal({
       setLocalCategories(categories);
       setShowAddCategory(false);
       setNewCategoryName("");
+      setIsCategoryOpen(false);
+      setCategorySearch("");
       setError(null);
 
       if (editTransaction) {
@@ -756,14 +770,24 @@ export default function NewTransactionModal({
           {/* Category (Expense, Deposit, or Income) */}
           {(type === "expense" || type === "deposit" || type === "income") && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-text-muted">
-                  التصنيف (اختياري)
-                </label>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-text-muted">
+                    التصنيف (اختياري)
+                  </label>
+                  {localCategories.length > 0 && (
+                    <span className="text-[10px] text-text-muted bg-border/40 px-1.5 py-0.5 rounded-full">
+                      {localCategories.length}
+                    </span>
+                  )}
+                </div>
                 {!showAddCategory && (
                   <button
                     type="button"
-                    onClick={() => setShowAddCategory(true)}
+                    onClick={() => {
+                      setShowAddCategory(true);
+                      setIsCategoryOpen(false);
+                    }}
                     className="text-[11px] font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-lg hover:bg-primary/20 active:scale-95 transition-all shrink-0"
                   >
                     + جديد
@@ -773,7 +797,7 @@ export default function NewTransactionModal({
 
               {/* Inline Add Category Form */}
               {showAddCategory ? (
-                <div className="p-3 bg-primary/5 border border-primary/15 rounded-xl space-y-2">
+                <div className="p-3 bg-primary/5 border border-primary/20 rounded-2xl space-y-2.5 animate-in fade-in duration-150">
                   <label className="text-[11px] font-bold text-primary block">
                     اسم التصنيف الجديد *
                   </label>
@@ -781,7 +805,7 @@ export default function NewTransactionModal({
                     <input
                       type="text"
                       autoFocus
-                      placeholder="مثال: فواتير، طعام، راتب..."
+                      placeholder="مثال: فواتير، طعام، صيانة، علاج..."
                       value={newCategoryName}
                       onChange={(e) => setNewCategoryName(e.target.value)}
                       onKeyDown={(e) => {
@@ -790,13 +814,13 @@ export default function NewTransactionModal({
                           handleAddCategory();
                         }
                       }}
-                      className="flex-1 bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+                      className="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
                     />
                     <button
                       type="button"
-                      onClick={handleAddCategory}
+                      onClick={() => handleAddCategory()}
                       disabled={addingCategory || !newCategoryName.trim()}
-                      className="px-3 py-2 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50 shrink-0"
+                      className="px-3.5 py-2 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50 shrink-0"
                     >
                       {addingCategory ? "..." : "حفظ"}
                     </button>
@@ -807,32 +831,222 @@ export default function NewTransactionModal({
                         setNewCategoryName("");
                       }}
                       disabled={addingCategory}
-                      className="px-3 py-2 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform shrink-0"
+                      className="px-3 py-2 bg-surface border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform shrink-0 hover:bg-border/30"
                     >
                       إلغاء
                     </button>
                   </div>
                 </div>
-              ) : null}
+              ) : (
+                /* Searchable Category Selector */
+                <div className="space-y-1.5">
+                  {!isCategoryOpen ? (
+                    /* Collapsed / Selected State */
+                    <div>
+                      {selectedCategory ? (
+                        <div className="flex items-center justify-between p-2.5 bg-bg border border-primary/30 rounded-xl transition-all">
+                          <button
+                            type="button"
+                            onClick={() => setIsCategoryOpen(true)}
+                            className="flex items-center gap-2 flex-1 text-right min-w-0"
+                          >
+                            <span className="w-6 h-6 rounded-lg bg-primary/10 text-primary flex items-center justify-center text-xs shrink-0">
+                              🏷️
+                            </span>
+                            <span className="text-sm font-bold text-text truncate">
+                              {selectedCategory.name}
+                            </span>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              title="إلغاء اختيار التصنيف"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCategoryId("");
+                              }}
+                              className="w-7 h-7 rounded-lg hover:bg-border/60 text-text-muted hover:text-rose-500 flex items-center justify-center text-xs transition-colors"
+                            >
+                              ✕
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsCategoryOpen(true)}
+                              className="text-xs text-primary font-bold px-2 py-1 rounded-lg hover:bg-primary/10 transition-colors"
+                            >
+                              تغيير ▾
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setIsCategoryOpen(true)}
+                          className="w-full flex items-center justify-between p-2.5 bg-bg border border-border hover:border-primary/50 rounded-xl text-text-muted text-sm transition-all text-right"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span className="opacity-60 text-sm">🏷️</span>
+                            <span className="text-xs sm:text-sm">اختر أو ابحث عن تصنيف...</span>
+                          </span>
+                          <span className="text-xs text-primary font-bold">تحديد ▾</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    /* Expanded Searchable Dropdown / Panel */
+                    <div className="p-3 bg-bg border border-primary/30 rounded-2xl shadow-sm space-y-2.5 animate-in fade-in zoom-in-95 duration-150">
+                      {/* Search Bar */}
+                      <div className="relative">
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-text-muted pointer-events-none">
+                          🔍
+                        </span>
+                        <input
+                          type="text"
+                          autoFocus
+                          placeholder="ابحث في التصنيفات..."
+                          value={categorySearch}
+                          onChange={(e) => setCategorySearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (filteredCategories.length === 1) {
+                                setCategoryId(filteredCategories[0]._id);
+                                setIsCategoryOpen(false);
+                                setCategorySearch("");
+                              } else if (
+                                categorySearch.trim() &&
+                                !filteredCategories.some(
+                                  (c) =>
+                                    c.name.toLowerCase() ===
+                                    categorySearch.trim().toLowerCase()
+                                )
+                              ) {
+                                handleAddCategory(categorySearch.trim());
+                              }
+                            } else if (e.key === "Escape") {
+                              setIsCategoryOpen(false);
+                            }
+                          }}
+                          className="w-full bg-surface border border-border rounded-xl pr-8 pl-8 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+                        />
+                        {categorySearch && (
+                          <button
+                            type="button"
+                            onClick={() => setCategorySearch("")}
+                            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full hover:bg-border/60 text-text-muted flex items-center justify-center text-xs"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
 
-              {/* Category Select */}
-              <select
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
-              >
-                <option value="">بدون تصنيف</option>
-                {localCategories.length === 0 && !showAddCategory && (
-                  <option value="" disabled>
-                    — لا توجد تصنيفات، اضغط على + جديد لإضافة أول تصنيف —
-                  </option>
-                )}
-                {localCategories.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                      {/* Control Bar: Reset to None / Close */}
+                      <div className="flex items-center justify-between text-xs px-1 border-b border-border/50 pb-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCategoryId("");
+                            setIsCategoryOpen(false);
+                          }}
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${
+                            !categoryId
+                              ? "bg-text/10 text-text font-black"
+                              : "text-text-muted hover:text-text hover:bg-border/40"
+                          }`}
+                        >
+                          بدون تصنيف {!categoryId && "✓"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsCategoryOpen(false)}
+                          className="text-[11px] text-primary font-bold hover:underline"
+                        >
+                          إغلاق القائمة ✕
+                        </button>
+                      </div>
+
+                      {/* Scrollable Category Options */}
+                      <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
+                        {filteredCategories.length === 0 ? (
+                          <div className="py-4 text-center space-y-2.5">
+                            <p className="text-xs text-text-muted">
+                              لا يوجد تصنيف باسم &quot;{categorySearch}&quot;
+                            </p>
+                            <button
+                              type="button"
+                              disabled={addingCategory}
+                              onClick={() => handleAddCategory(categorySearch.trim())}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-xs font-bold active:scale-95 transition-all"
+                            >
+                              <span>✨</span>
+                              <span>
+                                {addingCategory
+                                  ? "جاري الإضافة..."
+                                  : `إضافة "${categorySearch.trim()}" كتصنيف جديد`}
+                              </span>
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            {filteredCategories.map((c) => {
+                              const isSelected = c._id === categoryId;
+                              return (
+                                <button
+                                  key={c._id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCategoryId(c._id);
+                                    setIsCategoryOpen(false);
+                                    setCategorySearch("");
+                                  }}
+                                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-right ${
+                                    isSelected
+                                      ? "bg-primary text-white shadow-xs"
+                                      : "bg-surface hover:bg-primary/10 text-text hover:text-primary"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 truncate">
+                                    <span>🏷️</span>
+                                    <span className="truncate">{c.name}</span>
+                                  </span>
+                                  {isSelected && <span className="text-xs">✓</span>}
+                                </button>
+                              );
+                            })}
+
+                            {/* Quick Add Prompt if search term doesn't exactly match any existing category */}
+                            {categorySearch.trim() &&
+                              !filteredCategories.some(
+                                (c) =>
+                                  c.name.toLowerCase() ===
+                                  categorySearch.trim().toLowerCase()
+                              ) && (
+                                <button
+                                  type="button"
+                                  disabled={addingCategory}
+                                  onClick={() =>
+                                    handleAddCategory(categorySearch.trim())
+                                  }
+                                  className="w-full mt-1.5 flex items-center justify-between p-2 rounded-xl text-xs font-bold text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 transition-all text-right"
+                                >
+                                  <span className="flex items-center gap-1.5">
+                                    <span>✨</span>
+                                    <span>
+                                      إضافة &quot;{categorySearch.trim()}&quot; كتصنيف جديد
+                                    </span>
+                                  </span>
+                                  <span className="text-[10px] bg-primary text-white px-2 py-0.5 rounded-lg">
+                                    {addingCategory ? "..." : "+ حفظ واختيار"}
+                                  </span>
+                                </button>
+                              )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
