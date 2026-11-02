@@ -186,16 +186,20 @@ export default function NewTransactionModal({
           : (editTransaction.categoryId || "");
         setCategoryId(catId);
 
-        // Infer purchase payment mode from existing data
-        // The original transaction stores paidAmount implicitly:
-        // - credit (paidAmount=0): no walletId on purchase
-        // - partial: walletId present + personId present + paidAmount < amount
-        // We use a heuristic: if type=purchase and personId present
-        // We can't recover paidAmount from ClientTransaction directly,
-        // so we default to "full" and let user adjust
+        // Retrieve the payment mode from the stored payAmount (amount = total cost)
         if (editTransaction.type === "purchase" && pId) {
-          setPurchasePaymentMode("full");
-          setPaidAmount("");
+          const paid = editTransaction.paidAmount;
+          if (paid === 0 || (paid === undefined && !wId)) {
+            // Fully deferred (or a legacy purchase without a portfolio, accompanied by a supplier)
+            setPurchasePaymentMode("credit");
+            setPaidAmount("");
+          } else if (paid !== undefined && paid > 0 && paid < editTransaction.amount) {
+            setPurchasePaymentMode("partial");
+            setPaidAmount(String(paid));
+          } else {
+            setPurchasePaymentMode("full");
+            setPaidAmount("");
+          }
         } else {
           setPurchasePaymentMode("full");
           setPaidAmount("");
@@ -473,11 +477,10 @@ export default function NewTransactionModal({
                       setType(t);
                       setError(null);
                     }}
-                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold transition-all border ${
-                      isActive
-                        ? `${conf.bgColor} ${conf.textColor} border-current shadow-xs scale-102`
-                        : "bg-bg border-border text-text-muted hover:border-text-muted/40"
-                    }`}
+                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold transition-all border ${isActive
+                      ? `${conf.bgColor} ${conf.textColor} border-current shadow-xs scale-102`
+                      : "bg-bg border-border text-text-muted hover:border-text-muted/40"
+                      }`}
                   >
                     <div className="text-sm mb-0.5">{conf.icon}</div>
                     <span className="block truncate">{conf.label}</span>
@@ -528,10 +531,10 @@ export default function NewTransactionModal({
                 {type === "transfer"
                   ? "من محفظة (المصدر) *"
                   : type === "deposit" || type === "income" || type === "borrowing" || type === "collection" || type === "sale"
-                  ? "إيداع في محفظة *"
-                  : type === "purchase" && personId && purchasePaymentMode === "partial"
-                  ? "محفظة الدفع الجزئي *"
-                  : "سحب من محفظة *"}
+                    ? "إيداع في محفظة *"
+                    : type === "purchase" && personId && purchasePaymentMode === "partial"
+                      ? "محفظة الدفع الجزئي *"
+                      : "سحب من محفظة *"}
               </label>
               <select
                 value={walletId}
@@ -615,31 +618,31 @@ export default function NewTransactionModal({
             type === "collection" ||
             type === "credit_sale" ||
             type === "purchase") && (
-            <div>
-              <label className="block text-xs font-bold text-text-muted mb-1">
-                {type === "credit_sale" ? "العميل المشتري (المدين) *" :
-                 type === "purchase" ? "المورد / البائع (اختياري)" :
-                 "الشخص المعني *"}
-              </label>
-              <select
-                value={personId}
-                onChange={(e) => {
-                  setPersonId(e.target.value);
-                  if (!e.target.value && type === "purchase") {
-                    setPurchasePaymentMode("full");
-                  }
-                }}
-                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
-              >
-                <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : "اختر الشخص..."}</option>
-                {persons.map((p) => (
-                  <option key={p._id} value={p._id}>
-                    {p.name} {p.phone ? `(${p.phone})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+              <div>
+                <label className="block text-xs font-bold text-text-muted mb-1">
+                  {type === "credit_sale" ? "العميل المشتري (المدين) *" :
+                    type === "purchase" ? "المورد / البائع (اختياري)" :
+                      "الشخص المعني *"}
+                </label>
+                <select
+                  value={personId}
+                  onChange={(e) => {
+                    setPersonId(e.target.value);
+                    if (!e.target.value && type === "purchase") {
+                      setPurchasePaymentMode("full");
+                    }
+                  }}
+                  className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+                >
+                  <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : "اختر الشخص..."}</option>
+                  {persons.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} {p.phone ? `(${p.phone})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
           {/* Purchase Payment Mode (only when purchase + person selected) */}
           {type === "purchase" && personId && (
@@ -649,11 +652,10 @@ export default function NewTransactionModal({
                 <button
                   type="button"
                   onClick={() => setPurchasePaymentMode("full")}
-                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
-                    purchasePaymentMode === "full"
-                      ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                      : "border-border bg-bg text-text-muted"
-                  }`}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${purchasePaymentMode === "full"
+                    ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
                 >
                   <span className="block text-sm mb-0.5">💰</span>
                   دفع كامل
@@ -661,11 +663,10 @@ export default function NewTransactionModal({
                 <button
                   type="button"
                   onClick={() => setPurchasePaymentMode("partial")}
-                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
-                    purchasePaymentMode === "partial"
-                      ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                      : "border-border bg-bg text-text-muted"
-                  }`}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${purchasePaymentMode === "partial"
+                    ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
                 >
                   <span className="block text-sm mb-0.5">💳</span>
                   دفع جزئي
@@ -673,11 +674,10 @@ export default function NewTransactionModal({
                 <button
                   type="button"
                   onClick={() => setPurchasePaymentMode("credit")}
-                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
-                    purchasePaymentMode === "credit"
-                      ? "border-rose-500 bg-rose-500/10 text-rose-500"
-                      : "border-border bg-bg text-text-muted"
-                  }`}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${purchasePaymentMode === "credit"
+                    ? "border-rose-500 bg-rose-500/10 text-rose-500"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
                 >
                   <span className="block text-sm mb-0.5">📋</span>
                   آجل بالكامل
@@ -948,11 +948,10 @@ export default function NewTransactionModal({
                             setCategoryId("");
                             setIsCategoryOpen(false);
                           }}
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${
-                            !categoryId
-                              ? "bg-text/10 text-text font-black"
-                              : "text-text-muted hover:text-text hover:bg-border/40"
-                          }`}
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${!categoryId
+                            ? "bg-text/10 text-text font-black"
+                            : "text-text-muted hover:text-text hover:bg-border/40"
+                            }`}
                         >
                           بدون تصنيف {!categoryId && "✓"}
                         </button>
@@ -999,11 +998,10 @@ export default function NewTransactionModal({
                                     setIsCategoryOpen(false);
                                     setCategorySearch("");
                                   }}
-                                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-right ${
-                                    isSelected
-                                      ? "bg-primary text-white shadow-xs"
-                                      : "bg-surface hover:bg-primary/10 text-text hover:text-primary"
-                                  }`}
+                                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-right ${isSelected
+                                    ? "bg-primary text-white shadow-xs"
+                                    : "bg-surface hover:bg-primary/10 text-text hover:text-primary"
+                                    }`}
                                 >
                                   <span className="flex items-center gap-2 truncate">
                                     <span>🏷️</span>
@@ -1075,11 +1073,10 @@ export default function NewTransactionModal({
               <button
                 type="submit"
                 disabled={loading}
-                className={`flex-1 py-2.5 px-4 font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50 ${
-                  isEditMode
-                    ? "bg-amber-500 text-white"
-                    : "bg-primary text-white"
-                }`}
+                className={`flex-1 py-2.5 px-4 font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50 ${isEditMode
+                  ? "bg-amber-500 text-white"
+                  : "bg-primary text-white"
+                  }`}
               >
                 {loading
                   ? (isEditMode ? "جاري التعديل..." : "جاري الحفظ...")

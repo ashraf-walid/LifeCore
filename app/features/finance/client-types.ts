@@ -77,6 +77,7 @@ export interface ClientTransaction {
   quantity?: number;
   unitCost?: number;
   refundAmount?: number; // Actual cash refunded in sale_return transactions
+  paidAmount?: number;
   categoryId?: string | { _id: string; name: string };
   relatedTransactionId?: string;
   notes?: string;

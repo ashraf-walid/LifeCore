@@ -151,6 +151,10 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       if (purchasePaidNum > 0 && !targetWalletId) {
         return NextResponse.json({ error: "يرجى اختيار المحفظة للدفع." }, { status: 400 });
       }
+      
+      if (purchasePaidNum < 0 || purchasePaidNum > numAmount) {
+        return NextResponse.json({ error: "المبلغ المدفوع يجب أن يكون بين 0 وإجمالي الشراء." }, { status: 400 });
+      }
 
       if (targetWalletId) {
         const walletErr = await checkWalletTemporalIntegrity(targetWalletId, {
@@ -359,7 +363,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     const allowedFields: Record<string, unknown> = {};
-    if (body.notes     !== undefined) allowedFields.notes     = body.notes?.trim() || undefined;
+    if (body.notes !== undefined) allowedFields.notes = body.notes?.trim() || undefined;
     if (body.categoryId !== undefined) {
       allowedFields.categoryId = body.categoryId && Types.ObjectId.isValid(body.categoryId)
         ? new Types.ObjectId(body.categoryId)

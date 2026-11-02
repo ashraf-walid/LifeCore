@@ -111,74 +111,6 @@ app/
 <files>
 This section contains the contents of the repository's files.
 
-<file path="app/api/finance/backup/route.ts">
-// app/api/finance/backup/route.ts
-// GET → downloads a full JSON backup of every finance collection.
-//
-// Admin-only. The file contains all financial data, so it is never cached
-// and should be stored somewhere private by whoever downloads it.
-//
-// Note: this is a readable safety copy, not a replacement for mongodump.
-// ObjectIds are serialized as strings and dates as ISO strings (Mongoose
-// casts them back automatically when re-inserting through the models).
-
-import { NextRequest, NextResponse } from "next/server";
-import { connectDB } from "@/lib/mongodb";
-import {
-  Wallet,
-  Category,
-  FinancePerson,
-  Product,
-  Transaction,
-} from "@/features/finance/models";
-import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
-
-export async function GET(req: NextRequest) {
-  try {
-    requireAdmin(req);
-    await connectDB();
-
-    const [wallets, categories, persons, products, transactions] = await Promise.all([
-      Wallet.find().lean(),
-      Category.find().lean(),
-      FinancePerson.find().lean(),
-      Product.find().lean(),
-      Transaction.find().sort({ date: 1, createdAt: 1 }).lean(),
-    ]);
-
-    const now = new Date();
-    const payload = {
-      app: "lifecore",
-      format: "finance-backup",
-      version: 1,
-      exportedAt: now.toISOString(),
-      counts: {
-        wallets: wallets.length,
-        categories: categories.length,
-        persons: persons.length,
-        products: products.length,
-        transactions: transactions.length,
-      },
-      collections: { wallets, categories, persons, products, transactions },
-    };
-
-    return new NextResponse(JSON.stringify(payload), {
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Disposition": `attachment; filename="lifecore-backup-${now.toISOString().slice(0, 10)}.json"`,
-        "Cache-Control": "no-store",
-      },
-    });
-  } catch (err) {
-    console.error("GET /api/finance/backup error:", err);
-    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
-    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
-</file>
-
 <file path="app/api/finance/categories/[id]/route.ts">
 // app/api/finance/categories/[id]/route.ts
 // PATCH  → rename category
@@ -2794,158 +2726,80 @@ const Product: Model<IProduct> =
 export default Product;
 </file>
 
-<file path="app/features/finance/models/Transaction.model.ts">
-// features/finance/models/Transaction.model.ts
-// The central engine of the finance module.
-// Every financial movement is a Transaction — it drives all balance calculations.
+<file path="app/api/finance/backup/route.ts">
+// app/api/finance/backup/route.ts
+// GET → downloads a full JSON backup of every finance collection.
+//
+// Admin-only. The file contains all financial data, so it is never cached
+// and should be stored somewhere private by whoever downloads it.
+//
+// Note: this is a readable safety copy, not a replacement for mongodump.
+// ObjectIds are serialized as strings and dates as ISO strings (Mongoose
+// casts them back automatically when re-inserting through the models).
 
-import mongoose, { Schema, Model } from "mongoose";
-import { ITransaction } from "../types";
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import {
+  Wallet,
+  Category,
+  FinancePerson,
+  Product,
+  Transaction,
+} from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 
-const TransactionSchema = new Schema<ITransaction>(
-  {
-    date: {
-      type: Date,
-      required: [true, "Transaction date is required"],
-      default: Date.now,
-    },
-    amount: {
-      type: Number,
-      required: [true, "Amount is required"],
-      min: [0, "Amount must be positive"],
-    },
-    type: {
-      type: String,
-      enum: [
-        "deposit",         // إيداع نقد فيزيائي (من خارج النظام) — gifts, found money
-        "withdrawal",      // سحب نقد فيزيائي (خارج النظام) — personal pocket money
-        "income",          // دخل — salary, fees, business revenue
-        "expense",         // مصروف استهلاكي مباشر — bills, groceries
-        "transfer",        // تحويل بين محافظ — internal wallet movement
-        "purchase",        // شراء منتج/أصل — inventory acquisition
-        "sale",            // بيع نقدي — immediate cash sale
-        "credit_sale",     // بيع آجل — deferred payment sale
-        "lending",         // إقراض شخص — loan given
-        "borrowing",       // اقتراض من شخص — loan received
-        "collection",      // تحصيل دين — debt payment collected
-        "repayment",       // سداد دين — debt payment made
-        "sale_return",     // مرتجع بيع — customer return
-        "purchase_return", // مرتجع شراء — supplier return
-        "write_off",       // شطب دين معدوم — bad debt write-off
-      ],
-      required: [true, "Transaction type is required"],
-    },
+export async function GET(req: NextRequest) {
+  try {
+    requireAdmin(req);
+    await connectDB();
 
-    // Primary wallet — required for most types, optional for credit sales (بيع آجل)
-    walletId: {
-      type: Schema.Types.ObjectId,
-      ref: "Wallet",
-    },
+    const [walletsRaw, categories, persons, products, transactions] = await Promise.all([
+      Wallet.find().lean(),
+      Category.find().lean(),
+      FinancePerson.find().lean(),
+      Product.find().lean(),
+      Transaction.find().sort({ date: 1, createdAt: 1 }).lean(),
+    ]);
 
-    // Secondary wallet — only for transfers
-    toWalletId: {
-      type: Schema.Types.ObjectId,
-      ref: "Wallet",
-    },
+    const wallets = await Promise.all(
+      walletsRaw.map(async ({ balance: _legacy, ...w }: any) => ({
+        ...w,
+        computedBalance: await getWalletBalance(w._id),
+      }))
+    );
 
-    // Financial contact — for sales, lending, borrowing, collection
-    personId: {
-      type: Schema.Types.ObjectId,
-      ref: "FinancePerson",
-    },
+    const now = new Date();
+    const payload = {
+      app: "lifecore",
+      format: "finance-backup",
+      version: 1,
+      exportedAt: now.toISOString(),
+      counts: {
+        wallets: wallets.length,
+        categories: categories.length,
+        persons: persons.length,
+        products: products.length,
+        transactions: transactions.length,
+      },
+      collections: { wallets, categories, persons, products, transactions },
+    };
 
-    // Product reference — for sales and purchases
-    productId: {
-      type: Schema.Types.ObjectId,
-      ref: "Product",
-    },
-
-    // Quantity of product — for sales, purchases, and returns
-    quantity: {
-      type: Number,
-      min: [0, "Quantity must be positive"],
-    },
-
-    // Optional unit cost override for sale_return / purchase_return.
-    // When provided, used instead of the current moving average to reverse COGS exactly.
-    unitCost: {
-      type: Number,
-      min: [0, "Unit cost must be non-negative"],
-    },
-
-    // Actual cash refunded to customer in a sale_return transaction.
-    // For cash sale returns: defaults to amount (full refund)
-    // For credit sale returns: defaults to 0 (no cash refund, just debt cancellation)
-    // Allows proper handling of partial refunds when customer made down payment on credit sale.
-    refundAmount: {
-      type: Number,
-      min: [0, "Refund amount must be non-negative"],
-    },
-
-    // Category — for expenses, deposits, and income
-    categoryId: {
-      type: Schema.Types.ObjectId,
-      ref: "Category",
-    },
-
-    // Links repayment transactions back to their origin (e.g. a loan repayment → original loan)
-    relatedTransactionId: {
-      type: Schema.Types.ObjectId,
-      ref: "Transaction",
-    },
-
-    notes: {
-      type: String,
-      trim: true,
-    },
-  },
-  { timestamps: true }
-);
-
-// ─────────────────────────────────────────────────────────────
-// Indexes — designed for every query pattern in finance-calculator.ts
-// and the API routes.
-// ─────────────────────────────────────────────────────────────
-
-// Wallet balance calculation:
-//   getWalletBalance  → { walletId, type:$in }  + sorted by date
-//   checkWalletTemporalIntegrity → same pattern
-TransactionSchema.index({ walletId: 1, type: 1, date: 1 });
-
-// Transfer-in queries (toWalletId):
-//   getWalletBalance  → { toWalletId, type:"transfer" }
-//   checkWalletTemporalIntegrity → same
-TransactionSchema.index({ toWalletId: 1, type: 1, date: 1 });
-
-// Person balance + temporal integrity:
-//   getPersonBalance  → { personId, type:$in }
-//   checkPersonTemporalIntegrity → same + sorted by date
-TransactionSchema.index({ personId: 1, type: 1, date: 1 });
-
-// Product stock + temporal integrity:
-//   getProductStockAndCost → { productId, type:$in } sorted by date
-//   checkProductTemporalIntegrity → same
-//   getAllProductsWithStock → { productId:$ne null, type:$in } sorted by date
-TransactionSchema.index({ productId: 1, type: 1, date: 1, createdAt: 1 });
-
-// Linked transactions (returns, installments):
-//   validateSaleReturn → { relatedTransactionId, type:"sale_return" }
-//   checkTransactionDependencies → { relatedTransactionId }
-TransactionSchema.index({ relatedTransactionId: 1, type: 1 });
-
-// Dashboard transaction list:
-//   GET /transactions → sorted by date desc, optionally filtered by type
-TransactionSchema.index({ date: -1, createdAt: -1 });
-
-// Category-filtered transactions:
-//   DELETE /categories/[id] → countDocuments({ categoryId })
-TransactionSchema.index({ categoryId: 1 });
-
-const Transaction: Model<ITransaction> =
-  mongoose.models.Transaction ??
-  mongoose.model<ITransaction>("Transaction", TransactionSchema);
-
-export default Transaction;
+    return new NextResponse(JSON.stringify(payload), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="lifecore-backup-${now.toISOString().slice(0, 10)}.json"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    console.error("GET /api/finance/backup error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
 </file>
 
 <file path="app/api/finance/persons/route.ts">
@@ -4481,6 +4335,166 @@ export default function LoginModal({ onSuccess }: LoginModalProps) {
     </div>
   );
 }
+</file>
+
+<file path="app/features/finance/models/Transaction.model.ts">
+// features/finance/models/Transaction.model.ts
+// The central engine of the finance module.
+// Every financial movement is a Transaction — it drives all balance calculations.
+
+import mongoose, { Schema, Model } from "mongoose";
+import { ITransaction } from "../types";
+
+const TransactionSchema = new Schema<ITransaction>(
+  {
+    date: {
+      type: Date,
+      required: [true, "Transaction date is required"],
+      default: Date.now,
+    },
+    amount: {
+      type: Number,
+      required: [true, "Amount is required"],
+      min: [0, "Amount must be positive"],
+    },
+    type: {
+      type: String,
+      enum: [
+        "deposit",         // إيداع نقد فيزيائي (من خارج النظام) — gifts, found money
+        "withdrawal",      // سحب نقد فيزيائي (خارج النظام) — personal pocket money
+        "income",          // دخل — salary, fees, business revenue
+        "expense",         // مصروف استهلاكي مباشر — bills, groceries
+        "transfer",        // تحويل بين محافظ — internal wallet movement
+        "purchase",        // شراء منتج/أصل — inventory acquisition
+        "sale",            // بيع نقدي — immediate cash sale
+        "credit_sale",     // بيع آجل — deferred payment sale
+        "lending",         // إقراض شخص — loan given
+        "borrowing",       // اقتراض من شخص — loan received
+        "collection",      // تحصيل دين — debt payment collected
+        "repayment",       // سداد دين — debt payment made
+        "sale_return",     // مرتجع بيع — customer return
+        "purchase_return", // مرتجع شراء — supplier return
+        "write_off",       // شطب دين معدوم — bad debt write-off
+      ],
+      required: [true, "Transaction type is required"],
+    },
+
+    // Primary wallet — required for most types, optional for credit sales (بيع آجل)
+    walletId: {
+      type: Schema.Types.ObjectId,
+      ref: "Wallet",
+    },
+
+    // Secondary wallet — only for transfers
+    toWalletId: {
+      type: Schema.Types.ObjectId,
+      ref: "Wallet",
+    },
+
+    // Financial contact — for sales, lending, borrowing, collection
+    personId: {
+      type: Schema.Types.ObjectId,
+      ref: "FinancePerson",
+    },
+
+    // Product reference — for sales and purchases
+    productId: {
+      type: Schema.Types.ObjectId,
+      ref: "Product",
+    },
+
+    // Quantity of product — for sales, purchases, and returns
+    quantity: {
+      type: Number,
+      min: [0, "Quantity must be positive"],
+    },
+
+    // Optional unit cost override for sale_return / purchase_return.
+    // When provided, used instead of the current moving average to reverse COGS exactly.
+    unitCost: {
+      type: Number,
+      min: [0, "Unit cost must be non-negative"],
+    },
+
+    // Actual cash refunded to customer in a sale_return transaction.
+    // For cash sale returns: defaults to amount (full refund)
+    // For credit sale returns: defaults to 0 (no cash refund, just debt cancellation)
+    // Allows proper handling of partial refunds when customer made down payment on credit sale.
+    refundAmount: {
+      type: Number,
+      min: [0, "Refund amount must be non-negative"],
+    },
+
+    // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+    paidAmount: {
+      type: Number,
+      min: [0, "Paid amount must be non-negative"],
+    },
+
+    // Category — for expenses, deposits, and income
+    categoryId: {
+      type: Schema.Types.ObjectId,
+      ref: "Category",
+    },
+
+    // Links repayment transactions back to their origin (e.g. a loan repayment → original loan)
+    relatedTransactionId: {
+      type: Schema.Types.ObjectId,
+      ref: "Transaction",
+    },
+
+    notes: {
+      type: String,
+      trim: true,
+    },
+  },
+  { timestamps: true }
+);
+
+// ─────────────────────────────────────────────────────────────
+// Indexes — designed for every query pattern in finance-calculator.ts
+// and the API routes.
+// ─────────────────────────────────────────────────────────────
+
+// Wallet balance calculation:
+//   getWalletBalance  → { walletId, type:$in }  + sorted by date
+//   checkWalletTemporalIntegrity → same pattern
+TransactionSchema.index({ walletId: 1, type: 1, date: 1 });
+
+// Transfer-in queries (toWalletId):
+//   getWalletBalance  → { toWalletId, type:"transfer" }
+//   checkWalletTemporalIntegrity → same
+TransactionSchema.index({ toWalletId: 1, type: 1, date: 1 });
+
+// Person balance + temporal integrity:
+//   getPersonBalance  → { personId, type:$in }
+//   checkPersonTemporalIntegrity → same + sorted by date
+TransactionSchema.index({ personId: 1, type: 1, date: 1 });
+
+// Product stock + temporal integrity:
+//   getProductStockAndCost → { productId, type:$in } sorted by date
+//   checkProductTemporalIntegrity → same
+//   getAllProductsWithStock → { productId:$ne null, type:$in } sorted by date
+TransactionSchema.index({ productId: 1, type: 1, date: 1, createdAt: 1 });
+
+// Linked transactions (returns, installments):
+//   validateSaleReturn → { relatedTransactionId, type:"sale_return" }
+//   checkTransactionDependencies → { relatedTransactionId }
+TransactionSchema.index({ relatedTransactionId: 1, type: 1 });
+
+// Dashboard transaction list:
+//   GET /transactions → sorted by date desc, optionally filtered by type
+TransactionSchema.index({ date: -1, createdAt: -1 });
+
+// Category-filtered transactions:
+//   DELETE /categories/[id] → countDocuments({ categoryId })
+TransactionSchema.index({ categoryId: 1 });
+
+const Transaction: Model<ITransaction> =
+  mongoose.models.Transaction ??
+  mongoose.model<ITransaction>("Transaction", TransactionSchema);
+
+export default Transaction;
 </file>
 
 <file path="app/features/finance/utils.ts">
@@ -6060,6 +6074,9 @@ export interface ITransaction {
   // Allows proper handling of partial refunds when customer made down payment on credit sale
   refundAmount?: number;
 
+  // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+  paidAmount?: number;
+
   // For expenses, deposits, and income (user-defined categories)
   categoryId?: Types.ObjectId;
 
@@ -6249,11 +6266,9 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       // The credit portion (purchaseUnpaid) is debt to the supplier and MUST NOT be debited from the wallet.
       // If full credit (purchasePaidNum === 0), no cash is paid, so no wallet is touched.
       // If full cash (purchaseUnpaid === 0), the full amount is paid from wallet.
-      if (isPurchaseWithPerson && purchasePaidNum > 0 && purchaseUnpaid > 0) {
-        existing.amount = purchasePaidNum;
-      } else {
-        existing.amount = numAmount;
-      }
+      existing.amount = numAmount;
+      if (isPurchaseWithPerson && purchaseUnpaid > 0) existing.paidAmount = purchasePaidNum;
+      else existing.set("paidAmount", undefined);
       existing.date = txDate;
       existing.notes = notes?.trim() || undefined;
       existing.productId = new Types.ObjectId(prodId);
@@ -6424,7 +6439,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     // Changing amount, quantity, date, productId, personId, walletId, or
     // relatedTransactionId would alter the financial timeline and must be
     // done by deleting and re-creating the transaction instead.
-    const IMMUTABLE_FIELDS = ["amount", "quantity", "productId", "personId", "walletId", "toWalletId", "relatedTransactionId", "date", "unitCost", "refundAmount", "type"];
+    const IMMUTABLE_FIELDS = ["amount", "quantity", "productId", "personId", "walletId", "toWalletId", "relatedTransactionId", "date", "unitCost", "refundAmount", "paidAmount", "type"];
     const attemptedImmutable = IMMUTABLE_FIELDS.filter(
       (f) => body[f] !== undefined && String(body[f]) !== String((existing as unknown as Record<string, unknown>)[f])
     );
@@ -6828,6 +6843,10 @@ export async function getProductStock(productId: Types.ObjectId | string): Promi
  * 
  * (Note: credit_sale does not touch wallet balance)
  */
+export function walletCashAmount(tx: { type: string; amount: number; paidAmount?: number }) {
+  return tx.type === "purchase" ? (tx.paidAmount ?? tx.amount) : tx.amount;
+}
+
 export async function getWalletBalance(
   walletId: Types.ObjectId | string,
   options: { session?: any } = {}
@@ -6859,7 +6878,7 @@ export async function getWalletBalance(
     } else if (INFLOW_TYPES.has(tx.type)) {
       balance += tx.amount;
     } else if (OUTFLOW_TYPES.has(tx.type)) {
-      balance -= tx.amount;
+      balance -= walletCashAmount(tx);
     } else if (tx.type === "sale_return") {
       // NEW: Use refundAmount field (actual cash refunded)
       // Falls back to amount for legacy data without refundAmount
@@ -6995,6 +7014,7 @@ export interface TxRow {
   quantity?: number;
   unitCost?: number;
   refundAmount?: number; // NEW: for sale_return transactions
+  paidAmount?: number; // ?????? ??????? ????? ?? ?????? ??????
   walletId?: Types.ObjectId;
   toWalletId?: Types.ObjectId;
   personId?: Types.ObjectId;
@@ -7214,9 +7234,10 @@ export async function checkWalletTemporalIntegrity(
       deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (+${tx.amount.toFixed(2)})`;
       balance += delta;
     } else if (OUTFLOW_TYPES.has(tx.type)) {
-      delta = -tx.amount;
-      deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (-${tx.amount.toFixed(2)})`;
-      balance -= tx.amount;
+      const outflow = walletCashAmount(tx);
+      delta = -outflow;
+      deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (-${outflow.toFixed(2)})`;
+      balance -= outflow;
     } else if (tx.type === "sale_return") {
       const refundAmount = tx.refundAmount ?? tx.amount;
       delta = -refundAmount;
@@ -7929,6 +7950,7 @@ export async function POST(req: NextRequest) {
         amount: number;
         walletId: Types.ObjectId;
         refundAmount?: number;
+        paidAmount?: number;
         toWalletId?: Types.ObjectId;
       } = {
         type,
@@ -7937,6 +7959,9 @@ export async function POST(req: NextRequest) {
         walletId: new Types.ObjectId(body.walletId),
       };
 
+      if (type === "purchase" && rawPaidAmount !== undefined) {
+        injectRow.paidAmount = Number(rawPaidAmount);
+      }
       if (type === "sale_return" && body.refundAmount !== undefined) {
         injectRow.refundAmount = Number(body.refundAmount);
       }
@@ -8042,11 +8067,10 @@ export async function POST(req: NextRequest) {
       // - If paidAmount > 0: wallet pays paidAmount, rest is borrowing
       // - If paidAmount = 0 (full credit): no wallet needed, full borrowing
       if (isPurchaseWithPerson && purchasePaidNum === 0) {
-        // Full credit purchase — no wallet outflow
         delete txPayload.walletId;
+        txPayload.paidAmount = 0;
       } else if (isPurchaseWithPerson && purchasePaidNum > 0 && purchasePaidNum < Number(body.amount)) {
-        // Partial payment — wallet pays paidAmount only
-        txPayload.amount = purchasePaidNum;
+        txPayload.paidAmount = purchasePaidNum; // amount يبقى الإجمالي
       }
       // If paidAmount === full amount, it's a normal purchase (wallet pays all)
 
