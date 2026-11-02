@@ -134,6 +134,9 @@ export interface ITransaction {
   // Allows proper handling of partial refunds when customer made down payment on credit sale
   refundAmount?: number;
 
+  // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+  paidAmount?: number;
+
   // For expenses, deposits, and income (user-defined categories)
   categoryId?: Types.ObjectId;
 

@@ -271,6 +271,10 @@ export async function getProductStock(productId: Types.ObjectId | string): Promi
  * 
  * (Note: credit_sale does not touch wallet balance)
  */
+export function walletCashAmount(tx: { type: string; amount: number; paidAmount?: number }) {
+  return tx.type === "purchase" ? (tx.paidAmount ?? tx.amount) : tx.amount;
+}
+
 export async function getWalletBalance(
   walletId: Types.ObjectId | string,
   options: { session?: any } = {}
@@ -302,7 +306,7 @@ export async function getWalletBalance(
     } else if (INFLOW_TYPES.has(tx.type)) {
       balance += tx.amount;
     } else if (OUTFLOW_TYPES.has(tx.type)) {
-      balance -= tx.amount;
+      balance -= walletCashAmount(tx);
     } else if (tx.type === "sale_return") {
       // NEW: Use refundAmount field (actual cash refunded)
       // Falls back to amount for legacy data without refundAmount
@@ -438,6 +442,7 @@ export interface TxRow {
   quantity?: number;
   unitCost?: number;
   refundAmount?: number; // NEW: for sale_return transactions
+  paidAmount?: number; // ?????? ??????? ????? ?? ?????? ??????
   walletId?: Types.ObjectId;
   toWalletId?: Types.ObjectId;
   personId?: Types.ObjectId;
@@ -657,9 +662,10 @@ export async function checkWalletTemporalIntegrity(
       deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (+${tx.amount.toFixed(2)})`;
       balance += delta;
     } else if (OUTFLOW_TYPES.has(tx.type)) {
-      delta = -tx.amount;
-      deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (-${tx.amount.toFixed(2)})`;
-      balance -= tx.amount;
+      const outflow = walletCashAmount(tx);
+      delta = -outflow;
+      deltaLabel = `${TYPE_NAMES_AR[tx.type] ?? tx.type} (-${outflow.toFixed(2)})`;
+      balance -= outflow;
     } else if (tx.type === "sale_return") {
       const refundAmount = tx.refundAmount ?? tx.amount;
       delta = -refundAmount;

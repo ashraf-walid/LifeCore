@@ -17,6 +17,7 @@ import {
   Product,
   Transaction,
 } from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 
 export async function GET(req: NextRequest) {
@@ -24,13 +25,20 @@ export async function GET(req: NextRequest) {
     requireAdmin(req);
     await connectDB();
 
-    const [wallets, categories, persons, products, transactions] = await Promise.all([
+    const [walletsRaw, categories, persons, products, transactions] = await Promise.all([
       Wallet.find().lean(),
       Category.find().lean(),
       FinancePerson.find().lean(),
       Product.find().lean(),
       Transaction.find().sort({ date: 1, createdAt: 1 }).lean(),
     ]);
+
+    const wallets = await Promise.all(
+      walletsRaw.map(async ({ balance: _legacy, ...w }: any) => ({
+        ...w,
+        computedBalance: await getWalletBalance(w._id),
+      }))
+    );
 
     const now = new Date();
     const payload = {

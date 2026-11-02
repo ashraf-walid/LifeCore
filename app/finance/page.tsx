@@ -215,7 +215,7 @@ export default function FinancePage() {
           <div className="min-w-0">
             <h1 className="text-lg font-black flex items-center gap-1.5 leading-tight">
               <span>💰</span>
-              <span className="truncate">المالية والأصول</span>
+              <span className="truncate">المالية</span>
             </h1>
             <p className="text-[11px] text-text-muted mt-0.5 leading-tight flex items-center gap-1.5">
               <span>السيولة · الأصول · الديون</span>

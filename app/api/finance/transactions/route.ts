@@ -290,6 +290,7 @@ export async function POST(req: NextRequest) {
         amount: number;
         walletId: Types.ObjectId;
         refundAmount?: number;
+        paidAmount?: number;
         toWalletId?: Types.ObjectId;
       } = {
         type,
@@ -298,6 +299,9 @@ export async function POST(req: NextRequest) {
         walletId: new Types.ObjectId(body.walletId),
       };
 
+      if (type === "purchase" && rawPaidAmount !== undefined) {
+        injectRow.paidAmount = Number(rawPaidAmount);
+      }
       if (type === "sale_return" && body.refundAmount !== undefined) {
         injectRow.refundAmount = Number(body.refundAmount);
       }
@@ -403,11 +407,10 @@ export async function POST(req: NextRequest) {
       // - If paidAmount > 0: wallet pays paidAmount, rest is borrowing
       // - If paidAmount = 0 (full credit): no wallet needed, full borrowing
       if (isPurchaseWithPerson && purchasePaidNum === 0) {
-        // Full credit purchase — no wallet outflow
         delete txPayload.walletId;
+        txPayload.paidAmount = 0;
       } else if (isPurchaseWithPerson && purchasePaidNum > 0 && purchasePaidNum < Number(body.amount)) {
-        // Partial payment — wallet pays paidAmount only
-        txPayload.amount = purchasePaidNum;
+        txPayload.paidAmount = purchasePaidNum; // amount يبقى الإجمالي
       }
       // If paidAmount === full amount, it's a normal purchase (wallet pays all)
 

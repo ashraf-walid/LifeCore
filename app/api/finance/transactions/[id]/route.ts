@@ -174,11 +174,9 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       // The credit portion (purchaseUnpaid) is debt to the supplier and MUST NOT be debited from the wallet.
       // If full credit (purchasePaidNum === 0), no cash is paid, so no wallet is touched.
       // If full cash (purchaseUnpaid === 0), the full amount is paid from wallet.
-      if (isPurchaseWithPerson && purchasePaidNum > 0 && purchaseUnpaid > 0) {
-        existing.amount = purchasePaidNum;
-      } else {
-        existing.amount = numAmount;
-      }
+      existing.amount = numAmount;
+      if (isPurchaseWithPerson && purchaseUnpaid > 0) existing.paidAmount = purchasePaidNum;
+      else existing.set("paidAmount", undefined);
       existing.date = txDate;
       existing.notes = notes?.trim() || undefined;
       existing.productId = new Types.ObjectId(prodId);
@@ -349,7 +347,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     // Changing amount, quantity, date, productId, personId, walletId, or
     // relatedTransactionId would alter the financial timeline and must be
     // done by deleting and re-creating the transaction instead.
-    const IMMUTABLE_FIELDS = ["amount", "quantity", "productId", "personId", "walletId", "toWalletId", "relatedTransactionId", "date", "unitCost", "refundAmount", "type"];
+    const IMMUTABLE_FIELDS = ["amount", "quantity", "productId", "personId", "walletId", "toWalletId", "relatedTransactionId", "date", "unitCost", "refundAmount", "paidAmount", "type"];
     const attemptedImmutable = IMMUTABLE_FIELDS.filter(
       (f) => body[f] !== undefined && String(body[f]) !== String((existing as unknown as Record<string, unknown>)[f])
     );

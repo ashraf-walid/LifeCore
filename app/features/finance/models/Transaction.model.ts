@@ -85,6 +85,12 @@ const TransactionSchema = new Schema<ITransaction>(
       min: [0, "Refund amount must be non-negative"],
     },
 
+    // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+    paidAmount: {
+      type: Number,
+      min: [0, "Paid amount must be non-negative"],
+    },
+
     // Category — for expenses, deposits, and income
     categoryId: {
       type: Schema.Types.ObjectId,
