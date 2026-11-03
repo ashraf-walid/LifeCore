@@ -21,6 +21,18 @@ const FinancePersonSchema = new Schema<IFinancePerson>(
       type: String,
       trim: true,
     },
+    /** Optional recurring installment plan — drives overdue calculations */
+    installment: {
+      type: new Schema(
+        {
+          amount:    { type: Number, required: true, min: [1, "Installment amount must be at least 1"] },
+          dueDay:    { type: Number, required: true, min: [1, "dueDay min 1"], max: [31, "dueDay max 31"] },
+          startDate: { type: Date,   required: true },
+        },
+        { _id: false }
+      ),
+      required: false,
+    },
   },
   { timestamps: true }
 );

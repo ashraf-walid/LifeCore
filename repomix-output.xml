@@ -641,15 +641,21 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "المنتج غير موجود." }, { status: 404 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const limit = Math.min(parseInt(searchParams.get("limit") ?? "20"), 100);
+    const skip  = Math.max(parseInt(searchParams.get("skip")  ?? "0"),  0);
+
     const oid = new Types.ObjectId(id);
-    const [{ quantity, averageCost, inventoryValue, realizedProfit }, recentTransactions] = await Promise.all([
+    const [{ quantity, averageCost, inventoryValue, realizedProfit }, recentTransactions, transactionCount] = await Promise.all([
       getProductStockAndCost(oid),
       Transaction.find({ productId: oid })
         .populate("walletId", "name type")
         .populate("personId", "name")
         .sort({ date: -1 })
-        .limit(20)
+        .skip(skip)
+        .limit(limit)
         .lean(),
+      Transaction.countDocuments({ productId: oid }),
     ]);
 
     return NextResponse.json({
@@ -659,6 +665,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       inventoryValue,
       realizedProfit,
       transactions: recentTransactions,
+      transactionCount,
     });
   } catch (err) {
     console.error("GET /api/finance/products/[id] error:", err);
@@ -1790,6 +1797,7 @@ import type { ClientTransaction, ClientProduct } from "../client-types";
 
 interface ProductDetail extends ClientProduct {
   transactions: ClientTransaction[];
+  transactionCount?: number;
 }
 
 interface ProductDrawerProps {
@@ -1822,6 +1830,9 @@ export default function ProductDrawer({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // ── Load more transactions ────────────────────────────
+  const [txLoadingMore, setTxLoadingMore] = useState(false);
+
   // ── Delete single transaction ────────────────────────────
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
@@ -1845,6 +1856,19 @@ export default function ProductDrawer({
       setFetching(false);
     }
   }, [productId]);
+
+  // Load next page of transactions and append
+  const loadMoreProductTxs = useCallback(async () => {
+    if (!product || txLoadingMore) return;
+    setTxLoadingMore(true);
+    try {
+      const res = await fetch(`/api/finance/products/${product._id}?limit=20&skip=${product.transactions.length}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setProduct((p) => p ? { ...p, transactions: [...p.transactions, ...data.transactions] } : p);
+    } catch { /* silent */ }
+    finally { setTxLoadingMore(false); }
+  }, [product, txLoadingMore]);
 
   useEffect(() => {
     if (productId) {
@@ -2243,6 +2267,18 @@ export default function ProductDrawer({
                     })}
                   </div>
                 )}
+                {/* ── Load More button ──────────────────────── */}
+                {(product.transactionCount ?? 0) > (product.transactions?.length ?? 0) && (
+                  <div className="pt-3 pb-1 text-center">
+                    <button
+                      onClick={loadMoreProductTxs}
+                      disabled={txLoadingMore}
+                      className="text-xs font-bold text-primary bg-primary/10 border border-primary/20 px-4 py-2 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {txLoadingMore ? "جاري التحميل..." : "عرض معاملات أقدم (+20)"}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* ── Danger Zone: Delete Product ──────────────── */}
@@ -2515,6 +2551,12 @@ export interface UseFinanceDataReturn {
   refreshing: boolean;
   /** Clears cache and re-fetches all data. Call after any mutation. */
   invalidate: () => Promise<void>;
+  /** Load the next 20 older transactions and append them to the list. */
+  loadMoreTransactions: () => Promise<void>;
+  /** True if there are more transactions to load from the server. */
+  txHasMore: boolean;
+  /** True while a load-more request is in flight. */
+  txLoadingMore: boolean;
 }
 
 export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
@@ -2527,6 +2569,8 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
   const [loading, setLoading]           = useState(true);
   const [refreshing, setRefreshing]     = useState(false);
   const hasFetched = useRef(false);
+  const [txTotal, setTxTotal]             = useState(0);
+  const [txLoadingMore, setTxLoadingMore] = useState(false);
 
   const applyData = useCallback((data: Omit<FinanceCache, "ts">) => {
     if (data.summary)                 setSummary(data.summary);
@@ -2548,7 +2592,7 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
       const [sumRes, walRes, txRes, prodRes, perRes, catRes] = await Promise.all([
         fetch("/api/finance/summary").then((r) => (r.ok ? r.json() : null)),
         fetch("/api/finance/wallets").then((r) => (r.ok ? r.json() : [])),
-        fetch("/api/finance/transactions?limit=60").then((r) => (r.ok ? r.json() : { transactions: [] })),
+        fetch("/api/finance/transactions?limit=50").then((r) => (r.ok ? r.json() : { transactions: [] })),
         fetch("/api/finance/products").then((r) => (r.ok ? r.json() : [])),
         fetch("/api/finance/persons").then((r) => (r.ok ? r.json() : [])),
         fetch("/api/finance/categories").then((r) => (r.ok ? r.json() : [])),
@@ -2565,6 +2609,7 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
 
       applyData(fresh);
       writeCache(fresh);
+      setTxTotal(txRes?.pagination?.total ?? fresh.transactions.length);
     } catch (err) {
       console.error("[useFinanceData] fetch error:", err);
     } finally {
@@ -2592,13 +2637,31 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
     }
   }, [enabled, applyData, fetchAll]);
 
+  // ── loadMoreTransactions: append next page ─────────────────
+  const loadMoreTransactions = useCallback(async () => {
+    if (txLoadingMore) return;
+    setTxLoadingMore(true);
+    try {
+      const res = await fetch(`/api/finance/transactions?limit=20&skip=${transactions.length}`);
+      if (!res.ok) return;
+      const json = await res.json();
+      const newTxs: ClientTransaction[] = json.transactions ?? [];
+      setTransactions((prev) => [...prev, ...newTxs]);
+      setTxTotal(json.pagination?.total ?? txTotal);
+    } catch { /* silent */ }
+    finally { setTxLoadingMore(false); }
+  }, [txLoadingMore, transactions.length, txTotal]);
+
   // ── invalidate: clear cache + re-fetch ─────────────────────
   const invalidate = useCallback(async () => {
     clearFinanceCache();
+    setTxTotal(0);
     hasFetched.current = false;
     await fetchAll(false);
     hasFetched.current = true;
   }, [fetchAll]);
+
+  const txHasMore = transactions.length < txTotal;
 
   return {
     summary,
@@ -2610,6 +2673,9 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
     loading,
     refreshing,
     invalidate,
+    loadMoreTransactions,
+    txHasMore,
+    txLoadingMore,
   };
 }
 </file>
@@ -2662,6 +2728,18 @@ const FinancePersonSchema = new Schema<IFinancePerson>(
     notes: {
       type: String,
       trim: true,
+    },
+    /** Optional recurring installment plan — drives overdue calculations */
+    installment: {
+      type: new Schema(
+        {
+          amount:    { type: Number, required: true, min: [1, "Installment amount must be at least 1"] },
+          dueDay:    { type: Number, required: true, min: [1, "dueDay min 1"], max: [31, "dueDay max 31"] },
+          startDate: { type: Date,   required: true },
+        },
+        { _id: false }
+      ),
+      required: false,
     },
   },
   { timestamps: true }
@@ -2812,7 +2890,7 @@ import { connectDB } from "@/lib/mongodb";
 import { FinancePerson } from "@/features/finance/models";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 // Single source of truth for person balances (same function used by /summary)
-import { getPersonBalance } from "@/features/finance/services/finance-calculator";
+import { getPersonBalance, getInstallmentStatus } from "@/features/finance/services/finance-calculator";
 
 // ─────────────────────────────────────────────
 // GET /api/finance/persons
@@ -2824,10 +2902,13 @@ export async function GET(req: NextRequest) {
     const persons = await FinancePerson.find().sort({ name: 1 }).lean();
 
     const withBalance = await Promise.all(
-      persons.map(async (p) => ({
-        ...p,
-        balance: await getPersonBalance(p._id),
-      }))
+      persons.map(async (p) => {
+        const balance = await getPersonBalance(p._id);
+        const installmentStatus = p.installment
+          ? await getInstallmentStatus(p._id, p.installment, balance)
+          : undefined;
+        return { ...p, balance, installmentStatus };
+      })
     );
 
     return NextResponse.json(withBalance);
@@ -4675,7 +4756,7 @@ import { connectDB } from "@/lib/mongodb";
 import { FinancePerson, Transaction } from "@/features/finance/models";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 // Single source of truth for person balances (same function used by /summary)
-import { getPersonBalance } from "@/features/finance/services/finance-calculator";
+import { getPersonBalance, getInstallmentStatus } from "@/features/finance/services/finance-calculator";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -4697,6 +4778,10 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "الشخص غير موجود." }, { status: 404 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const limit = Math.min(parseInt(searchParams.get("limit") ?? "20"), 100);
+    const skip  = Math.max(parseInt(searchParams.get("skip")  ?? "0"),  0);
+
     const oid = new Types.ObjectId(id);
     const [balance, recentTransactions, transactionCount] = await Promise.all([
       getPersonBalance(oid),
@@ -4704,14 +4789,20 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
         .populate("walletId", "name type")
         .populate("productId", "name")
         .sort({ date: -1 })
-        .limit(20)
+        .skip(skip)
+        .limit(limit)
         .lean(),
       Transaction.countDocuments({ personId: oid }),
     ]);
 
+    const installmentStatus = person.installment
+      ? await getInstallmentStatus(oid, person.installment, balance)
+      : undefined;
+
     return NextResponse.json({
       ...person,
       balance,
+      installmentStatus,
       transactions: recentTransactions,
       transactionCount,
     });
@@ -4738,20 +4829,37 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     const body = await req.json();
-    const { name, phone, notes } = body;
+    const { name, phone, notes, installment } = body;
 
-    const update: Record<string, string> = {};
-    if (name !== undefined) update.name = name.trim();
-    if (phone !== undefined) update.phone = phone.trim();
-    if (notes !== undefined) update.notes = notes.trim();
+    const setFields: Record<string, unknown> = {};
+    if (name !== undefined) setFields.name = String(name).trim();
+    if (phone !== undefined) setFields.phone = String(phone).trim();
+    if (notes !== undefined) setFields.notes = String(notes).trim();
 
-    if (Object.keys(update).length === 0) {
+    // installment === null  → remove the plan
+    // installment = {...}   → set/replace the plan
+    const ops: Record<string, unknown> = {};
+    if (installment === null) {
+      ops.$unset = { installment: "" };
+    } else if (installment !== undefined) {
+      const { amount, dueDay, startDate } = installment as Record<string, unknown>;
+      const amountNum  = Number(amount);
+      const dueDayNum  = Number(dueDay);
+      const startMs    = new Date(startDate as string).getTime();
+      if (!(amountNum > 0) || !(dueDayNum >= 1 && dueDayNum <= 31) || isNaN(startMs)) {
+        return NextResponse.json({ error: "بيانات خطة القسط غير صالحة." }, { status: 400 });
+      }
+      setFields.installment = { amount: amountNum, dueDay: dueDayNum, startDate: new Date(startDate as string) };
+    }
+
+    if (Object.keys(setFields).length > 0) ops.$set = setFields;
+    if (Object.keys(ops).length === 0) {
       return NextResponse.json({ error: "لا توجد بيانات للتحديث." }, { status: 400 });
     }
 
     const person = await FinancePerson.findByIdAndUpdate(
       id,
-      { $set: update },
+      ops,
       { new: true, runValidators: true }
     ).lean();
 
@@ -4913,6 +5021,13 @@ interface PersonDetail {
   phone?: string;
   notes?: string;
   balance: number;
+  installment?: { amount: number; dueDay: number; startDate: string };
+  installmentStatus?: {
+    state: "ok" | "overdue" | "settled";
+    overdueAmount: number;
+    monthsBehind: number;
+    nextDue: string | null;
+  };
   transactions: ClientTransaction[];
   transactionCount: number;
 }
@@ -4938,6 +5053,10 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editNotes, setEditNotes] = useState("");
+  const [hasInstallment, setHasInstallment] = useState(false);
+  const [instAmount, setInstAmount] = useState("");
+  const [instDueDay, setInstDueDay] = useState("1");
+  const [instStartDate, setInstStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -4958,6 +5077,9 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
   const [txDeleteErrors, setTxDeleteErrors] = useState<Record<string, string>>({});
+
+  // ── Load more transactions ────────────────────────────
+  const [txLoadingMore, setTxLoadingMore] = useState(false);
 
   // ── Per-transaction edit ───────────────────────────────
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
@@ -4991,6 +5113,17 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
       setEditName(data.name);
       setEditPhone(data.phone ?? "");
       setEditNotes(data.notes ?? "");
+      if (data.installment) {
+        setHasInstallment(true);
+        setInstAmount(String(data.installment.amount));
+        setInstDueDay(String(data.installment.dueDay));
+        setInstStartDate(new Date(data.installment.startDate).toISOString().slice(0, 10));
+      } else {
+        setHasInstallment(false);
+        setInstAmount("");
+        setInstDueDay("1");
+        setInstStartDate(new Date().toISOString().slice(0, 10));
+      }
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -5006,10 +5139,30 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
       if (!res.ok) return;
       const data = await res.json();
       setPerson((p) =>
-        p ? { ...p, transactions: data.transactions, transactionCount: data.transactionCount, balance: data.balance } : p
+        p ? {
+          ...p,
+          transactions: data.transactions,
+          transactionCount: data.transactionCount,
+          balance: data.balance,
+          installment: data.installment,
+          installmentStatus: data.installmentStatus,
+        } : p
       );
     } catch {/* silent */ }
   }, [personId]);
+
+  // Load next page of transactions and append
+  const loadMorePersonTxs = useCallback(async () => {
+    if (!person || txLoadingMore) return;
+    setTxLoadingMore(true);
+    try {
+      const res = await fetch(`/api/finance/persons/${person._id}?limit=20&skip=${person.transactions.length}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setPerson((p) => p ? { ...p, transactions: [...p.transactions, ...data.transactions] } : p);
+    } catch { /* silent */ }
+    finally { setTxLoadingMore(false); }
+  }, [person, txLoadingMore]);
 
   useEffect(() => {
     if (personId) fetchPerson(personId);
@@ -5022,14 +5175,43 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
     setSaving(true);
     setSaveError(null);
     try {
+      const payload: Record<string, unknown> = {
+        name: editName.trim(),
+        phone: editPhone.trim(),
+        notes: editNotes.trim(),
+      };
+
+      if (hasInstallment) {
+        const amt = parseFloat(instAmount);
+        const day = parseInt(instDueDay);
+        if (!amt || amt <= 0) {
+          setSaveError("أدخل قيمة قسط صحيحة أكبر من صفر.");
+          setSaving(false);
+          return;
+        }
+        if (!day || day < 1 || day > 31) {
+          setSaveError("يوم الاستحقاق يجب أن يكون بين 1 و 31.");
+          setSaving(false);
+          return;
+        }
+        payload.installment = {
+          amount: amt,
+          dueDay: day,
+          startDate: new Date(instStartDate).toISOString(),
+        };
+      } else {
+        payload.installment = null;
+      }
+
       const res = await fetch(`/api/finance/persons/${person._id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: editName.trim(), phone: editPhone.trim(), notes: editNotes.trim() }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل التحديث.");
-      setPerson((p) => p ? { ...p, name: data.name, phone: data.phone, notes: data.notes } : p);
+      setPerson((p) => p ? { ...p, ...data } : p);
+      await refreshPerson();
       setEditing(false);
       onMutated();
     } catch (err) {
@@ -5314,6 +5496,16 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                         iOwe ? `تدين له ${formatMoney(Math.abs(bal))}` :
                           "مسوَّى الحساب"}
                     </span>
+                    {person.installmentStatus?.state === "overdue" && (
+                      <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg mt-0.5 mr-1.5 bg-rose-500/10 text-rose-500">
+                        متأخر {formatMoney(person.installmentStatus.overdueAmount)}
+                      </span>
+                    )}
+                    {person.installmentStatus?.state === "ok" && person.installmentStatus.nextDue && (
+                      <span className="inline-block text-[11px] px-2 py-0.5 rounded-lg mt-0.5 mr-1.5 bg-border/60 text-text-muted">
+                        القسط القادم {new Date(person.installmentStatus.nextDue).toLocaleDateString("ar-EG")}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -5341,6 +5533,55 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                   <input type="text" placeholder="ملاحظات" value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
                     className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" />
+
+                  <div className="pt-2 border-t border-border/60">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={hasInstallment}
+                        onChange={(e) => setHasInstallment(e.target.checked)}
+                        className="rounded accent-primary w-4 h-4"
+                      />
+                      <span className="text-xs font-bold text-text">تفعيل خطة أقساط شهرية</span>
+                    </label>
+
+                    {hasInstallment && (
+                      <div className="grid grid-cols-3 gap-2 mt-2">
+                        <div>
+                          <label className="block text-[10px] text-text-muted mb-1">قيمة القسط</label>
+                          <input
+                            type="number"
+                            min="1"
+                            placeholder="مبلغ القسط"
+                            value={instAmount}
+                            onChange={(e) => setInstAmount(e.target.value)}
+                            className="w-full bg-bg border border-border rounded-xl px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-text-muted mb-1">يوم الاستحقاق</label>
+                          <input
+                            type="number"
+                            min="1"
+                            max="31"
+                            placeholder="1-31"
+                            value={instDueDay}
+                            onChange={(e) => setInstDueDay(e.target.value)}
+                            className="w-full bg-bg border border-border rounded-xl px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-text-muted mb-1">تاريخ البدء</label>
+                          <input
+                            type="date"
+                            value={instStartDate}
+                            onChange={(e) => setInstStartDate(e.target.value)}
+                            className="w-full bg-bg border border-border rounded-xl px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                   {saveError && (
                     <p className="text-xs text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">{saveError}</p>
                   )}
@@ -5362,6 +5603,29 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                 <div className="flex flex-wrap gap-3 mt-1.5 text-xs text-text-muted">
                   {person.phone && <span>📞 {person.phone}</span>}
                   {person.notes && <span>📝 {person.notes}</span>}
+                </div>
+              )}
+
+              {/* Installment Plan Summary Info */}
+              {!editing && person.installment && (
+                <div className="mt-2 p-2.5 rounded-xl bg-bg border border-border text-xs flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm">📅</span>
+                    <div>
+                      <span className="font-bold text-text">خطة أقساط: </span>
+                      <span className="text-text-muted">{formatMoney(person.installment.amount)} شهرياً (يوم {person.installment.dueDay})</span>
+                    </div>
+                  </div>
+                  {person.installmentStatus?.state === "overdue" && (
+                    <span className="font-bold text-rose-500 text-[11px] bg-rose-500/10 px-2 py-0.5 rounded-lg">
+                      متأخر {person.installmentStatus.monthsBehind} {person.installmentStatus.monthsBehind > 1 ? "أشهر" : "شهر"}
+                    </span>
+                  )}
+                  {person.installmentStatus?.state === "ok" && (
+                    <span className="text-emerald-500 font-bold text-[11px] bg-emerald-500/10 px-2 py-0.5 rounded-lg">
+                      منتظم
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -5388,233 +5652,247 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
 
             {/* ── TAB: Transactions ────────────────────────────── */}
             {drawerTab === "transactions" && (
-              <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2 overscroll-contain">
-                {person.transactions.length === 0 ? (
-                  <div className="py-10 text-center space-y-2">
-                    <span className="text-4xl block">🧾</span>
-                    <p className="text-sm font-bold">لا توجد معاملات</p>
-                    <p className="text-xs text-text-muted">
-                      يمكنك إضافة رصيد افتتاحي من تبويب &quot;تهيئة الرصيد&quot;
-                    </p>
-                  </div>
-                ) : (
-                  person.transactions.map((tx) => {
-                    const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
-                    const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
-                    const productObj = typeof tx.productId === "object" ? tx.productId : null;
-                    const amountColor =
-                      tx.type === "purchase" ? "text-text-primary" :
-                        cfg.sign === "+" ? "text-emerald-500" :
-                          cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
-                    const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
-                    const isEditingThis = editingTxId === tx._id;
-                    const isConfirmingDelete = confirmDeleteTxId === tx._id;
-                    const isDeletingThis = deletingTxId === tx._id;
-                    const txError = txDeleteErrors[tx._id];
+              <>
+                <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2 overscroll-contain">
+                  {person.transactions.length === 0 ? (
+                    <div className="py-10 text-center space-y-2">
+                      <span className="text-4xl block">🧾</span>
+                      <p className="text-sm font-bold">لا توجد معاملات</p>
+                      <p className="text-xs text-text-muted">
+                        يمكنك إضافة رصيد افتتاحي من تبويب &quot;تهيئة الرصيد&quot;
+                      </p>
+                    </div>
+                  ) : (
+                    person.transactions.map((tx) => {
+                      const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
+                      const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
+                      const productObj = typeof tx.productId === "object" ? tx.productId : null;
+                      const amountColor =
+                        tx.type === "purchase" ? "text-text-primary" :
+                          cfg.sign === "+" ? "text-emerald-500" :
+                            cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
+                      const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
+                      const isEditingThis = editingTxId === tx._id;
+                      const isConfirmingDelete = confirmDeleteTxId === tx._id;
+                      const isDeletingThis = deletingTxId === tx._id;
+                      const txError = txDeleteErrors[tx._id];
 
-                    return (
-                      <div key={tx._id} className="bg-bg border border-border rounded-2xl overflow-hidden">
-                        {/* Transaction row */}
-                        <div className="p-3 flex items-center gap-3">
-                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
-                            {cfg.icon}
-                          </div>
-                          <div className="flex-1 min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-bold">{cfg.label}</span>
-                              {isInit && (
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                                  تهيئة
-                                </span>
-                              )}
-                              {productObj && (
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                                  {productObj.name}
-                                </span>
-                              )}
+                      return (
+                        <div key={tx._id} className="bg-bg border border-border rounded-2xl overflow-hidden">
+                          {/* Transaction row */}
+                          <div className="p-3 flex items-center gap-3">
+                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
+                              {cfg.icon}
                             </div>
-                            <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap">
-                              {walletObj && <span>💳 {walletObj.name}</span>}
-                              <span>
-                                {new Date(tx.date).toLocaleDateString("ar-EG", {
-                                  day: "numeric", month: "short", year: "numeric",
-                                })}
-                              </span>
-                              {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
-                            </div>
-                          </div>
-
-                          {/* Amount + action buttons */}
-                          <div className="flex flex-col items-end gap-1.5 shrink-0">
-
-                            <p className={`text-sm font-black leading-none ${amountColor}`}>
-                              {tx.type === "purchase"
-                                ? "خالص"
-                                : cfg.sign !== "⚖️" && cfg.sign !== "⇄"
-                                  ? cfg.sign
-                                  : ""}{" "}
-                              {formatMoney(tx.amount)}
-                            </p>
-
-                            <div className="flex items-center gap-1">
-                              {/* Edit button */}
-                              <button
-                                onClick={() => isEditingThis ? setEditingTxId(null) : openTxEdit(tx)}
-                                disabled={!!deletingTxId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isEditingThis
-                                  ? "bg-primary/15 text-primary"
-                                  : "text-text-muted hover:text-primary hover:bg-primary/10"
-                                  }`}
-                                title="تعديل"
-                              >
-                                ✏️
-                              </button>
-                              {/* Delete button */}
-                              <button
-                                onClick={() =>
-                                  isConfirmingDelete
-                                    ? setConfirmDeleteTxId(null)
-                                    : setConfirmDeleteTxId(tx._id)
-                                }
-                                disabled={isDeletingThis || !!deletingTxId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isConfirmingDelete
-                                  ? "bg-rose-500/15 text-rose-500"
-                                  : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
-                                  }`}
-                                title="حذف"
-                              >
-                                {isDeletingThis ? "..." : "🗑️"}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* ── Delete confirm panel ── */}
-                        {isConfirmingDelete && (
-                          <div className="px-3 pb-3 pt-0">
-                            {txError && (
-                              <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2 mb-2">
-                                {txError}
-                              </p>
-                            )}
-                            <div className="flex items-center gap-2 bg-rose-500/8 border border-rose-500/20 rounded-xl px-3 py-2">
-                              <p className="flex-1 text-[11px] text-rose-500 font-bold">
-                                حذف هذه المعاملة وعكس أثرها المحاسبي؟
-                              </p>
-                              <button
-                                onClick={() => handleDeleteTx(tx._id)}
-                                disabled={isDeletingThis}
-                                className="py-1 px-3 bg-rose-500 text-white text-[11px] font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-50 shrink-0"
-                              >
-                                {isDeletingThis ? "..." : "تأكيد الحذف"}
-                              </button>
-                              <button
-                                onClick={() => setConfirmDeleteTxId(null)}
-                                className="py-1 px-2 bg-bg border border-border text-[11px] font-bold rounded-lg active:scale-95 transition-transform shrink-0"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* ── Edit panel ── */}
-                        {isEditingThis && (
-                          <div className="px-3 pb-3 pt-0 space-y-2.5">
-                            <div className="h-px bg-border/60" />
-
-                            {/* Amount */}
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="block text-[10px] font-bold text-text-muted mb-1">المبلغ (ج.م)</label>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0.01"
-                                  value={txEditAmount}
-                                  onChange={(e) => setTxEditAmount(e.target.value)}
-                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm font-bold text-text focus:outline-none focus:border-primary"
-                                />
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold">{cfg.label}</span>
+                                {isInit && (
+                                  <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                    تهيئة
+                                  </span>
+                                )}
+                                {productObj && (
+                                  <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                    {productObj.name}
+                                  </span>
+                                )}
                               </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-text-muted mb-1">التاريخ</label>
-                                <input
-                                  type="date"
-                                  value={txEditDate}
-                                  onChange={(e) => setTxEditDate(e.target.value)}
-                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
-                                />
+                              <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap">
+                                {walletObj && <span>💳 {walletObj.name}</span>}
+                                <span>
+                                  {new Date(tx.date).toLocaleDateString("ar-EG", {
+                                    day: "numeric", month: "short", year: "numeric",
+                                  })}
+                                </span>
+                                {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
                               </div>
                             </div>
 
-                            {/* Wallet (only when applicable) */}
-                            {txHasWallet(tx.type) && wallets.length > 0 && (
-                              <div>
-                                <label className="block text-[10px] font-bold text-text-muted mb-1">المحفظة</label>
-                                <select
-                                  value={txEditWalletId}
-                                  onChange={(e) => setTxEditWalletId(e.target.value)}
-                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                            {/* Amount + action buttons */}
+                            <div className="flex flex-col items-end gap-1.5 shrink-0">
+
+                              <p className={`text-sm font-black leading-none ${amountColor}`}>
+                                {tx.type === "purchase"
+                                  ? "خالص"
+                                  : cfg.sign !== "⚖️" && cfg.sign !== "⇄"
+                                    ? cfg.sign
+                                    : ""}{" "}
+                                {formatMoney(tx.amount)}
+                              </p>
+
+                              <div className="flex items-center gap-1">
+                                {/* Edit button */}
+                                <button
+                                  onClick={() => isEditingThis ? setEditingTxId(null) : openTxEdit(tx)}
+                                  disabled={!!deletingTxId}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isEditingThis
+                                    ? "bg-primary/15 text-primary"
+                                    : "text-text-muted hover:text-primary hover:bg-primary/10"
+                                    }`}
+                                  title="تعديل"
                                 >
-                                  <option value="">— بدون محفظة —</option>
-                                  {wallets.map((w) => (
-                                    <option key={w._id} value={w._id}>
-                                      {w.name} ({formatMoney(w.balance ?? 0)})
-                                    </option>
-                                  ))}
-                                </select>
+                                  ✏️
+                                </button>
+                                {/* Delete button */}
+                                <button
+                                  onClick={() =>
+                                    isConfirmingDelete
+                                      ? setConfirmDeleteTxId(null)
+                                      : setConfirmDeleteTxId(tx._id)
+                                  }
+                                  disabled={isDeletingThis || !!deletingTxId}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isConfirmingDelete
+                                    ? "bg-rose-500/15 text-rose-500"
+                                    : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
+                                    }`}
+                                  title="حذف"
+                                >
+                                  {isDeletingThis ? "..." : "🗑️"}
+                                </button>
                               </div>
-                            )}
-
-                            {/* Notes */}
-                            <div>
-                              <label className="block text-[10px] font-bold text-text-muted mb-1">ملاحظات</label>
-                              <input
-                                type="text"
-                                value={txEditNotes}
-                                onChange={(e) => setTxEditNotes(e.target.value)}
-                                placeholder="ملاحظة اختيارية..."
-                                className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
-                              />
                             </div>
+                          </div>
 
-                            {/* Structural change notice */}
-                            {(parseFloat(txEditAmount) !== tx.amount ||
-                              txEditDate !== tx.date.slice(0, 10) ||
-                              txEditWalletId !== (typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId ?? "")) && (
-                                <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
-                                  ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
+                          {/* ── Delete confirm panel ── */}
+                          {isConfirmingDelete && (
+                            <div className="px-3 pb-3 pt-0">
+                              {txError && (
+                                <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2 mb-2">
+                                  {txError}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 bg-rose-500/8 border border-rose-500/20 rounded-xl px-3 py-2">
+                                <p className="flex-1 text-[11px] text-rose-500 font-bold">
+                                  حذف هذه المعاملة وعكس أثرها المحاسبي؟
+                                </p>
+                                <button
+                                  onClick={() => handleDeleteTx(tx._id)}
+                                  disabled={isDeletingThis}
+                                  className="py-1 px-3 bg-rose-500 text-white text-[11px] font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-50 shrink-0"
+                                >
+                                  {isDeletingThis ? "..." : "تأكيد الحذف"}
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteTxId(null)}
+                                  className="py-1 px-2 bg-bg border border-border text-[11px] font-bold rounded-lg active:scale-95 transition-transform shrink-0"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* ── Edit panel ── */}
+                          {isEditingThis && (
+                            <div className="px-3 pb-3 pt-0 space-y-2.5">
+                              <div className="h-px bg-border/60" />
+
+                              {/* Amount */}
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-text-muted mb-1">المبلغ (ج.م)</label>
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0.01"
+                                    value={txEditAmount}
+                                    onChange={(e) => setTxEditAmount(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm font-bold text-text focus:outline-none focus:border-primary"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-text-muted mb-1">التاريخ</label>
+                                  <input
+                                    type="date"
+                                    value={txEditDate}
+                                    onChange={(e) => setTxEditDate(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Wallet (only when applicable) */}
+                              {txHasWallet(tx.type) && wallets.length > 0 && (
+                                <div>
+                                  <label className="block text-[10px] font-bold text-text-muted mb-1">المحفظة</label>
+                                  <select
+                                    value={txEditWalletId}
+                                    onChange={(e) => setTxEditWalletId(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                  >
+                                    <option value="">— بدون محفظة —</option>
+                                    {wallets.map((w) => (
+                                      <option key={w._id} value={w._id}>
+                                        {w.name} ({formatMoney(w.balance ?? 0)})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              {/* Notes */}
+                              <div>
+                                <label className="block text-[10px] font-bold text-text-muted mb-1">ملاحظات</label>
+                                <input
+                                  type="text"
+                                  value={txEditNotes}
+                                  onChange={(e) => setTxEditNotes(e.target.value)}
+                                  placeholder="ملاحظة اختيارية..."
+                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                />
+                              </div>
+
+                              {/* Structural change notice */}
+                              {(parseFloat(txEditAmount) !== tx.amount ||
+                                txEditDate !== tx.date.slice(0, 10) ||
+                                txEditWalletId !== (typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId ?? "")) && (
+                                  <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                                    ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
+                                  </p>
+                                )}
+
+                              {txEditError && (
+                                <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
+                                  {txEditError}
                                 </p>
                               )}
 
-                            {txEditError && (
-                              <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
-                                {txEditError}
-                              </p>
-                            )}
-
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => handleSaveTxEdit(tx)}
-                                disabled={txEditSaving}
-                                className="flex-1 py-1.5 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50"
-                              >
-                                {txEditSaving ? "جاري الحفظ..." : "حفظ التعديل"}
-                              </button>
-                              <button
-                                onClick={() => { setEditingTxId(null); setTxEditError(null); }}
-                                className="py-1.5 px-3 bg-bg border border-border text-xs font-bold rounded-xl active:scale-95 transition-transform"
-                              >
-                                إلغاء
-                              </button>
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => handleSaveTxEdit(tx)}
+                                  disabled={txEditSaving}
+                                  className="flex-1 py-1.5 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50"
+                                >
+                                  {txEditSaving ? "جاري الحفظ..." : "حفظ التعديل"}
+                                </button>
+                                <button
+                                  onClick={() => { setEditingTxId(null); setTxEditError(null); }}
+                                  className="py-1.5 px-3 bg-bg border border-border text-xs font-bold rounded-xl active:scale-95 transition-transform"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+                {/* ── Load More button ──────────────────────── */}
+                {person.transactions.length < person.transactionCount && (
+                  <div className="pt-3 pb-1 text-center">
+                    <button
+                      onClick={loadMorePersonTxs}
+                      disabled={txLoadingMore}
+                      className="text-xs font-bold text-primary bg-primary/10 border border-primary/20 px-4 py-2 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {txLoadingMore ? "جاري التحميل..." : "عرض معاملات أقدم (+20)"}
+                    </button>
+                  </div>
                 )}
-              </div>
+              </>
             )}
 
             {/* ── TAB: Init balance ────────────────────────────── */}
@@ -5866,6 +6144,13 @@ export interface ClientFinancePerson {
   phone?: string;
   notes?: string;
   balance?: number;
+  installment?: { amount: number; dueDay: number; startDate: string };
+  installmentStatus?: {
+    state: "ok" | "overdue" | "settled";
+    overdueAmount: number;
+    monthsBehind: number;
+    nextDue: string | null;
+  };
   createdAt?: string;
 }
 
@@ -5910,6 +6195,7 @@ export interface ClientTransaction {
   quantity?: number;
   unitCost?: number;
   refundAmount?: number; // Actual cash refunded in sale_return transactions
+  paidAmount?: number;
   categoryId?: string | { _id: string; name: string };
   relatedTransactionId?: string;
   notes?: string;
@@ -5983,11 +6269,22 @@ export interface ICategory {
 // A financial contact — holds a debt balance computed from transactions
 // ─────────────────────────────────────────────
 
+/** Recurring installment plan attached to a FinancePerson */
+export interface IInstallmentPlan {
+  /** Fixed installment amount (e.g. 1430 EGP) */
+  amount: number;
+  /** Day-of-month the installment is due (1–31; clamped to last day of month) */
+  dueDay: number;
+  /** Start date — first due date is the first dueDay on or after this date */
+  startDate: Date;
+}
+
 export interface IFinancePerson {
   _id: Types.ObjectId;
   name: string;
   phone?: string;
   notes?: string;
+  installment?: IInstallmentPlan;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -6086,486 +6383,6 @@ export interface ITransaction {
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
-}
-</file>
-
-<file path="app/api/finance/transactions/[id]/route.ts">
-// app/api/finance/transactions/[id]/route.ts
-// GET    → single transaction with populated references
-// PATCH  → edit safe fields only (notes, categoryId); structural fields are immutable
-// DELETE → delete a transaction; temporal integrity is validated before deletion
-//
-// Immutability rule:
-//   Financial fields (amount, quantity, date, productId, personId, walletId,
-//   relatedTransactionId, unitCost, refundAmount, type) cannot be changed on an
-//   existing transaction. Delete and re-create instead.
-//   Only notes and categoryId may be updated via PATCH.
-
-import { NextRequest, NextResponse } from "next/server";
-import { Types } from "mongoose";
-import { connectDB, withTransactionSafe } from "@/lib/mongodb";
-import { Transaction } from "@/features/finance/models";
-import {
-  checkProductTemporalIntegrity,
-  checkWalletTemporalIntegrity,
-  checkTransactionDependencies,
-  // syncWalletCachedBalance,
-} from "@/features/finance/services/finance-calculator";
-import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
-
-type RouteContext = { params: Promise<{ id: string }> };
-
-
-// ─────────────────────────────────────────────
-// GET /api/finance/transactions/[id]
-// ─────────────────────────────────────────────
-export async function GET(req: NextRequest, { params }: RouteContext) {
-  try {
-    requireAdmin(req);
-    await connectDB();
-    const { id } = await params;
-
-    if (!Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
-    }
-
-    const transaction = await Transaction.findById(id)
-      .populate("walletId", "name type")
-      .populate("toWalletId", "name type")
-      .populate("personId", "name phone")
-      .populate("productId", "name purchasePrice")
-      .populate("categoryId", "name")
-      .lean();
-
-    if (!transaction) {
-      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
-    }
-
-    return NextResponse.json(transaction);
-  } catch (err) {
-    console.error("GET /api/finance/transactions/[id] error:", err);
-    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
-    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
-
-// ─────────────────────────────────────────────
-// PUT /api/finance/transactions/[id]
-// Atomic update of a transaction without deleting and re-creating.
-// Preserves temporal integrity for products and wallets without
-// causing false negative-inventory errors when an asset has already been sold.
-// ─────────────────────────────────────────────
-export async function PUT(req: NextRequest, { params }: RouteContext) {
-  try {
-    requireAdmin(req);
-    await connectDB();
-    const { id } = await params;
-
-    if (!Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
-    }
-
-    const existing = await Transaction.findById(id);
-    if (!existing) {
-      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
-    }
-
-    const body = await req.json();
-    const {
-      type = existing.type,
-      amount,
-      paidAmount: rawPaidAmount,
-      productId,
-      quantity,
-      walletId,
-      personId,
-      toWalletId,
-      categoryId,
-      notes,
-      date,
-    } = body;
-
-    if (!amount || Number(amount) <= 0) {
-      return NextResponse.json({ error: "المبلغ يجب أن يكون أكبر من الصفر." }, { status: 400 });
-    }
-
-    const numAmount = Number(amount);
-    const txDate = date ? new Date(date) : new Date(existing.date);
-
-    // ── Purchase Type Handling ──
-    if (type === "purchase") {
-      const prodId = productId || existing.productId?.toString();
-      const numQty = quantity !== undefined ? Number(quantity) : (existing.quantity || 1);
-
-      if (!prodId) {
-        return NextResponse.json({ error: "الشراء يحتاج إلى تحديد المنتج." }, { status: 400 });
-      }
-      if (numQty <= 0) {
-        return NextResponse.json({ error: "الشراء يحتاج إلى كمية موجبة." }, { status: 400 });
-      }
-
-      // If quantity or product changed, check temporal integrity.
-      // If product and quantity are unchanged (e.g. ONLY price / supplier debt edited),
-      // inventory stock is NOT affected, so skip product temporal check!
-      const prodUnchanged =
-        existing.productId?.toString() === prodId &&
-        Math.abs((existing.quantity || 0) - numQty) < 1e-6;
-
-      if (!prodUnchanged) {
-        const prodErr = await checkProductTemporalIntegrity(prodId, {
-          exclude: existing._id,
-          inject: {
-            type: "purchase",
-            date: txDate,
-            amount: numAmount,
-            quantity: numQty,
-          },
-        });
-        if (prodErr) {
-          return NextResponse.json({ error: prodErr }, { status: 422 });
-        }
-      }
-
-      // Check payment & supplier debt
-      const targetPersonId = personId || existing.personId?.toString();
-      const purchasePaidNum = rawPaidAmount !== undefined
-        ? Number(rawPaidAmount)
-        : (walletId ? numAmount : 0);
-      const isPurchaseWithPerson = Boolean(targetPersonId && Types.ObjectId.isValid(targetPersonId));
-      const purchaseUnpaid = isPurchaseWithPerson
-        ? Math.max(0, numAmount - purchasePaidNum)
-        : 0;
-
-      // Wallet temporal check if wallet is used
-      const targetWalletId = purchasePaidNum > 0 ? (walletId || existing.walletId?.toString()) : null;
-      if (purchasePaidNum > 0 && !targetWalletId) {
-        return NextResponse.json({ error: "يرجى اختيار المحفظة للدفع." }, { status: 400 });
-      }
-
-      if (targetWalletId) {
-        const walletErr = await checkWalletTemporalIntegrity(targetWalletId, {
-          exclude: existing._id,
-          inject: {
-            type: "purchase",
-            date: txDate,
-            amount: purchasePaidNum,
-            walletId: new Types.ObjectId(targetWalletId),
-          },
-        });
-        if (walletErr) {
-          return NextResponse.json({ error: walletErr }, { status: 422 });
-        }
-      }
-
-      // Update existing transaction
-      existing.type = "purchase";
-      // If partial payment (purchasePaidNum > 0 and purchaseUnpaid > 0),
-      // the wallet outflow is ONLY the cash paid (purchasePaidNum).
-      // The credit portion (purchaseUnpaid) is debt to the supplier and MUST NOT be debited from the wallet.
-      // If full credit (purchasePaidNum === 0), no cash is paid, so no wallet is touched.
-      // If full cash (purchaseUnpaid === 0), the full amount is paid from wallet.
-      existing.amount = numAmount;
-      if (isPurchaseWithPerson && purchaseUnpaid > 0) existing.paidAmount = purchasePaidNum;
-      else existing.set("paidAmount", undefined);
-      existing.date = txDate;
-      existing.notes = notes?.trim() || undefined;
-      existing.productId = new Types.ObjectId(prodId);
-      existing.quantity = Math.round(numQty * 1000) / 1000;
-      existing.unitCost = Math.round((numAmount / numQty) * 100) / 100;
-      if (categoryId && Types.ObjectId.isValid(categoryId)) {
-        existing.categoryId = new Types.ObjectId(categoryId);
-      } else {
-        existing.set("categoryId", undefined);
-      }
-      if (targetPersonId) {
-        existing.personId = new Types.ObjectId(targetPersonId);
-      } else {
-        existing.set("personId", undefined);
-      }
-      if (isPurchaseWithPerson && purchasePaidNum === 0) {
-        // Full credit purchase — no wallet outflow
-        existing.set("walletId", undefined);
-      } else if (targetWalletId && purchasePaidNum > 0) {
-        existing.walletId = new Types.ObjectId(targetWalletId);
-      } else {
-        existing.set("walletId", undefined);
-      }
-      await existing.save();
-
-      // Manage linked borrowing transaction for supplier debt
-      const linkedBorrowing = await Transaction.findOne({
-        relatedTransactionId: existing._id,
-        type: "borrowing",
-      });
-
-      if (isPurchaseWithPerson && purchaseUnpaid > 0) {
-        if (linkedBorrowing) {
-          linkedBorrowing.amount = purchaseUnpaid;
-          linkedBorrowing.personId = new Types.ObjectId(targetPersonId);
-          linkedBorrowing.date = txDate;
-          linkedBorrowing.notes = `دين شراء (تعديل) - ${notes ? notes.trim() : "شراء آجل"}`;
-          linkedBorrowing.set("walletId", undefined); // debt to supplier does NOT touch wallet
-          await linkedBorrowing.save();
-        } else {
-          await Transaction.create({
-            type: "borrowing",
-            amount: purchaseUnpaid,
-            personId: new Types.ObjectId(targetPersonId),
-            relatedTransactionId: existing._id,
-            date: txDate,
-            notes: `دين شراء (تعديل) - ${notes ? notes.trim() : "شراء آجل"}`,
-          });
-        }
-      } else if (linkedBorrowing) {
-        // If no longer unpaid, delete the linked borrowing
-        await Transaction.deleteOne({ _id: linkedBorrowing._id });
-      }
-
-      const updated = await Transaction.findById(existing._id)
-        .populate("walletId", "name type")
-        .populate("toWalletId", "name type")
-        .populate("personId", "name phone")
-        .populate("productId", "name purchasePrice")
-        .populate("categoryId", "name")
-        .lean();
-
-      return NextResponse.json(updated);
-    }
-
-    // ── Generic fallback for other transaction types ──
-    if (existing.productId) {
-      const prodErr = await checkProductTemporalIntegrity(existing.productId, {
-        exclude: existing._id,
-        inject: {
-          type,
-          date: txDate,
-          amount: numAmount,
-          quantity: quantity ? Number(quantity) : existing.quantity,
-        },
-      });
-      if (prodErr) return NextResponse.json({ error: prodErr }, { status: 422 });
-    }
-
-    const effWalletId = walletId || existing.walletId?.toString();
-    if (effWalletId) {
-      const walletErr = await checkWalletTemporalIntegrity(effWalletId, {
-        exclude: existing._id,
-        inject: {
-          type,
-          date: txDate,
-          amount: numAmount,
-          walletId: new Types.ObjectId(effWalletId),
-          toWalletId: toWalletId ? new Types.ObjectId(toWalletId) : undefined,
-        },
-      });
-      if (walletErr) return NextResponse.json({ error: walletErr }, { status: 422 });
-    }
-
-    existing.amount = numAmount;
-    existing.type = type;
-    existing.date = txDate;
-    existing.notes = notes?.trim() || undefined;
-    if (walletId) existing.walletId = new Types.ObjectId(walletId);
-    if (toWalletId) existing.toWalletId = new Types.ObjectId(toWalletId);
-    if (personId) existing.personId = new Types.ObjectId(personId);
-    if (productId) existing.productId = new Types.ObjectId(productId);
-    if (quantity !== undefined) existing.quantity = Number(quantity);
-    if (categoryId) existing.categoryId = new Types.ObjectId(categoryId);
-
-    await existing.save();
-
-    const updated = await Transaction.findById(existing._id)
-      .populate("walletId", "name type")
-      .populate("toWalletId", "name type")
-      .populate("personId", "name phone")
-      .populate("productId", "name purchasePrice")
-      .populate("categoryId", "name")
-      .lean();
-
-    return NextResponse.json(updated);
-  } catch (err) {
-    console.error("PUT /api/finance/transactions/[id] error:", err);
-    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
-    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
-
-
-// Editable fields: date, amount, notes, categoryId, walletId, quantity
-// Type, productId, personId, and toWalletId are intentionally immutable
-// (changing them would alter the semantic meaning of the transaction).
-//
-// Temporal integrity is validated by:
-//   1. Excluding the old transaction from the timeline.
-//   2. Injecting the new (edited) version.
-//   3. Replaying chronologically — reject if quantity or balance < 0 anywhere.
-// ─────────────────────────────────────────────
-export async function PATCH(req: NextRequest, { params }: RouteContext) {
-  try {
-    requireAdmin(req);
-    await connectDB();
-    const { id } = await params;
-
-    if (!Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
-    }
-
-    const existing = await Transaction.findById(id);
-    if (!existing) {
-      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
-    }
-
-    // ── Check for dependent transactions ──────────────────────
-    // A transaction with children cannot be deleted or have its structural
-    // fields changed. Only notes and categoryId are editable via PATCH.
-    const dependencies = await checkTransactionDependencies(id);
-    if (dependencies.hasDependent) {
-      return NextResponse.json(
-        {
-          error: `لا يمكن حذف هذه المعاملة لأنها مرتبطة بمعاملات أخرى: ${dependencies.dependentTypes?.join("، ")}. يجب حذف المعاملات المرتبطة أولاً.`,
-        },
-        { status: 422 }
-      );
-    }
-
-    const body = await req.json();
-
-    // ── Apply the edit ────────────────────────────────────────
-    // Only safe, non-structural fields may be edited.
-    // Changing amount, quantity, date, productId, personId, walletId, or
-    // relatedTransactionId would alter the financial timeline and must be
-    // done by deleting and re-creating the transaction instead.
-    const IMMUTABLE_FIELDS = ["amount", "quantity", "productId", "personId", "walletId", "toWalletId", "relatedTransactionId", "date", "unitCost", "refundAmount", "paidAmount", "type"];
-    const attemptedImmutable = IMMUTABLE_FIELDS.filter(
-      (f) => body[f] !== undefined && String(body[f]) !== String((existing as unknown as Record<string, unknown>)[f])
-    );
-    if (attemptedImmutable.length > 0) {
-      return NextResponse.json(
-        { error: `لا يمكن تعديل الحقول التالية في معاملة موجودة: ${attemptedImmutable.join("، ")}. احذف المعاملة وأعد إنشاءها.` },
-        { status: 422 }
-      );
-    }
-
-    const allowedFields: Record<string, unknown> = {};
-    if (body.notes     !== undefined) allowedFields.notes     = body.notes?.trim() || undefined;
-    if (body.categoryId !== undefined) {
-      allowedFields.categoryId = body.categoryId && Types.ObjectId.isValid(body.categoryId)
-        ? new Types.ObjectId(body.categoryId)
-        : null;
-    }
-
-    const updated = await Transaction.findByIdAndUpdate(
-      id,
-      { $set: allowedFields },
-      { new: true, runValidators: true }
-    )
-      .populate("walletId", "name type")
-      .populate("toWalletId", "name type")
-      .populate("personId", "name phone")
-      .populate("productId", "name purchasePrice")
-      .populate("categoryId", "name")
-      .lean();
-
-    return NextResponse.json(updated);
-  } catch (err) {
-    console.error("PATCH /api/finance/transactions/[id] error:", err);
-    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
-    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
-
-// ─────────────────────────────────────────────
-// DELETE /api/finance/transactions/[id]
-//
-// Before deleting, simulates the timeline without this transaction.
-// Rejects if removing it would cause a product quantity or wallet balance
-// to go negative at any historical point.
-// ─────────────────────────────────────────────
-export async function DELETE(req: NextRequest, { params }: RouteContext) {
-  try {
-    requireAdmin(req);
-    await connectDB();
-    const { id } = await params;
-
-    if (!Types.ObjectId.isValid(id)) {
-      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
-    }
-
-    const transaction = await Transaction.findById(id);
-    if (!transaction) {
-      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
-    }
-
-    // ── Check for dependent transactions ──────────────────────
-    const dependencies = await checkTransactionDependencies(id);
-    if (dependencies.hasDependent) {
-      return NextResponse.json(
-        {
-          error: `لا يمكن حذف هذه المعاملة لأنها مرتبطة بمعاملات أخرى: ${dependencies.dependentTypes?.join("، ")}. يجب حذف المعاملات المرتبطة أولاً.`,
-        },
-        { status: 422 }
-      );
-    }
-
-    const excludeId = new Types.ObjectId(id);
-
-    // ── Temporal Check: Product ───────────────────────────────
-    if (transaction.productId) {
-      const productError = await checkProductTemporalIntegrity(transaction.productId, {
-        exclude: excludeId,
-      });
-      if (productError) {
-        return NextResponse.json({ error: productError }, { status: 422 });
-      }
-    }
-
-    // ── Temporal Check: Wallet ────────────────────────────────
-    if (transaction.walletId) {
-      const walletError = await checkWalletTemporalIntegrity(transaction.walletId, {
-        exclude: excludeId,
-      });
-      if (walletError) {
-        return NextResponse.json({ error: walletError }, { status: 422 });
-      }
-    }
-    if (transaction.toWalletId) {
-      const toWalletError = await checkWalletTemporalIntegrity(transaction.toWalletId, {
-        exclude: excludeId,
-      });
-      if (toWalletError) {
-        return NextResponse.json({ error: toWalletError }, { status: 422 });
-      }
-    }
-
-    // ── Atomic delete + wallet cache sync ─────────────────────
-    const walletsToSync = new Set<string>();
-    if (transaction.walletId) walletsToSync.add(transaction.walletId.toString());
-    if (transaction.toWalletId) walletsToSync.add(transaction.toWalletId.toString());
-
-    await Transaction.deleteOne({ _id: id });
-    // await withTransactionSafe(async (session) => {
-    //   const sessionOpt = session ? { session } : {};
-    //   await Transaction.deleteOne({ _id: id }, sessionOpt);
-
-    //   for (const wid of walletsToSync) {
-    //     await syncWalletCachedBalance(wid, { session });
-    //   }
-    // });
-
-    return NextResponse.json({ message: "تم حذف المعاملة بنجاح وعكس تأثيرها التلقائي." });
-  } catch (err) {
-    console.error("DELETE /api/finance/transactions/[id] error:", err);
-    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
-    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
 }
 </file>
 
@@ -7655,6 +7472,591 @@ const TYPE_NAMES_AR: Record<string, string> = {
   collection: "تحصيل",
   repayment: "سداد",
 };
+
+// ─────────────────────────────────────────────
+// Installment Plan Status
+// ─────────────────────────────────────────────
+
+/**
+ * Given a month (y/m, 0-indexed) and a desired day, return the actual Date,
+ * clamping to the last day of that month (e.g. dueDay=31 in Feb → Feb 28/29).
+ */
+function dueDateFor(y: number, m: number, dueDay: number): Date {
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  return new Date(y, m, Math.min(dueDay, lastDay));
+}
+
+/**
+ * Pure function — no DB access. Given:
+ *   plan                — { amount, dueDay, startDate }
+ *   collectedSinceStart — sum of all collection transactions on or after startDate
+ *   balance             — current outstanding balance (positive = person owes you)
+ *   now                 — reference date (defaults to today)
+ *
+ * Returns:
+ *   state         — "settled" | "overdue" | "ok"
+ *   overdueAmount — how much is past-due right now (0 when ok/settled)
+ *   monthsBehind  — ceil(overdueAmount / plan.amount)
+ *   nextDue       — ISO string of the next upcoming due date (null when settled)
+ */
+export function computeInstallmentStatus(
+  plan: { amount: number; dueDay: number; startDate: Date | string },
+  collectedSinceStart: number,
+  balance: number,
+  now = new Date()
+): {
+  state: "ok" | "overdue" | "settled";
+  overdueAmount: number;
+  monthsBehind: number;
+  nextDue: string | null;
+} {
+  // Debt fully paid — no installment tracking needed
+  if (balance <= 0) {
+    return { state: "settled", overdueAmount: 0, monthsBehind: 0, nextDue: null };
+  }
+
+  const start = new Date(plan.startDate);
+  start.setHours(0, 0, 0, 0);
+
+  // Find the first installment due date (on or after startDate)
+  let y = start.getFullYear();
+  let m = start.getMonth();
+  let due = dueDateFor(y, m, plan.dueDay);
+  if (due < start) {
+    m++;
+    if (m > 11) { m = 0; y++; }
+    due = dueDateFor(y, m, plan.dueDay);
+  }
+
+  // Count how many due dates have passed (inclusive of today)
+  let count = 0;
+  while (due <= now) {
+    count++;
+    m++;
+    if (m > 11) { m = 0; y++; }
+    due = dueDateFor(y, m, plan.dueDay);
+  }
+
+  // Shortfall = what was due so far − what was collected, capped at outstanding balance
+  const shortfall = Math.max(
+    0,
+    Math.min(count * plan.amount - collectedSinceStart, balance)
+  );
+
+  return {
+    state:         shortfall > 0 ? "overdue" : "ok",
+    overdueAmount: shortfall,
+    monthsBehind:  shortfall > 0 ? Math.ceil(shortfall / plan.amount) : 0,
+    nextDue:       due.toISOString(),
+  };
+}
+
+/**
+ * DB-backed version — queries the sum of collection transactions since plan.startDate,
+ * then delegates to computeInstallmentStatus.
+ */
+export async function getInstallmentStatus(
+  personId: Types.ObjectId,
+  plan: { amount: number; dueDay: number; startDate: Date | string },
+  balance: number
+) {
+  const agg = await Transaction.aggregate([
+    {
+      $match: {
+        personId,
+        type: "collection",
+        date: { $gte: new Date(plan.startDate) },
+      },
+    },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ]);
+  const collectedSinceStart = agg[0]?.total ?? 0;
+  return computeInstallmentStatus(plan, collectedSinceStart, balance);
+}
+</file>
+
+<file path="app/api/finance/transactions/[id]/route.ts">
+// app/api/finance/transactions/[id]/route.ts
+// GET    → single transaction with populated references
+// PATCH  → edit safe fields only (notes, categoryId); structural fields are immutable
+// DELETE → delete a transaction; temporal integrity is validated before deletion
+//
+// Immutability rule:
+//   Financial fields (amount, quantity, date, productId, personId, walletId,
+//   relatedTransactionId, unitCost, refundAmount, type) cannot be changed on an
+//   existing transaction. Delete and re-create instead.
+//   Only notes and categoryId may be updated via PATCH.
+
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB, withTransactionSafe } from "@/lib/mongodb";
+import { Transaction } from "@/features/finance/models";
+import {
+  checkProductTemporalIntegrity,
+  checkWalletTemporalIntegrity,
+  checkTransactionDependencies,
+  // syncWalletCachedBalance,
+} from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+
+type RouteContext = { params: Promise<{ id: string }> };
+
+
+// ─────────────────────────────────────────────
+// GET /api/finance/transactions/[id]
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest, { params }: RouteContext) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+    const { id } = await params;
+
+    if (!Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
+    }
+
+    const transaction = await Transaction.findById(id)
+      .populate("walletId", "name type")
+      .populate("toWalletId", "name type")
+      .populate("personId", "name phone")
+      .populate("productId", "name purchasePrice")
+      .populate("categoryId", "name")
+      .lean();
+
+    if (!transaction) {
+      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
+    }
+
+    return NextResponse.json(transaction);
+  } catch (err) {
+    console.error("GET /api/finance/transactions/[id] error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+// ─────────────────────────────────────────────
+// PUT /api/finance/transactions/[id]
+// Atomic update of a transaction without deleting and re-creating.
+// Preserves temporal integrity for products and wallets without
+// causing false negative-inventory errors when an asset has already been sold.
+// ─────────────────────────────────────────────
+export async function PUT(req: NextRequest, { params }: RouteContext) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+    const { id } = await params;
+
+    if (!Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
+    }
+
+    const existing = await Transaction.findById(id);
+    if (!existing) {
+      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
+    }
+
+    const body = await req.json();
+    const {
+      type = existing.type,
+      amount,
+      paidAmount: rawPaidAmount,
+      productId,
+      quantity,
+      walletId,
+      personId,
+      toWalletId,
+      categoryId,
+      notes,
+      date,
+    } = body;
+
+    if (!amount || Number(amount) <= 0) {
+      return NextResponse.json({ error: "المبلغ يجب أن يكون أكبر من الصفر." }, { status: 400 });
+    }
+
+    const numAmount = Number(amount);
+    const txDate = date ? new Date(date) : new Date(existing.date);
+
+    // ── Purchase Type Handling ──
+    if (type === "purchase") {
+      const prodId = productId || existing.productId?.toString();
+      const numQty = quantity !== undefined ? Number(quantity) : (existing.quantity || 1);
+
+      if (!prodId) {
+        return NextResponse.json({ error: "الشراء يحتاج إلى تحديد المنتج." }, { status: 400 });
+      }
+      if (numQty <= 0) {
+        return NextResponse.json({ error: "الشراء يحتاج إلى كمية موجبة." }, { status: 400 });
+      }
+
+      // If quantity or product changed, check temporal integrity.
+      // If product and quantity are unchanged (e.g. ONLY price / supplier debt edited),
+      // inventory stock is NOT affected, so skip product temporal check!
+      const prodUnchanged =
+        existing.productId?.toString() === prodId &&
+        Math.abs((existing.quantity || 0) - numQty) < 1e-6;
+
+      if (!prodUnchanged) {
+        const prodErr = await checkProductTemporalIntegrity(prodId, {
+          exclude: existing._id,
+          inject: {
+            type: "purchase",
+            date: txDate,
+            amount: numAmount,
+            quantity: numQty,
+          },
+        });
+        if (prodErr) {
+          return NextResponse.json({ error: prodErr }, { status: 422 });
+        }
+      }
+
+      // Check payment & supplier debt
+      const targetPersonId = personId || existing.personId?.toString();
+      const purchasePaidNum = rawPaidAmount !== undefined
+        ? Number(rawPaidAmount)
+        : (walletId ? numAmount : 0);
+      const isPurchaseWithPerson = Boolean(targetPersonId && Types.ObjectId.isValid(targetPersonId));
+      const purchaseUnpaid = isPurchaseWithPerson
+        ? Math.max(0, numAmount - purchasePaidNum)
+        : 0;
+
+      // Wallet temporal check if wallet is used
+      const targetWalletId = purchasePaidNum > 0 ? (walletId || existing.walletId?.toString()) : null;
+      if (purchasePaidNum > 0 && !targetWalletId) {
+        return NextResponse.json({ error: "يرجى اختيار المحفظة للدفع." }, { status: 400 });
+      }
+      
+      if (purchasePaidNum < 0 || purchasePaidNum > numAmount) {
+        return NextResponse.json({ error: "المبلغ المدفوع يجب أن يكون بين 0 وإجمالي الشراء." }, { status: 400 });
+      }
+
+      if (targetWalletId) {
+        const walletErr = await checkWalletTemporalIntegrity(targetWalletId, {
+          exclude: existing._id,
+          inject: {
+            type: "purchase",
+            date: txDate,
+            amount: purchasePaidNum,
+            walletId: new Types.ObjectId(targetWalletId),
+          },
+        });
+        if (walletErr) {
+          return NextResponse.json({ error: walletErr }, { status: 422 });
+        }
+      }
+
+      // Update existing transaction
+      existing.type = "purchase";
+      // If partial payment (purchasePaidNum > 0 and purchaseUnpaid > 0),
+      // the wallet outflow is ONLY the cash paid (purchasePaidNum).
+      // The credit portion (purchaseUnpaid) is debt to the supplier and MUST NOT be debited from the wallet.
+      // If full credit (purchasePaidNum === 0), no cash is paid, so no wallet is touched.
+      // If full cash (purchaseUnpaid === 0), the full amount is paid from wallet.
+      existing.amount = numAmount;
+      if (isPurchaseWithPerson && purchaseUnpaid > 0) existing.paidAmount = purchasePaidNum;
+      else existing.set("paidAmount", undefined);
+      existing.date = txDate;
+      existing.notes = notes?.trim() || undefined;
+      existing.productId = new Types.ObjectId(prodId);
+      existing.quantity = Math.round(numQty * 1000) / 1000;
+      existing.unitCost = Math.round((numAmount / numQty) * 100) / 100;
+      if (categoryId && Types.ObjectId.isValid(categoryId)) {
+        existing.categoryId = new Types.ObjectId(categoryId);
+      } else {
+        existing.set("categoryId", undefined);
+      }
+      if (targetPersonId) {
+        existing.personId = new Types.ObjectId(targetPersonId);
+      } else {
+        existing.set("personId", undefined);
+      }
+      if (isPurchaseWithPerson && purchasePaidNum === 0) {
+        // Full credit purchase — no wallet outflow
+        existing.set("walletId", undefined);
+      } else if (targetWalletId && purchasePaidNum > 0) {
+        existing.walletId = new Types.ObjectId(targetWalletId);
+      } else {
+        existing.set("walletId", undefined);
+      }
+      await existing.save();
+
+      // Manage linked borrowing transaction for supplier debt
+      const linkedBorrowing = await Transaction.findOne({
+        relatedTransactionId: existing._id,
+        type: "borrowing",
+      });
+
+      if (isPurchaseWithPerson && purchaseUnpaid > 0) {
+        if (linkedBorrowing) {
+          linkedBorrowing.amount = purchaseUnpaid;
+          linkedBorrowing.personId = new Types.ObjectId(targetPersonId);
+          linkedBorrowing.date = txDate;
+          linkedBorrowing.notes = `دين شراء (تعديل) - ${notes ? notes.trim() : "شراء آجل"}`;
+          linkedBorrowing.set("walletId", undefined); // debt to supplier does NOT touch wallet
+          await linkedBorrowing.save();
+        } else {
+          await Transaction.create({
+            type: "borrowing",
+            amount: purchaseUnpaid,
+            personId: new Types.ObjectId(targetPersonId),
+            relatedTransactionId: existing._id,
+            date: txDate,
+            notes: `دين شراء (تعديل) - ${notes ? notes.trim() : "شراء آجل"}`,
+          });
+        }
+      } else if (linkedBorrowing) {
+        // If no longer unpaid, delete the linked borrowing
+        await Transaction.deleteOne({ _id: linkedBorrowing._id });
+      }
+
+      const updated = await Transaction.findById(existing._id)
+        .populate("walletId", "name type")
+        .populate("toWalletId", "name type")
+        .populate("personId", "name phone")
+        .populate("productId", "name purchasePrice")
+        .populate("categoryId", "name")
+        .lean();
+
+      return NextResponse.json(updated);
+    }
+
+    // ── Generic fallback for other transaction types ──
+    if (existing.productId) {
+      const prodErr = await checkProductTemporalIntegrity(existing.productId, {
+        exclude: existing._id,
+        inject: {
+          type,
+          date: txDate,
+          amount: numAmount,
+          quantity: quantity ? Number(quantity) : existing.quantity,
+        },
+      });
+      if (prodErr) return NextResponse.json({ error: prodErr }, { status: 422 });
+    }
+
+    const effWalletId = walletId || existing.walletId?.toString();
+    if (effWalletId) {
+      const walletErr = await checkWalletTemporalIntegrity(effWalletId, {
+        exclude: existing._id,
+        inject: {
+          type,
+          date: txDate,
+          amount: numAmount,
+          walletId: new Types.ObjectId(effWalletId),
+          toWalletId: toWalletId ? new Types.ObjectId(toWalletId) : undefined,
+        },
+      });
+      if (walletErr) return NextResponse.json({ error: walletErr }, { status: 422 });
+    }
+
+    existing.amount = numAmount;
+    existing.type = type;
+    existing.date = txDate;
+    existing.notes = notes?.trim() || undefined;
+    if (walletId) existing.walletId = new Types.ObjectId(walletId);
+    if (toWalletId) existing.toWalletId = new Types.ObjectId(toWalletId);
+    if (personId) existing.personId = new Types.ObjectId(personId);
+    if (productId) existing.productId = new Types.ObjectId(productId);
+    if (quantity !== undefined) existing.quantity = Number(quantity);
+    if (categoryId) existing.categoryId = new Types.ObjectId(categoryId);
+
+    await existing.save();
+
+    const updated = await Transaction.findById(existing._id)
+      .populate("walletId", "name type")
+      .populate("toWalletId", "name type")
+      .populate("personId", "name phone")
+      .populate("productId", "name purchasePrice")
+      .populate("categoryId", "name")
+      .lean();
+
+    return NextResponse.json(updated);
+  } catch (err) {
+    console.error("PUT /api/finance/transactions/[id] error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+
+// Editable fields: date, amount, notes, categoryId, walletId, quantity
+// Type, productId, personId, and toWalletId are intentionally immutable
+// (changing them would alter the semantic meaning of the transaction).
+//
+// Temporal integrity is validated by:
+//   1. Excluding the old transaction from the timeline.
+//   2. Injecting the new (edited) version.
+//   3. Replaying chronologically — reject if quantity or balance < 0 anywhere.
+// ─────────────────────────────────────────────
+export async function PATCH(req: NextRequest, { params }: RouteContext) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+    const { id } = await params;
+
+    if (!Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
+    }
+
+    const existing = await Transaction.findById(id);
+    if (!existing) {
+      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
+    }
+
+    // ── Check for dependent transactions ──────────────────────
+    // A transaction with children cannot be deleted or have its structural
+    // fields changed. Only notes and categoryId are editable via PATCH.
+    const dependencies = await checkTransactionDependencies(id);
+    if (dependencies.hasDependent) {
+      return NextResponse.json(
+        {
+          error: `لا يمكن حذف هذه المعاملة لأنها مرتبطة بمعاملات أخرى: ${dependencies.dependentTypes?.join("، ")}. يجب حذف المعاملات المرتبطة أولاً.`,
+        },
+        { status: 422 }
+      );
+    }
+
+    const body = await req.json();
+
+    // ── Apply the edit ────────────────────────────────────────
+    // Only safe, non-structural fields may be edited.
+    // Changing amount, quantity, date, productId, personId, walletId, or
+    // relatedTransactionId would alter the financial timeline and must be
+    // done by deleting and re-creating the transaction instead.
+    const IMMUTABLE_FIELDS = ["amount", "quantity", "productId", "personId", "walletId", "toWalletId", "relatedTransactionId", "date", "unitCost", "refundAmount", "paidAmount", "type"];
+    const attemptedImmutable = IMMUTABLE_FIELDS.filter(
+      (f) => body[f] !== undefined && String(body[f]) !== String((existing as unknown as Record<string, unknown>)[f])
+    );
+    if (attemptedImmutable.length > 0) {
+      return NextResponse.json(
+        { error: `لا يمكن تعديل الحقول التالية في معاملة موجودة: ${attemptedImmutable.join("، ")}. احذف المعاملة وأعد إنشاءها.` },
+        { status: 422 }
+      );
+    }
+
+    const allowedFields: Record<string, unknown> = {};
+    if (body.notes !== undefined) allowedFields.notes = body.notes?.trim() || undefined;
+    if (body.categoryId !== undefined) {
+      allowedFields.categoryId = body.categoryId && Types.ObjectId.isValid(body.categoryId)
+        ? new Types.ObjectId(body.categoryId)
+        : null;
+    }
+
+    const updated = await Transaction.findByIdAndUpdate(
+      id,
+      { $set: allowedFields },
+      { new: true, runValidators: true }
+    )
+      .populate("walletId", "name type")
+      .populate("toWalletId", "name type")
+      .populate("personId", "name phone")
+      .populate("productId", "name purchasePrice")
+      .populate("categoryId", "name")
+      .lean();
+
+    return NextResponse.json(updated);
+  } catch (err) {
+    console.error("PATCH /api/finance/transactions/[id] error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+// ─────────────────────────────────────────────
+// DELETE /api/finance/transactions/[id]
+//
+// Before deleting, simulates the timeline without this transaction.
+// Rejects if removing it would cause a product quantity or wallet balance
+// to go negative at any historical point.
+// ─────────────────────────────────────────────
+export async function DELETE(req: NextRequest, { params }: RouteContext) {
+  try {
+    requireAdmin(req);
+    await connectDB();
+    const { id } = await params;
+
+    if (!Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
+    }
+
+    const transaction = await Transaction.findById(id);
+    if (!transaction) {
+      return NextResponse.json({ error: "المعاملة غير موجودة." }, { status: 404 });
+    }
+
+    // ── Check for dependent transactions ──────────────────────
+    const dependencies = await checkTransactionDependencies(id);
+    if (dependencies.hasDependent) {
+      return NextResponse.json(
+        {
+          error: `لا يمكن حذف هذه المعاملة لأنها مرتبطة بمعاملات أخرى: ${dependencies.dependentTypes?.join("، ")}. يجب حذف المعاملات المرتبطة أولاً.`,
+        },
+        { status: 422 }
+      );
+    }
+
+    const excludeId = new Types.ObjectId(id);
+
+    // ── Temporal Check: Product ───────────────────────────────
+    if (transaction.productId) {
+      const productError = await checkProductTemporalIntegrity(transaction.productId, {
+        exclude: excludeId,
+      });
+      if (productError) {
+        return NextResponse.json({ error: productError }, { status: 422 });
+      }
+    }
+
+    // ── Temporal Check: Wallet ────────────────────────────────
+    if (transaction.walletId) {
+      const walletError = await checkWalletTemporalIntegrity(transaction.walletId, {
+        exclude: excludeId,
+      });
+      if (walletError) {
+        return NextResponse.json({ error: walletError }, { status: 422 });
+      }
+    }
+    if (transaction.toWalletId) {
+      const toWalletError = await checkWalletTemporalIntegrity(transaction.toWalletId, {
+        exclude: excludeId,
+      });
+      if (toWalletError) {
+        return NextResponse.json({ error: toWalletError }, { status: 422 });
+      }
+    }
+
+    // ── Atomic delete + wallet cache sync ─────────────────────
+    const walletsToSync = new Set<string>();
+    if (transaction.walletId) walletsToSync.add(transaction.walletId.toString());
+    if (transaction.toWalletId) walletsToSync.add(transaction.toWalletId.toString());
+
+    await Transaction.deleteOne({ _id: id });
+    // await withTransactionSafe(async (session) => {
+    //   const sessionOpt = session ? { session } : {};
+    //   await Transaction.deleteOne({ _id: id }, sessionOpt);
+
+    //   for (const wid of walletsToSync) {
+    //     await syncWalletCachedBalance(wid, { session });
+    //   }
+    // });
+
+    return NextResponse.json({ message: "تم حذف المعاملة بنجاح وعكس تأثيرها التلقائي." });
+  } catch (err) {
+    console.error("DELETE /api/finance/transactions/[id] error:", err);
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 401 });
+    if (err instanceof ForbiddenError) return NextResponse.json({ error: err.message }, { status: 403 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
 </file>
 
 <file path="app/api/finance/transactions/route.ts">
@@ -8216,7 +8618,8 @@ export async function GET(req: NextRequest) {
 
     const limit = Math.min(parseInt(searchParams.get("limit") ?? "50"), 200);
     const page = Math.max(parseInt(searchParams.get("page") ?? "1"), 1);
-    const skip = (page - 1) * limit;
+    const rawSkip = searchParams.get("skip");
+    const skip = rawSkip !== null ? Math.max(0, parseInt(rawSkip)) : (page - 1) * limit;
 
     const [transactions, total] = await Promise.all([
       Transaction.find(filter)
@@ -8436,16 +8839,20 @@ export default function NewTransactionModal({
           : (editTransaction.categoryId || "");
         setCategoryId(catId);
 
-        // Infer purchase payment mode from existing data
-        // The original transaction stores paidAmount implicitly:
-        // - credit (paidAmount=0): no walletId on purchase
-        // - partial: walletId present + personId present + paidAmount < amount
-        // We use a heuristic: if type=purchase and personId present
-        // We can't recover paidAmount from ClientTransaction directly,
-        // so we default to "full" and let user adjust
+        // Retrieve the payment mode from the stored payAmount (amount = total cost)
         if (editTransaction.type === "purchase" && pId) {
-          setPurchasePaymentMode("full");
-          setPaidAmount("");
+          const paid = editTransaction.paidAmount;
+          if (paid === 0 || (paid === undefined && !wId)) {
+            // Fully deferred (or a legacy purchase without a portfolio, accompanied by a supplier)
+            setPurchasePaymentMode("credit");
+            setPaidAmount("");
+          } else if (paid !== undefined && paid > 0 && paid < editTransaction.amount) {
+            setPurchasePaymentMode("partial");
+            setPaidAmount(String(paid));
+          } else {
+            setPurchasePaymentMode("full");
+            setPaidAmount("");
+          }
         } else {
           setPurchasePaymentMode("full");
           setPaidAmount("");
@@ -8723,11 +9130,10 @@ export default function NewTransactionModal({
                       setType(t);
                       setError(null);
                     }}
-                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold transition-all border ${
-                      isActive
-                        ? `${conf.bgColor} ${conf.textColor} border-current shadow-xs scale-102`
-                        : "bg-bg border-border text-text-muted hover:border-text-muted/40"
-                    }`}
+                    className={`py-2 px-1 text-center rounded-xl text-xs font-bold transition-all border ${isActive
+                      ? `${conf.bgColor} ${conf.textColor} border-current shadow-xs scale-102`
+                      : "bg-bg border-border text-text-muted hover:border-text-muted/40"
+                      }`}
                   >
                     <div className="text-sm mb-0.5">{conf.icon}</div>
                     <span className="block truncate">{conf.label}</span>
@@ -8778,10 +9184,10 @@ export default function NewTransactionModal({
                 {type === "transfer"
                   ? "من محفظة (المصدر) *"
                   : type === "deposit" || type === "income" || type === "borrowing" || type === "collection" || type === "sale"
-                  ? "إيداع في محفظة *"
-                  : type === "purchase" && personId && purchasePaymentMode === "partial"
-                  ? "محفظة الدفع الجزئي *"
-                  : "سحب من محفظة *"}
+                    ? "إيداع في محفظة *"
+                    : type === "purchase" && personId && purchasePaymentMode === "partial"
+                      ? "محفظة الدفع الجزئي *"
+                      : "سحب من محفظة *"}
               </label>
               <select
                 value={walletId}
@@ -8865,31 +9271,31 @@ export default function NewTransactionModal({
             type === "collection" ||
             type === "credit_sale" ||
             type === "purchase") && (
-            <div>
-              <label className="block text-xs font-bold text-text-muted mb-1">
-                {type === "credit_sale" ? "العميل المشتري (المدين) *" :
-                 type === "purchase" ? "المورد / البائع (اختياري)" :
-                 "الشخص المعني *"}
-              </label>
-              <select
-                value={personId}
-                onChange={(e) => {
-                  setPersonId(e.target.value);
-                  if (!e.target.value && type === "purchase") {
-                    setPurchasePaymentMode("full");
-                  }
-                }}
-                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
-              >
-                <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : "اختر الشخص..."}</option>
-                {persons.map((p) => (
-                  <option key={p._id} value={p._id}>
-                    {p.name} {p.phone ? `(${p.phone})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+              <div>
+                <label className="block text-xs font-bold text-text-muted mb-1">
+                  {type === "credit_sale" ? "العميل المشتري (المدين) *" :
+                    type === "purchase" ? "المورد / البائع (اختياري)" :
+                      "الشخص المعني *"}
+                </label>
+                <select
+                  value={personId}
+                  onChange={(e) => {
+                    setPersonId(e.target.value);
+                    if (!e.target.value && type === "purchase") {
+                      setPurchasePaymentMode("full");
+                    }
+                  }}
+                  className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
+                >
+                  <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : "اختر الشخص..."}</option>
+                  {persons.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} {p.phone ? `(${p.phone})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
           {/* Purchase Payment Mode (only when purchase + person selected) */}
           {type === "purchase" && personId && (
@@ -8899,11 +9305,10 @@ export default function NewTransactionModal({
                 <button
                   type="button"
                   onClick={() => setPurchasePaymentMode("full")}
-                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
-                    purchasePaymentMode === "full"
-                      ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                      : "border-border bg-bg text-text-muted"
-                  }`}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${purchasePaymentMode === "full"
+                    ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
                 >
                   <span className="block text-sm mb-0.5">💰</span>
                   دفع كامل
@@ -8911,11 +9316,10 @@ export default function NewTransactionModal({
                 <button
                   type="button"
                   onClick={() => setPurchasePaymentMode("partial")}
-                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
-                    purchasePaymentMode === "partial"
-                      ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                      : "border-border bg-bg text-text-muted"
-                  }`}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${purchasePaymentMode === "partial"
+                    ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
                 >
                   <span className="block text-sm mb-0.5">💳</span>
                   دفع جزئي
@@ -8923,11 +9327,10 @@ export default function NewTransactionModal({
                 <button
                   type="button"
                   onClick={() => setPurchasePaymentMode("credit")}
-                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${
-                    purchasePaymentMode === "credit"
-                      ? "border-rose-500 bg-rose-500/10 text-rose-500"
-                      : "border-border bg-bg text-text-muted"
-                  }`}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${purchasePaymentMode === "credit"
+                    ? "border-rose-500 bg-rose-500/10 text-rose-500"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
                 >
                   <span className="block text-sm mb-0.5">📋</span>
                   آجل بالكامل
@@ -9198,11 +9601,10 @@ export default function NewTransactionModal({
                             setCategoryId("");
                             setIsCategoryOpen(false);
                           }}
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${
-                            !categoryId
-                              ? "bg-text/10 text-text font-black"
-                              : "text-text-muted hover:text-text hover:bg-border/40"
-                          }`}
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${!categoryId
+                            ? "bg-text/10 text-text font-black"
+                            : "text-text-muted hover:text-text hover:bg-border/40"
+                            }`}
                         >
                           بدون تصنيف {!categoryId && "✓"}
                         </button>
@@ -9249,11 +9651,10 @@ export default function NewTransactionModal({
                                     setIsCategoryOpen(false);
                                     setCategorySearch("");
                                   }}
-                                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-right ${
-                                    isSelected
-                                      ? "bg-primary text-white shadow-xs"
-                                      : "bg-surface hover:bg-primary/10 text-text hover:text-primary"
-                                  }`}
+                                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-right ${isSelected
+                                    ? "bg-primary text-white shadow-xs"
+                                    : "bg-surface hover:bg-primary/10 text-text hover:text-primary"
+                                    }`}
                                 >
                                   <span className="flex items-center gap-2 truncate">
                                     <span>🏷️</span>
@@ -9325,11 +9726,10 @@ export default function NewTransactionModal({
               <button
                 type="submit"
                 disabled={loading}
-                className={`flex-1 py-2.5 px-4 font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50 ${
-                  isEditMode
-                    ? "bg-amber-500 text-white"
-                    : "bg-primary text-white"
-                }`}
+                className={`flex-1 py-2.5 px-4 font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50 ${isEditMode
+                  ? "bg-amber-500 text-white"
+                  : "bg-primary text-white"
+                  }`}
               >
                 {loading
                   ? (isEditMode ? "جاري التعديل..." : "جاري الحفظ...")
@@ -9464,6 +9864,7 @@ export default function FinancePage() {
   const {
     summary, wallets, transactions, products, persons, categories,
     loading, refreshing, invalidate,
+    loadMoreTransactions, txHasMore, txLoadingMore,
   } = useFinanceData(authStatus === "authenticated");
 
   // ⚠️ MUST be declared AFTER useFinanceData hook (wallets must be defined)
@@ -9839,6 +10240,18 @@ export default function FinancePage() {
                     })}
                   </div>
                 )}
+                {/* ── Load More button ─────────────────────────── */}
+                {txFilter !== "categories" && txFilter !== "expense" && txHasMore && (
+                  <div className="pt-2 pb-1 text-center">
+                    <button
+                      onClick={loadMoreTransactions}
+                      disabled={txLoadingMore}
+                      className="text-xs font-bold text-primary bg-primary/10 border border-primary/20 px-4 py-2 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {txLoadingMore ? "جاري التحميل..." : "عرض معاملات أقدم (+20)"}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -10079,7 +10492,19 @@ export default function FinancePage() {
                         👤
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                          {p.installmentStatus?.state === "overdue" && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-500 shrink-0">
+                              متأخر {formatMoney(p.installmentStatus.overdueAmount)}
+                            </span>
+                          )}
+                          {p.installmentStatus?.state === "ok" && p.installmentStatus.nextDue && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-border/60 text-text-muted shrink-0">
+                              قسط {new Date(p.installmentStatus.nextDue).toLocaleDateString("ar-EG")}
+                            </span>
+                          )}
+                        </div>
                         {(p.phone || p.notes) && (
                           <div className="flex gap-2 text-[10px] text-text-muted mt-0.5">
                             {p.phone && <span className="truncate">📞 {p.phone}</span>}

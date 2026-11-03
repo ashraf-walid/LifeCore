@@ -7,6 +7,7 @@ import type { ClientTransaction, ClientProduct } from "../client-types";
 
 interface ProductDetail extends ClientProduct {
   transactions: ClientTransaction[];
+  transactionCount?: number;
 }
 
 interface ProductDrawerProps {
@@ -39,6 +40,9 @@ export default function ProductDrawer({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // ── Load more transactions ────────────────────────────
+  const [txLoadingMore, setTxLoadingMore] = useState(false);
+
   // ── Delete single transaction ────────────────────────────
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
@@ -62,6 +66,19 @@ export default function ProductDrawer({
       setFetching(false);
     }
   }, [productId]);
+
+  // Load next page of transactions and append
+  const loadMoreProductTxs = useCallback(async () => {
+    if (!product || txLoadingMore) return;
+    setTxLoadingMore(true);
+    try {
+      const res = await fetch(`/api/finance/products/${product._id}?limit=20&skip=${product.transactions.length}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setProduct((p) => p ? { ...p, transactions: [...p.transactions, ...data.transactions] } : p);
+    } catch { /* silent */ }
+    finally { setTxLoadingMore(false); }
+  }, [product, txLoadingMore]);
 
   useEffect(() => {
     if (productId) {
@@ -458,6 +475,18 @@ export default function ProductDrawer({
                         </div>
                       );
                     })}
+                  </div>
+                )}
+                {/* ── Load More button ──────────────────────── */}
+                {(product.transactionCount ?? 0) > (product.transactions?.length ?? 0) && (
+                  <div className="pt-3 pb-1 text-center">
+                    <button
+                      onClick={loadMoreProductTxs}
+                      disabled={txLoadingMore}
+                      className="text-xs font-bold text-primary bg-primary/10 border border-primary/20 px-4 py-2 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {txLoadingMore ? "جاري التحميل..." : "عرض معاملات أقدم (+20)"}
+                    </button>
                   </div>
                 )}
               </div>

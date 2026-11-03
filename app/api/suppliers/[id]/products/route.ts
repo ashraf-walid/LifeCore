@@ -1,0 +1,77 @@
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { requireAdmin } from "@/lib/auth";
+import { Supplier, SupplierProduct } from "@/features/suppliers/models";
+import { pickProductFields, makeNameKey, handleError } from "@/features/suppliers/utils";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, { params }: Ctx) {
+  try {
+    requireAdmin(req); await connectDB();
+    const { id } = await params;
+    if (!Types.ObjectId.isValid(id))
+      return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
+    if (!(await Supplier.exists({ _id: id })))
+      return NextResponse.json({ error: "المورد غير موجود." }, { status: 404 });
+    const products = await SupplierProduct.find({ supplierId: id }).sort({ name: 1 }).lean();
+    return NextResponse.json(products);
+  } catch (err) { return handleError("GET /api/suppliers/[id]/products error:", err); }
+}
+
+export async function POST(req: NextRequest, { params }: Ctx) {
+  try {
+    requireAdmin(req); await connectDB();
+    const { id } = await params;
+    if (!Types.ObjectId.isValid(id) || !(await Supplier.exists({ _id: id })))
+      return NextResponse.json({ error: "المورد غير موجود." }, { status: 404 });
+
+    const body = await req.json();
+
+    // ── Bulk import: array of products (upsert by name) ─────────────────────
+    if (Array.isArray(body)) {
+      const results: { created: number; updated: number; errors: string[] } = { created: 0, updated: 0, errors: [] };
+      const existingDocs = await SupplierProduct.find({ supplierId: id });
+      const byName = new Map(existingDocs.map((d) => [makeNameKey(d.name), d]));
+
+      for (let i = 0; i < body.length; i++) {
+        const f = pickProductFields(body[i] as Record<string, unknown>);
+        if (!f.name) { results.errors.push(`صف ${i + 1}: اسم المنتج مطلوب`); continue; }
+        if (typeof f.price !== "number" || !(f.price >= 0)) { results.errors.push(`صف ${i + 1}: السعر غير صالح`); continue; }
+
+        const key = makeNameKey(f.name);
+        try {
+          const existing = byName.get(key);
+          if (existing) {
+            // تحديث المكرر: نسجّل تغيّر السعر ثم نطبّق الحقول الجديدة
+            if (existing.price !== f.price) existing.priceHistory.push({ price: f.price, date: new Date() });
+            existing.set(f);
+            await existing.save();
+            results.updated++;
+          } else {
+            const created = await SupplierProduct.create({
+              ...f, name: f.name, price: f.price, supplierId: id,
+              priceHistory: [{ price: f.price, date: new Date() }],
+            });
+            byName.set(key, created);
+            results.created++;
+          }
+        } catch (e) {
+          results.errors.push(`صف ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      return NextResponse.json(results, { status: results.created + results.updated > 0 ? 201 : 400 });
+    }
+
+    // ── Single product ───────────────────────────────────────────────────────
+    const f = pickProductFields(body as Record<string, unknown>);
+    if (!f.name) return NextResponse.json({ error: "اسم المنتج مطلوب." }, { status: 400 });
+    if (typeof f.price !== "number" || !(f.price >= 0)) return NextResponse.json({ error: "السعر غير صالح." }, { status: 400 });
+    const product = await SupplierProduct.create({
+      ...f, name: f.name, price: f.price, supplierId: id,
+      priceHistory: [{ price: f.price, date: new Date() }],
+    });
+    return NextResponse.json(product, { status: 201 });
+  } catch (err) { return handleError("POST /api/suppliers/[id]/products error:", err); }
+}

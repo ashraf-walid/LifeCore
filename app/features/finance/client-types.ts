@@ -33,6 +33,13 @@ export interface ClientFinancePerson {
   phone?: string;
   notes?: string;
   balance?: number;
+  installment?: { amount: number; dueDay: number; startDate: string };
+  installmentStatus?: {
+    state: "ok" | "overdue" | "settled";
+    overdueAmount: number;
+    monthsBehind: number;
+    nextDue: string | null;
+  };
   createdAt?: string;
 }
 

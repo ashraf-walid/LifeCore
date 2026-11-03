@@ -556,7 +556,8 @@ export async function GET(req: NextRequest) {
 
     const limit = Math.min(parseInt(searchParams.get("limit") ?? "50"), 200);
     const page = Math.max(parseInt(searchParams.get("page") ?? "1"), 1);
-    const skip = (page - 1) * limit;
+    const rawSkip = searchParams.get("skip");
+    const skip = rawSkip !== null ? Math.max(0, parseInt(rawSkip)) : (page - 1) * limit;
 
     const [transactions, total] = await Promise.all([
       Transaction.find(filter)

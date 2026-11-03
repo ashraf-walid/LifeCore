@@ -7,7 +7,7 @@ import { connectDB } from "@/lib/mongodb";
 import { FinancePerson } from "@/features/finance/models";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 // Single source of truth for person balances (same function used by /summary)
-import { getPersonBalance } from "@/features/finance/services/finance-calculator";
+import { getPersonBalance, getInstallmentStatus } from "@/features/finance/services/finance-calculator";
 
 // ─────────────────────────────────────────────
 // GET /api/finance/persons
@@ -19,10 +19,13 @@ export async function GET(req: NextRequest) {
     const persons = await FinancePerson.find().sort({ name: 1 }).lean();
 
     const withBalance = await Promise.all(
-      persons.map(async (p) => ({
-        ...p,
-        balance: await getPersonBalance(p._id),
-      }))
+      persons.map(async (p) => {
+        const balance = await getPersonBalance(p._id);
+        const installmentStatus = p.installment
+          ? await getInstallmentStatus(p._id, p.installment, balance)
+          : undefined;
+        return { ...p, balance, installmentStatus };
+      })
     );
 
     return NextResponse.json(withBalance);

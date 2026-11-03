@@ -9,7 +9,7 @@ import { connectDB } from "@/lib/mongodb";
 import { FinancePerson, Transaction } from "@/features/finance/models";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
 // Single source of truth for person balances (same function used by /summary)
-import { getPersonBalance } from "@/features/finance/services/finance-calculator";
+import { getPersonBalance, getInstallmentStatus } from "@/features/finance/services/finance-calculator";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -31,6 +31,10 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "الشخص غير موجود." }, { status: 404 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const limit = Math.min(parseInt(searchParams.get("limit") ?? "20"), 100);
+    const skip  = Math.max(parseInt(searchParams.get("skip")  ?? "0"),  0);
+
     const oid = new Types.ObjectId(id);
     const [balance, recentTransactions, transactionCount] = await Promise.all([
       getPersonBalance(oid),
@@ -38,14 +42,20 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
         .populate("walletId", "name type")
         .populate("productId", "name")
         .sort({ date: -1 })
-        .limit(20)
+        .skip(skip)
+        .limit(limit)
         .lean(),
       Transaction.countDocuments({ personId: oid }),
     ]);
 
+    const installmentStatus = person.installment
+      ? await getInstallmentStatus(oid, person.installment, balance)
+      : undefined;
+
     return NextResponse.json({
       ...person,
       balance,
+      installmentStatus,
       transactions: recentTransactions,
       transactionCount,
     });
@@ -72,20 +82,37 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     const body = await req.json();
-    const { name, phone, notes } = body;
+    const { name, phone, notes, installment } = body;
 
-    const update: Record<string, string> = {};
-    if (name !== undefined) update.name = name.trim();
-    if (phone !== undefined) update.phone = phone.trim();
-    if (notes !== undefined) update.notes = notes.trim();
+    const setFields: Record<string, unknown> = {};
+    if (name !== undefined) setFields.name = String(name).trim();
+    if (phone !== undefined) setFields.phone = String(phone).trim();
+    if (notes !== undefined) setFields.notes = String(notes).trim();
 
-    if (Object.keys(update).length === 0) {
+    // installment === null  → remove the plan
+    // installment = {...}   → set/replace the plan
+    const ops: Record<string, unknown> = {};
+    if (installment === null) {
+      ops.$unset = { installment: "" };
+    } else if (installment !== undefined) {
+      const { amount, dueDay, startDate } = installment as Record<string, unknown>;
+      const amountNum  = Number(amount);
+      const dueDayNum  = Number(dueDay);
+      const startMs    = new Date(startDate as string).getTime();
+      if (!(amountNum > 0) || !(dueDayNum >= 1 && dueDayNum <= 31) || isNaN(startMs)) {
+        return NextResponse.json({ error: "بيانات خطة القسط غير صالحة." }, { status: 400 });
+      }
+      setFields.installment = { amount: amountNum, dueDay: dueDayNum, startDate: new Date(startDate as string) };
+    }
+
+    if (Object.keys(setFields).length > 0) ops.$set = setFields;
+    if (Object.keys(ops).length === 0) {
       return NextResponse.json({ error: "لا توجد بيانات للتحديث." }, { status: 400 });
     }
 
     const person = await FinancePerson.findByIdAndUpdate(
       id,
-      { $set: update },
+      ops,
       { new: true, runValidators: true }
     ).lean();
 

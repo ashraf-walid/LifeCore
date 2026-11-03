@@ -43,11 +43,22 @@ export interface ICategory {
 // A financial contact — holds a debt balance computed from transactions
 // ─────────────────────────────────────────────
 
+/** Recurring installment plan attached to a FinancePerson */
+export interface IInstallmentPlan {
+  /** Fixed installment amount (e.g. 1430 EGP) */
+  amount: number;
+  /** Day-of-month the installment is due (1–31; clamped to last day of month) */
+  dueDay: number;
+  /** Start date — first due date is the first dueDay on or after this date */
+  startDate: Date;
+}
+
 export interface IFinancePerson {
   _id: Types.ObjectId;
   name: string;
   phone?: string;
   notes?: string;
+  installment?: IInstallmentPlan;
   createdAt: Date;
   updatedAt: Date;
 }

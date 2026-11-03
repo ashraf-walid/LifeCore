@@ -110,6 +110,7 @@ export default function FinancePage() {
   const {
     summary, wallets, transactions, products, persons, categories,
     loading, refreshing, invalidate,
+    loadMoreTransactions, txHasMore, txLoadingMore,
   } = useFinanceData(authStatus === "authenticated");
 
   // ⚠️ MUST be declared AFTER useFinanceData hook (wallets must be defined)
@@ -485,6 +486,18 @@ export default function FinancePage() {
                     })}
                   </div>
                 )}
+                {/* ── Load More button ─────────────────────────── */}
+                {txFilter !== "categories" && txFilter !== "expense" && txHasMore && (
+                  <div className="pt-2 pb-1 text-center">
+                    <button
+                      onClick={loadMoreTransactions}
+                      disabled={txLoadingMore}
+                      className="text-xs font-bold text-primary bg-primary/10 border border-primary/20 px-4 py-2 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {txLoadingMore ? "جاري التحميل..." : "عرض معاملات أقدم (+20)"}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -725,7 +738,19 @@ export default function FinancePage() {
                         👤
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-bold truncate">{p.name}</h4>
+                          {p.installmentStatus?.state === "overdue" && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-500 shrink-0">
+                              متأخر {formatMoney(p.installmentStatus.overdueAmount)}
+                            </span>
+                          )}
+                          {p.installmentStatus?.state === "ok" && p.installmentStatus.nextDue && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-border/60 text-text-muted shrink-0">
+                              قسط {new Date(p.installmentStatus.nextDue).toLocaleDateString("ar-EG")}
+                            </span>
+                          )}
+                        </div>
                         {(p.phone || p.notes) && (
                           <div className="flex gap-2 text-[10px] text-text-muted mt-0.5">
                             {p.phone && <span className="truncate">📞 {p.phone}</span>}

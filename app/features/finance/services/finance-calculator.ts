@@ -1083,3 +1083,104 @@ const TYPE_NAMES_AR: Record<string, string> = {
   collection: "تحصيل",
   repayment: "سداد",
 };
+
+// ─────────────────────────────────────────────
+// Installment Plan Status
+// ─────────────────────────────────────────────
+
+/**
+ * Given a month (y/m, 0-indexed) and a desired day, return the actual Date,
+ * clamping to the last day of that month (e.g. dueDay=31 in Feb → Feb 28/29).
+ */
+function dueDateFor(y: number, m: number, dueDay: number): Date {
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  return new Date(y, m, Math.min(dueDay, lastDay));
+}
+
+/**
+ * Pure function — no DB access. Given:
+ *   plan                — { amount, dueDay, startDate }
+ *   collectedSinceStart — sum of all collection transactions on or after startDate
+ *   balance             — current outstanding balance (positive = person owes you)
+ *   now                 — reference date (defaults to today)
+ *
+ * Returns:
+ *   state         — "settled" | "overdue" | "ok"
+ *   overdueAmount — how much is past-due right now (0 when ok/settled)
+ *   monthsBehind  — ceil(overdueAmount / plan.amount)
+ *   nextDue       — ISO string of the next upcoming due date (null when settled)
+ */
+export function computeInstallmentStatus(
+  plan: { amount: number; dueDay: number; startDate: Date | string },
+  collectedSinceStart: number,
+  balance: number,
+  now = new Date()
+): {
+  state: "ok" | "overdue" | "settled";
+  overdueAmount: number;
+  monthsBehind: number;
+  nextDue: string | null;
+} {
+  // Debt fully paid — no installment tracking needed
+  if (balance <= 0) {
+    return { state: "settled", overdueAmount: 0, monthsBehind: 0, nextDue: null };
+  }
+
+  const start = new Date(plan.startDate);
+  start.setHours(0, 0, 0, 0);
+
+  // Find the first installment due date (on or after startDate)
+  let y = start.getFullYear();
+  let m = start.getMonth();
+  let due = dueDateFor(y, m, plan.dueDay);
+  if (due < start) {
+    m++;
+    if (m > 11) { m = 0; y++; }
+    due = dueDateFor(y, m, plan.dueDay);
+  }
+
+  // Count how many due dates have passed (inclusive of today)
+  let count = 0;
+  while (due <= now) {
+    count++;
+    m++;
+    if (m > 11) { m = 0; y++; }
+    due = dueDateFor(y, m, plan.dueDay);
+  }
+
+  // Shortfall = what was due so far − what was collected, capped at outstanding balance
+  const shortfall = Math.max(
+    0,
+    Math.min(count * plan.amount - collectedSinceStart, balance)
+  );
+
+  return {
+    state:         shortfall > 0 ? "overdue" : "ok",
+    overdueAmount: shortfall,
+    monthsBehind:  shortfall > 0 ? Math.ceil(shortfall / plan.amount) : 0,
+    nextDue:       due.toISOString(),
+  };
+}
+
+/**
+ * DB-backed version — queries the sum of collection transactions since plan.startDate,
+ * then delegates to computeInstallmentStatus.
+ */
+export async function getInstallmentStatus(
+  personId: Types.ObjectId,
+  plan: { amount: number; dueDay: number; startDate: Date | string },
+  balance: number
+) {
+  const agg = await Transaction.aggregate([
+    {
+      $match: {
+        personId,
+        type: "collection",
+        date: { $gte: new Date(plan.startDate) },
+      },
+    },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ]);
+  const collectedSinceStart = agg[0]?.total ?? 0;
+  return computeInstallmentStatus(plan, collectedSinceStart, balance);
+}

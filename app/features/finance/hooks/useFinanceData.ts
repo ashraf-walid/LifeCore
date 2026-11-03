@@ -86,6 +86,12 @@ export interface UseFinanceDataReturn {
   refreshing: boolean;
   /** Clears cache and re-fetches all data. Call after any mutation. */
   invalidate: () => Promise<void>;
+  /** Load the next 20 older transactions and append them to the list. */
+  loadMoreTransactions: () => Promise<void>;
+  /** True if there are more transactions to load from the server. */
+  txHasMore: boolean;
+  /** True while a load-more request is in flight. */
+  txLoadingMore: boolean;
 }
 
 export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
@@ -98,6 +104,8 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
   const [loading, setLoading]           = useState(true);
   const [refreshing, setRefreshing]     = useState(false);
   const hasFetched = useRef(false);
+  const [txTotal, setTxTotal]             = useState(0);
+  const [txLoadingMore, setTxLoadingMore] = useState(false);
 
   const applyData = useCallback((data: Omit<FinanceCache, "ts">) => {
     if (data.summary)                 setSummary(data.summary);
@@ -119,7 +127,7 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
       const [sumRes, walRes, txRes, prodRes, perRes, catRes] = await Promise.all([
         fetch("/api/finance/summary").then((r) => (r.ok ? r.json() : null)),
         fetch("/api/finance/wallets").then((r) => (r.ok ? r.json() : [])),
-        fetch("/api/finance/transactions?limit=60").then((r) => (r.ok ? r.json() : { transactions: [] })),
+        fetch("/api/finance/transactions?limit=50").then((r) => (r.ok ? r.json() : { transactions: [] })),
         fetch("/api/finance/products").then((r) => (r.ok ? r.json() : [])),
         fetch("/api/finance/persons").then((r) => (r.ok ? r.json() : [])),
         fetch("/api/finance/categories").then((r) => (r.ok ? r.json() : [])),
@@ -136,6 +144,7 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
 
       applyData(fresh);
       writeCache(fresh);
+      setTxTotal(txRes?.pagination?.total ?? fresh.transactions.length);
     } catch (err) {
       console.error("[useFinanceData] fetch error:", err);
     } finally {
@@ -163,13 +172,31 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
     }
   }, [enabled, applyData, fetchAll]);
 
+  // ── loadMoreTransactions: append next page ─────────────────
+  const loadMoreTransactions = useCallback(async () => {
+    if (txLoadingMore) return;
+    setTxLoadingMore(true);
+    try {
+      const res = await fetch(`/api/finance/transactions?limit=20&skip=${transactions.length}`);
+      if (!res.ok) return;
+      const json = await res.json();
+      const newTxs: ClientTransaction[] = json.transactions ?? [];
+      setTransactions((prev) => [...prev, ...newTxs]);
+      setTxTotal(json.pagination?.total ?? txTotal);
+    } catch { /* silent */ }
+    finally { setTxLoadingMore(false); }
+  }, [txLoadingMore, transactions.length, txTotal]);
+
   // ── invalidate: clear cache + re-fetch ─────────────────────
   const invalidate = useCallback(async () => {
     clearFinanceCache();
+    setTxTotal(0);
     hasFetched.current = false;
     await fetchAll(false);
     hasFetched.current = true;
   }, [fetchAll]);
+
+  const txHasMore = transactions.length < txTotal;
 
   return {
     summary,
@@ -181,5 +208,8 @@ export function useFinanceData(enabled: boolean): UseFinanceDataReturn {
     loading,
     refreshing,
     invalidate,
+    loadMoreTransactions,
+    txHasMore,
+    txLoadingMore,
   };
 }

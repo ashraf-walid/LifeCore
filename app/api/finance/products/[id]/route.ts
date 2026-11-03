@@ -30,15 +30,21 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "المنتج غير موجود." }, { status: 404 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const limit = Math.min(parseInt(searchParams.get("limit") ?? "20"), 100);
+    const skip  = Math.max(parseInt(searchParams.get("skip")  ?? "0"),  0);
+
     const oid = new Types.ObjectId(id);
-    const [{ quantity, averageCost, inventoryValue, realizedProfit }, recentTransactions] = await Promise.all([
+    const [{ quantity, averageCost, inventoryValue, realizedProfit }, recentTransactions, transactionCount] = await Promise.all([
       getProductStockAndCost(oid),
       Transaction.find({ productId: oid })
         .populate("walletId", "name type")
         .populate("personId", "name")
         .sort({ date: -1 })
-        .limit(20)
+        .skip(skip)
+        .limit(limit)
         .lean(),
+      Transaction.countDocuments({ productId: oid }),
     ]);
 
     return NextResponse.json({
@@ -48,6 +54,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
       inventoryValue,
       realizedProfit,
       transactions: recentTransactions,
+      transactionCount,
     });
   } catch (err) {
     console.error("GET /api/finance/products/[id] error:", err);

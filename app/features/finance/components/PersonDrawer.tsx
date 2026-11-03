@@ -11,6 +11,13 @@ interface PersonDetail {
   phone?: string;
   notes?: string;
   balance: number;
+  installment?: { amount: number; dueDay: number; startDate: string };
+  installmentStatus?: {
+    state: "ok" | "overdue" | "settled";
+    overdueAmount: number;
+    monthsBehind: number;
+    nextDue: string | null;
+  };
   transactions: ClientTransaction[];
   transactionCount: number;
 }
@@ -36,6 +43,10 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editNotes, setEditNotes] = useState("");
+  const [hasInstallment, setHasInstallment] = useState(false);
+  const [instAmount, setInstAmount] = useState("");
+  const [instDueDay, setInstDueDay] = useState("1");
+  const [instStartDate, setInstStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -56,6 +67,9 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
   const [txDeleteErrors, setTxDeleteErrors] = useState<Record<string, string>>({});
+
+  // ── Load more transactions ────────────────────────────
+  const [txLoadingMore, setTxLoadingMore] = useState(false);
 
   // ── Per-transaction edit ───────────────────────────────
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
@@ -89,6 +103,17 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
       setEditName(data.name);
       setEditPhone(data.phone ?? "");
       setEditNotes(data.notes ?? "");
+      if (data.installment) {
+        setHasInstallment(true);
+        setInstAmount(String(data.installment.amount));
+        setInstDueDay(String(data.installment.dueDay));
+        setInstStartDate(new Date(data.installment.startDate).toISOString().slice(0, 10));
+      } else {
+        setHasInstallment(false);
+        setInstAmount("");
+        setInstDueDay("1");
+        setInstStartDate(new Date().toISOString().slice(0, 10));
+      }
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -104,10 +129,30 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
       if (!res.ok) return;
       const data = await res.json();
       setPerson((p) =>
-        p ? { ...p, transactions: data.transactions, transactionCount: data.transactionCount, balance: data.balance } : p
+        p ? {
+          ...p,
+          transactions: data.transactions,
+          transactionCount: data.transactionCount,
+          balance: data.balance,
+          installment: data.installment,
+          installmentStatus: data.installmentStatus,
+        } : p
       );
     } catch {/* silent */ }
   }, [personId]);
+
+  // Load next page of transactions and append
+  const loadMorePersonTxs = useCallback(async () => {
+    if (!person || txLoadingMore) return;
+    setTxLoadingMore(true);
+    try {
+      const res = await fetch(`/api/finance/persons/${person._id}?limit=20&skip=${person.transactions.length}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setPerson((p) => p ? { ...p, transactions: [...p.transactions, ...data.transactions] } : p);
+    } catch { /* silent */ }
+    finally { setTxLoadingMore(false); }
+  }, [person, txLoadingMore]);
 
   useEffect(() => {
     if (personId) fetchPerson(personId);
@@ -120,14 +165,49 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
     setSaving(true);
     setSaveError(null);
     try {
+      const payload: Record<string, unknown> = {
+        name: editName.trim(),
+        phone: editPhone.trim(),
+        notes: editNotes.trim(),
+      };
+
+      if (hasInstallment) {
+        const amt = parseFloat(instAmount);
+        const day = parseInt(instDueDay);
+        if (!amt || amt <= 0) {
+          setSaveError("أدخل قيمة قسط صحيحة أكبر من صفر.");
+          setSaving(false);
+          return;
+        }
+        if (!day || day < 1 || day > 31) {
+          setSaveError("يوم الاستحقاق يجب أن يكون بين 1 و 31.");
+          setSaving(false);
+          return;
+        }
+        const parsedDate = new Date(instStartDate);
+        if (!instStartDate || isNaN(parsedDate.getTime())) {
+          setSaveError("يرجى إدخال تاريخ بدء صالح للخطة.");
+          setSaving(false);
+          return;
+        }
+        payload.installment = {
+          amount: amt,
+          dueDay: day,
+          startDate: parsedDate.toISOString(),
+        };
+      } else if (person.installment) {
+        payload.installment = null;
+      }
+
       const res = await fetch(`/api/finance/persons/${person._id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: editName.trim(), phone: editPhone.trim(), notes: editNotes.trim() }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل التحديث.");
-      setPerson((p) => p ? { ...p, name: data.name, phone: data.phone, notes: data.notes } : p);
+      setPerson((p) => p ? { ...p, ...data } : p);
+      await refreshPerson();
       setEditing(false);
       onMutated();
     } catch (err) {
@@ -412,6 +492,16 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                         iOwe ? `تدين له ${formatMoney(Math.abs(bal))}` :
                           "مسوَّى الحساب"}
                     </span>
+                    {person.installmentStatus?.state === "overdue" && (
+                      <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg mt-0.5 mr-1.5 bg-rose-500/10 text-rose-500">
+                        متأخر {formatMoney(person.installmentStatus.overdueAmount)}
+                      </span>
+                    )}
+                    {person.installmentStatus?.state === "ok" && person.installmentStatus.nextDue && (
+                      <span className="inline-block text-[11px] px-2 py-0.5 rounded-lg mt-0.5 mr-1.5 bg-border/60 text-text-muted">
+                        القسط القادم {new Date(person.installmentStatus.nextDue).toLocaleDateString("ar-EG")}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -439,6 +529,61 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                   <input type="text" placeholder="ملاحظات" value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
                     className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" />
+
+                  <div className="pt-2 border-t border-border/60">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={hasInstallment}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setHasInstallment(checked);
+                          if (checked && !instStartDate) {
+                            setInstStartDate(new Date().toISOString().slice(0, 10));
+                          }
+                        }}
+                        className="rounded accent-primary w-4 h-4"
+                      />
+                      <span className="text-xs font-bold text-text">تفعيل خطة أقساط شهرية</span>
+                    </label>
+
+                    {hasInstallment && (
+                      <div className="grid grid-cols-3 gap-2 mt-2">
+                        <div>
+                          <label className="block text-[10px] text-text-muted mb-1">قيمة القسط</label>
+                          <input
+                            type="number"
+                            min="1"
+                            placeholder="مبلغ القسط"
+                            value={instAmount}
+                            onChange={(e) => setInstAmount(e.target.value)}
+                            className="w-full bg-bg border border-border rounded-xl px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-text-muted mb-1">يوم الاستحقاق</label>
+                          <input
+                            type="number"
+                            min="1"
+                            max="31"
+                            placeholder="1-31"
+                            value={instDueDay}
+                            onChange={(e) => setInstDueDay(e.target.value)}
+                            className="w-full bg-bg border border-border rounded-xl px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-text-muted mb-1">تاريخ البدء</label>
+                          <input
+                            type="date"
+                            value={instStartDate}
+                            onChange={(e) => setInstStartDate(e.target.value)}
+                            className="w-full bg-bg border border-border rounded-xl px-2.5 py-1.5 text-xs text-text focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                   {saveError && (
                     <p className="text-xs text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">{saveError}</p>
                   )}
@@ -460,6 +605,29 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                 <div className="flex flex-wrap gap-3 mt-1.5 text-xs text-text-muted">
                   {person.phone && <span>📞 {person.phone}</span>}
                   {person.notes && <span>📝 {person.notes}</span>}
+                </div>
+              )}
+
+              {/* Installment Plan Summary Info */}
+              {!editing && person.installment && (
+                <div className="mt-2 p-2.5 rounded-xl bg-bg border border-border text-xs flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm">📅</span>
+                    <div>
+                      <span className="font-bold text-text">خطة أقساط: </span>
+                      <span className="text-text-muted">{formatMoney(person.installment.amount)} شهرياً (يوم {person.installment.dueDay})</span>
+                    </div>
+                  </div>
+                  {person.installmentStatus?.state === "overdue" && (
+                    <span className="font-bold text-rose-500 text-[11px] bg-rose-500/10 px-2 py-0.5 rounded-lg">
+                      متأخر {person.installmentStatus.monthsBehind} {person.installmentStatus.monthsBehind > 1 ? "أشهر" : "شهر"}
+                    </span>
+                  )}
+                  {person.installmentStatus?.state === "ok" && (
+                    <span className="text-emerald-500 font-bold text-[11px] bg-emerald-500/10 px-2 py-0.5 rounded-lg">
+                      منتظم
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -486,233 +654,247 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
 
             {/* ── TAB: Transactions ────────────────────────────── */}
             {drawerTab === "transactions" && (
-              <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2 overscroll-contain">
-                {person.transactions.length === 0 ? (
-                  <div className="py-10 text-center space-y-2">
-                    <span className="text-4xl block">🧾</span>
-                    <p className="text-sm font-bold">لا توجد معاملات</p>
-                    <p className="text-xs text-text-muted">
-                      يمكنك إضافة رصيد افتتاحي من تبويب &quot;تهيئة الرصيد&quot;
-                    </p>
-                  </div>
-                ) : (
-                  person.transactions.map((tx) => {
-                    const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
-                    const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
-                    const productObj = typeof tx.productId === "object" ? tx.productId : null;
-                    const amountColor =
-                      tx.type === "purchase" ? "text-text-primary" :
-                        cfg.sign === "+" ? "text-emerald-500" :
-                          cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
-                    const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
-                    const isEditingThis = editingTxId === tx._id;
-                    const isConfirmingDelete = confirmDeleteTxId === tx._id;
-                    const isDeletingThis = deletingTxId === tx._id;
-                    const txError = txDeleteErrors[tx._id];
+              <>
+                <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2 overscroll-contain">
+                  {person.transactions.length === 0 ? (
+                    <div className="py-10 text-center space-y-2">
+                      <span className="text-4xl block">🧾</span>
+                      <p className="text-sm font-bold">لا توجد معاملات</p>
+                      <p className="text-xs text-text-muted">
+                        يمكنك إضافة رصيد افتتاحي من تبويب &quot;تهيئة الرصيد&quot;
+                      </p>
+                    </div>
+                  ) : (
+                    person.transactions.map((tx) => {
+                      const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
+                      const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
+                      const productObj = typeof tx.productId === "object" ? tx.productId : null;
+                      const amountColor =
+                        tx.type === "purchase" ? "text-text-primary" :
+                          cfg.sign === "+" ? "text-emerald-500" :
+                            cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
+                      const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
+                      const isEditingThis = editingTxId === tx._id;
+                      const isConfirmingDelete = confirmDeleteTxId === tx._id;
+                      const isDeletingThis = deletingTxId === tx._id;
+                      const txError = txDeleteErrors[tx._id];
 
-                    return (
-                      <div key={tx._id} className="bg-bg border border-border rounded-2xl overflow-hidden">
-                        {/* Transaction row */}
-                        <div className="p-3 flex items-center gap-3">
-                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
-                            {cfg.icon}
-                          </div>
-                          <div className="flex-1 min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-bold">{cfg.label}</span>
-                              {isInit && (
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                                  تهيئة
-                                </span>
-                              )}
-                              {productObj && (
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                                  {productObj.name}
-                                </span>
-                              )}
+                      return (
+                        <div key={tx._id} className="bg-bg border border-border rounded-2xl overflow-hidden">
+                          {/* Transaction row */}
+                          <div className="p-3 flex items-center gap-3">
+                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
+                              {cfg.icon}
                             </div>
-                            <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap">
-                              {walletObj && <span>💳 {walletObj.name}</span>}
-                              <span>
-                                {new Date(tx.date).toLocaleDateString("ar-EG", {
-                                  day: "numeric", month: "short", year: "numeric",
-                                })}
-                              </span>
-                              {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
-                            </div>
-                          </div>
-
-                          {/* Amount + action buttons */}
-                          <div className="flex flex-col items-end gap-1.5 shrink-0">
-
-                            <p className={`text-sm font-black leading-none ${amountColor}`}>
-                              {tx.type === "purchase"
-                                ? "خالص"
-                                : cfg.sign !== "⚖️" && cfg.sign !== "⇄"
-                                  ? cfg.sign
-                                  : ""}{" "}
-                              {formatMoney(tx.amount)}
-                            </p>
-
-                            <div className="flex items-center gap-1">
-                              {/* Edit button */}
-                              <button
-                                onClick={() => isEditingThis ? setEditingTxId(null) : openTxEdit(tx)}
-                                disabled={!!deletingTxId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isEditingThis
-                                  ? "bg-primary/15 text-primary"
-                                  : "text-text-muted hover:text-primary hover:bg-primary/10"
-                                  }`}
-                                title="تعديل"
-                              >
-                                ✏️
-                              </button>
-                              {/* Delete button */}
-                              <button
-                                onClick={() =>
-                                  isConfirmingDelete
-                                    ? setConfirmDeleteTxId(null)
-                                    : setConfirmDeleteTxId(tx._id)
-                                }
-                                disabled={isDeletingThis || !!deletingTxId}
-                                className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isConfirmingDelete
-                                  ? "bg-rose-500/15 text-rose-500"
-                                  : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
-                                  }`}
-                                title="حذف"
-                              >
-                                {isDeletingThis ? "..." : "🗑️"}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* ── Delete confirm panel ── */}
-                        {isConfirmingDelete && (
-                          <div className="px-3 pb-3 pt-0">
-                            {txError && (
-                              <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2 mb-2">
-                                {txError}
-                              </p>
-                            )}
-                            <div className="flex items-center gap-2 bg-rose-500/8 border border-rose-500/20 rounded-xl px-3 py-2">
-                              <p className="flex-1 text-[11px] text-rose-500 font-bold">
-                                حذف هذه المعاملة وعكس أثرها المحاسبي؟
-                              </p>
-                              <button
-                                onClick={() => handleDeleteTx(tx._id)}
-                                disabled={isDeletingThis}
-                                className="py-1 px-3 bg-rose-500 text-white text-[11px] font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-50 shrink-0"
-                              >
-                                {isDeletingThis ? "..." : "تأكيد الحذف"}
-                              </button>
-                              <button
-                                onClick={() => setConfirmDeleteTxId(null)}
-                                className="py-1 px-2 bg-bg border border-border text-[11px] font-bold rounded-lg active:scale-95 transition-transform shrink-0"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* ── Edit panel ── */}
-                        {isEditingThis && (
-                          <div className="px-3 pb-3 pt-0 space-y-2.5">
-                            <div className="h-px bg-border/60" />
-
-                            {/* Amount */}
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="block text-[10px] font-bold text-text-muted mb-1">المبلغ (ج.م)</label>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0.01"
-                                  value={txEditAmount}
-                                  onChange={(e) => setTxEditAmount(e.target.value)}
-                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm font-bold text-text focus:outline-none focus:border-primary"
-                                />
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold">{cfg.label}</span>
+                                {isInit && (
+                                  <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                    تهيئة
+                                  </span>
+                                )}
+                                {productObj && (
+                                  <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                    {productObj.name}
+                                  </span>
+                                )}
                               </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-text-muted mb-1">التاريخ</label>
-                                <input
-                                  type="date"
-                                  value={txEditDate}
-                                  onChange={(e) => setTxEditDate(e.target.value)}
-                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
-                                />
+                              <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap">
+                                {walletObj && <span>💳 {walletObj.name}</span>}
+                                <span>
+                                  {new Date(tx.date).toLocaleDateString("ar-EG", {
+                                    day: "numeric", month: "short", year: "numeric",
+                                  })}
+                                </span>
+                                {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
                               </div>
                             </div>
 
-                            {/* Wallet (only when applicable) */}
-                            {txHasWallet(tx.type) && wallets.length > 0 && (
-                              <div>
-                                <label className="block text-[10px] font-bold text-text-muted mb-1">المحفظة</label>
-                                <select
-                                  value={txEditWalletId}
-                                  onChange={(e) => setTxEditWalletId(e.target.value)}
-                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                            {/* Amount + action buttons */}
+                            <div className="flex flex-col items-end gap-1.5 shrink-0">
+
+                              <p className={`text-sm font-black leading-none ${amountColor}`}>
+                                {tx.type === "purchase"
+                                  ? "خالص"
+                                  : cfg.sign !== "⚖️" && cfg.sign !== "⇄"
+                                    ? cfg.sign
+                                    : ""}{" "}
+                                {formatMoney(tx.amount)}
+                              </p>
+
+                              <div className="flex items-center gap-1">
+                                {/* Edit button */}
+                                <button
+                                  onClick={() => isEditingThis ? setEditingTxId(null) : openTxEdit(tx)}
+                                  disabled={!!deletingTxId}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isEditingThis
+                                    ? "bg-primary/15 text-primary"
+                                    : "text-text-muted hover:text-primary hover:bg-primary/10"
+                                    }`}
+                                  title="تعديل"
                                 >
-                                  <option value="">— بدون محفظة —</option>
-                                  {wallets.map((w) => (
-                                    <option key={w._id} value={w._id}>
-                                      {w.name} ({formatMoney(w.balance ?? 0)})
-                                    </option>
-                                  ))}
-                                </select>
+                                  ✏️
+                                </button>
+                                {/* Delete button */}
+                                <button
+                                  onClick={() =>
+                                    isConfirmingDelete
+                                      ? setConfirmDeleteTxId(null)
+                                      : setConfirmDeleteTxId(tx._id)
+                                  }
+                                  disabled={isDeletingThis || !!deletingTxId}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded-lg leading-none transition-colors ${isConfirmingDelete
+                                    ? "bg-rose-500/15 text-rose-500"
+                                    : "text-text-muted hover:text-rose-500 hover:bg-rose-500/10"
+                                    }`}
+                                  title="حذف"
+                                >
+                                  {isDeletingThis ? "..." : "🗑️"}
+                                </button>
                               </div>
-                            )}
-
-                            {/* Notes */}
-                            <div>
-                              <label className="block text-[10px] font-bold text-text-muted mb-1">ملاحظات</label>
-                              <input
-                                type="text"
-                                value={txEditNotes}
-                                onChange={(e) => setTxEditNotes(e.target.value)}
-                                placeholder="ملاحظة اختيارية..."
-                                className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
-                              />
                             </div>
+                          </div>
 
-                            {/* Structural change notice */}
-                            {(parseFloat(txEditAmount) !== tx.amount ||
-                              txEditDate !== tx.date.slice(0, 10) ||
-                              txEditWalletId !== (typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId ?? "")) && (
-                                <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
-                                  ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
+                          {/* ── Delete confirm panel ── */}
+                          {isConfirmingDelete && (
+                            <div className="px-3 pb-3 pt-0">
+                              {txError && (
+                                <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2 mb-2">
+                                  {txError}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 bg-rose-500/8 border border-rose-500/20 rounded-xl px-3 py-2">
+                                <p className="flex-1 text-[11px] text-rose-500 font-bold">
+                                  حذف هذه المعاملة وعكس أثرها المحاسبي؟
+                                </p>
+                                <button
+                                  onClick={() => handleDeleteTx(tx._id)}
+                                  disabled={isDeletingThis}
+                                  className="py-1 px-3 bg-rose-500 text-white text-[11px] font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-50 shrink-0"
+                                >
+                                  {isDeletingThis ? "..." : "تأكيد الحذف"}
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteTxId(null)}
+                                  className="py-1 px-2 bg-bg border border-border text-[11px] font-bold rounded-lg active:scale-95 transition-transform shrink-0"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* ── Edit panel ── */}
+                          {isEditingThis && (
+                            <div className="px-3 pb-3 pt-0 space-y-2.5">
+                              <div className="h-px bg-border/60" />
+
+                              {/* Amount */}
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-text-muted mb-1">المبلغ (ج.م)</label>
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0.01"
+                                    value={txEditAmount}
+                                    onChange={(e) => setTxEditAmount(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm font-bold text-text focus:outline-none focus:border-primary"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-text-muted mb-1">التاريخ</label>
+                                  <input
+                                    type="date"
+                                    value={txEditDate}
+                                    onChange={(e) => setTxEditDate(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Wallet (only when applicable) */}
+                              {txHasWallet(tx.type) && wallets.length > 0 && (
+                                <div>
+                                  <label className="block text-[10px] font-bold text-text-muted mb-1">المحفظة</label>
+                                  <select
+                                    value={txEditWalletId}
+                                    onChange={(e) => setTxEditWalletId(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                  >
+                                    <option value="">— بدون محفظة —</option>
+                                    {wallets.map((w) => (
+                                      <option key={w._id} value={w._id}>
+                                        {w.name} ({formatMoney(w.balance ?? 0)})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              {/* Notes */}
+                              <div>
+                                <label className="block text-[10px] font-bold text-text-muted mb-1">ملاحظات</label>
+                                <input
+                                  type="text"
+                                  value={txEditNotes}
+                                  onChange={(e) => setTxEditNotes(e.target.value)}
+                                  placeholder="ملاحظة اختيارية..."
+                                  className="w-full bg-surface border border-border rounded-xl px-2.5 py-1.5 text-sm text-text focus:outline-none focus:border-primary"
+                                />
+                              </div>
+
+                              {/* Structural change notice */}
+                              {(parseFloat(txEditAmount) !== tx.amount ||
+                                txEditDate !== tx.date.slice(0, 10) ||
+                                txEditWalletId !== (typeof tx.walletId === "object" ? tx.walletId?._id : tx.walletId ?? "")) && (
+                                  <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                                    ⚠️ سيتم حذف المعاملة القديمة وإنشاء معاملة جديدة لضمان سلامة الميزانية.
+                                  </p>
+                                )}
+
+                              {txEditError && (
+                                <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
+                                  {txEditError}
                                 </p>
                               )}
 
-                            {txEditError && (
-                              <p className="text-[11px] text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
-                                {txEditError}
-                              </p>
-                            )}
-
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => handleSaveTxEdit(tx)}
-                                disabled={txEditSaving}
-                                className="flex-1 py-1.5 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50"
-                              >
-                                {txEditSaving ? "جاري الحفظ..." : "حفظ التعديل"}
-                              </button>
-                              <button
-                                onClick={() => { setEditingTxId(null); setTxEditError(null); }}
-                                className="py-1.5 px-3 bg-bg border border-border text-xs font-bold rounded-xl active:scale-95 transition-transform"
-                              >
-                                إلغاء
-                              </button>
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => handleSaveTxEdit(tx)}
+                                  disabled={txEditSaving}
+                                  className="flex-1 py-1.5 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50"
+                                >
+                                  {txEditSaving ? "جاري الحفظ..." : "حفظ التعديل"}
+                                </button>
+                                <button
+                                  onClick={() => { setEditingTxId(null); setTxEditError(null); }}
+                                  className="py-1.5 px-3 bg-bg border border-border text-xs font-bold rounded-xl active:scale-95 transition-transform"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+                {/* ── Load More button ──────────────────────── */}
+                {person.transactions.length < person.transactionCount && (
+                  <div className="pt-3 pb-1 text-center">
+                    <button
+                      onClick={loadMorePersonTxs}
+                      disabled={txLoadingMore}
+                      className="text-xs font-bold text-primary bg-primary/10 border border-primary/20 px-4 py-2 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {txLoadingMore ? "جاري التحميل..." : "عرض معاملات أقدم (+20)"}
+                    </button>
+                  </div>
                 )}
-              </div>
+              </>
             )}
 
             {/* ── TAB: Init balance ────────────────────────────── */}

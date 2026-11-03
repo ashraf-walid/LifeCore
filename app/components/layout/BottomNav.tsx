@@ -123,6 +123,27 @@ const items = [
             </svg>
         ),
     },
+    {
+        href: "/suppliers",
+        label: "الموردون",
+        icon: (active: boolean) => (
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={active ? 2.2 : 1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-6 h-6"
+            >
+                <path d="M3 9h18" />
+                <path d="M3 15h18" />
+                <path d="M8 3v18" />
+                <path d="M3 3h18v18H3z" />
+            </svg>
+        ),
+    },
     // {
     //     href: "/notes",
     //     label: "الملاحظات",
