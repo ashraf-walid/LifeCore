@@ -3,7 +3,7 @@ import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/auth";
 import { Supplier, SupplierProduct } from "@/features/suppliers/models";
-import { makeNameKey, parsePhones, handleError, DupError } from "@/features/suppliers/utils";
+import { makeNameKey, parsePhones, normalizeWebsite, handleError, DupError } from "@/features/suppliers/utils";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -24,7 +24,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     requireAdmin(req); await connectDB();
     const { id } = await params;
     if (!Types.ObjectId.isValid(id)) return NextResponse.json({ error: "معرّف غير صالح." }, { status: 400 });
-    const { name, phones, address, notes, isActive } = await req.json();
+    const { name, phones, address, notes, isActive, website, facebook } = await req.json();
     const set: Record<string, unknown> = {};
     if (name !== undefined) {
       if (!String(name).trim()) return NextResponse.json({ error: "اسم المورد مطلوب." }, { status: 400 });
@@ -32,6 +32,16 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     }
     if (phones !== undefined) set.phones = parsePhones(phones);
     if (address !== undefined) set.address = String(address).trim();
+    if (website !== undefined) {
+      const site = normalizeWebsite(website);
+      if (site === null) return NextResponse.json({ error: "رابط الموقع غير صالح." }, { status: 400 });
+      set.website = site;
+    }
+    if (facebook !== undefined) {
+      const fb = normalizeWebsite(facebook);
+      if (fb === null) return NextResponse.json({ error: "رابط فيسبوك غير صالح." }, { status: 400 });
+      set.facebook = fb;
+    }
     if (notes !== undefined) set.notes = String(notes).trim();
     if (isActive !== undefined) set.isActive = Boolean(isActive);
     if (!Object.keys(set).length) return NextResponse.json({ error: "لا توجد بيانات للتحديث." }, { status: 400 });

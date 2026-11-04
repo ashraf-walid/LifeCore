@@ -8,6 +8,8 @@ const SupplierSchema = new Schema<ISupplier>(
     nameKey: { type: String, required: true, unique: true },
     phones: { type: [String], default: [] },
     address: { type: String, trim: true },
+    website: { type: String, trim: true },
+    facebook: { type: String, trim: true },
     notes: { type: String, trim: true },
     isActive: { type: Boolean, default: true },
   },

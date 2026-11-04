@@ -5,7 +5,7 @@ export type ProductCategory =
   | "tablet" | "printer" | "networking" | "storage" | "other";
 export interface ISupplier {
     _id: Types.ObjectId; code: string; name: string; nameKey: string;
-    phones: string[]; address?: string; notes?: string; isActive: boolean;
+    phones: string[]; address?: string; website?: string; facebook?: string; notes?: string; isActive: boolean;
     createdAt: Date; updatedAt: Date;
 }
 export interface IPriceEntry { price: number; date: Date }

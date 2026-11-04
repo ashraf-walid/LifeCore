@@ -161,3 +161,77 @@ export function parseProductsCsv(text: string): ParsedImport {
 
   return { items, errors };
 }
+
+// ── استيراد الموردين ────────────────────────────────────────────────────────
+
+export interface SupplierImportItem {
+  name: string;
+  code?: string;
+  phones?: string;
+  address?: string;
+  website?: string;
+  facebook?: string;
+  notes?: string;
+}
+
+export interface ParsedSupplierImport {
+  items: SupplierImportItem[];
+  errors: string[];
+}
+
+/** أسماء الأعمدة المقبولة لكل حقل مورد (عربي/إنجليزي). */
+const SUPPLIER_HEADER_ALIASES: Record<keyof SupplierImportItem, string[]> = {
+  name: ["اسم المورد", "المورد", "اسم الشركة", "اسم التاجر", "supplier", "supplier name", "name"],
+  code: ["كود المورد", "الكود", "كود", "code", "supplier code"],
+  phones: ["الهواتف", "هاتف", "الهاتف", "التليفون", "الموبايل", "أرقام الهاتف", "phones", "phone", "mobile"],
+  address: ["العنوان", "address"],
+  website: ["الموقع", "رابط الموقع", "الموقع الإلكتروني", "website", "url", "site", "web"],
+  facebook: ["فيسبوك", "فيس بوك", "رابط فيسبوك", "صفحة فيسبوك", "facebook", "fb", "facebook page"],
+  notes: ["ملاحظات", "notes", "note"],
+};
+
+const SUPPLIER_FIELD_BY_ALIAS = new Map<string, keyof SupplierImportItem>();
+for (const [field, aliases] of Object.entries(SUPPLIER_HEADER_ALIASES) as [keyof SupplierImportItem, string[]][]) {
+  for (const a of aliases) SUPPLIER_FIELD_BY_ALIAS.set(normalizeHeader(a), field);
+}
+
+/** يحوّل نص CSV (ملف موردين مستقل) إلى قائمة موردين مع أخطاء لكل صف غير صالح. */
+export function parseSuppliersCsv(text: string): ParsedSupplierImport {
+  const rows = parseCsv(text).filter((r) => r.some((c) => c.trim() !== ""));
+  if (rows.length === 0) return { items: [], errors: ["الملف فارغ."] };
+
+  const header = rows[0];
+  const columnOf = new Map<keyof SupplierImportItem, number>();
+  header.forEach((cell, idx) => {
+    const field = SUPPLIER_FIELD_BY_ALIAS.get(normalizeHeader(cell));
+    if (field && !columnOf.has(field)) columnOf.set(field, idx);
+  });
+
+  if (!columnOf.has("name")) {
+    return { items: [], errors: ["تعذّر العثور على عمود \"اسم المورد\" في الملف."] };
+  }
+
+  const cellAt = (row: string[], field: keyof SupplierImportItem) => {
+    const idx = columnOf.get(field);
+    return idx === undefined ? "" : (row[idx] ?? "").trim();
+  };
+
+  const items: SupplierImportItem[] = [];
+  const errors: string[] = [];
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    const rowNo = i + 1; // رقم السطر كما يظهر في Excel
+    const name = cellAt(row, "name");
+    if (!name) { errors.push(`سطر ${rowNo}: اسم المورد مطلوب`); continue; }
+
+    const item: SupplierImportItem = { name };
+    for (const field of ["code", "phones", "address", "website", "facebook", "notes"] as const) {
+      const val = cellAt(row, field);
+      if (val) item[field] = val;
+    }
+    items.push(item);
+  }
+
+  return { items, errors };
+}

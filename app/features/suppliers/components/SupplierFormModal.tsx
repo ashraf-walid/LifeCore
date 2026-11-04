@@ -18,6 +18,8 @@ export default function SupplierFormModal({ isOpen, onClose, onSuccess, supplier
   const [name, setName] = useState("");
   const [phones, setPhones] = useState("");
   const [address, setAddress] = useState("");
+  const [website, setWebsite] = useState("");
+  const [facebook, setFacebook] = useState("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,9 +30,11 @@ export default function SupplierFormModal({ isOpen, onClose, onSuccess, supplier
       setName(supplier.name);
       setPhones(supplier.phones.join(", "));
       setAddress(supplier.address ?? "");
+      setWebsite(supplier.website ?? "");
+      setFacebook(supplier.facebook ?? "");
       setNotes(supplier.notes ?? "");
     } else {
-      setName(""); setPhones(""); setAddress(""); setNotes("");
+      setName(""); setPhones(""); setAddress(""); setWebsite(""); setFacebook(""); setNotes("");
     }
     setError(null);
   }, [supplier, isOpen]);
@@ -47,6 +51,8 @@ export default function SupplierFormModal({ isOpen, onClose, onSuccess, supplier
         name: name.trim(),
         phones: phones || undefined,
         address: address.trim() || undefined,
+        website: website.trim(),
+        facebook: facebook.trim(),
         notes: notes.trim() || undefined,
       };
       const res = isEdit
@@ -111,6 +117,27 @@ export default function SupplierFormModal({ isOpen, onClose, onSuccess, supplier
               type="text" value={address} onChange={(e) => setAddress(e.target.value)}
               placeholder="العنوان"
               className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
+            />
+          </div>
+
+          {/* Website */}
+          <div>
+            <label className="block text-xs font-bold text-text-muted mb-1.5">رابط الموقع</label>
+            <input
+              type="text" inputMode="url" dir="ltr" value={website} onChange={(e) => setWebsite(e.target.value)}
+              placeholder="https://example.com"
+              className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors text-left"
+            />
+            <p className="text-[10px] text-text-muted mt-1">يمكن كتابة الموقع بدون https:// وسيُضاف تلقائياً</p>
+          </div>
+
+          {/* Facebook */}
+          <div>
+            <label className="block text-xs font-bold text-text-muted mb-1.5">رابط صفحة فيسبوك</label>
+            <input
+              type="text" inputMode="url" dir="ltr" value={facebook} onChange={(e) => setFacebook(e.target.value)}
+              placeholder="https://facebook.com/yourpage"
+              className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors text-left"
             />
           </div>
 

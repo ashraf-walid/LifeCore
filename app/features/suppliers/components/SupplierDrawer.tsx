@@ -4,7 +4,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { CONDITION_LABELS, CONDITION_COLORS, CATEGORY_LABELS, CATEGORY_ICONS, type ClientSupplierDetail, type ClientSupplierProduct } from "../client-types";
 import { parseProductsCsv } from "../csv-import";
+import { normalizeQuery, matchesProduct } from "../search";
 import ProductFormModal from "./ProductFormModal";
+import ImportHelpModal from "./ImportHelpModal";
 
 interface SupplierDrawerProps {
   supplierId: string | null;
@@ -39,6 +41,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
 
   // CSV import
   const [importing, setImporting] = useState(false);
+  const [isImportHelpOpen, setIsImportHelpOpen] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -164,13 +167,8 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
 
   if (!supplierId) return null;
 
-  const filteredProducts = supplier?.products.filter((p) =>
-    productSearch === "" ||
-    p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-    (p.cpu ?? "").toLowerCase().includes(productSearch.toLowerCase()) ||
-    (p.ram ?? "").toLowerCase().includes(productSearch.toLowerCase()) ||
-    (p.storage ?? "").toLowerCase().includes(productSearch.toLowerCase())
-  ) ?? [];
+  const productQuery = normalizeQuery(productSearch);
+  const filteredProducts = supplier?.products.filter((p) => matchesProduct(p, productQuery)) ?? [];
 
   return (
     <>
@@ -211,10 +209,10 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
               {/* Supplier info card */}
               <div className="p-4 space-y-3">
                 <div className="bg-bg border border-border rounded-2xl p-4 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
+                  <div className="flex items-start justify-between gap-1">
+                    <div className="flex">
                       <h2 className="text-lg font-bold text-text">{supplier.name}</h2>
-                      <span className="text-xs font-mono text-text-muted bg-bg border border-border rounded-md px-2 py-0.5">{supplier.code}</span>
+                      {/* <span className="text-[10px] text-center font-mono text-text-muted bg-bg border border-border rounded-md px-2 py-0.5">{supplier.code}</span> */}
                     </div>
                     <span className={`text-xs font-bold px-2 py-1 rounded-full ${supplier.isActive ? "text-emerald-500 bg-emerald-500/10" : "text-rose-500 bg-rose-500/10"}`}>
                       {supplier.isActive ? "نشط" : "غير نشط"}
@@ -233,6 +231,28 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
 
                   {supplier.address && (
                     <p className="text-xs text-text-muted flex items-center gap-1.5">📍 {supplier.address}</p>
+                  )}
+                  {(supplier.website || supplier.facebook) && (
+                    <div className="flex flex-wrap gap-2">
+                      {supplier.website && (
+                        <a
+                          href={supplier.website} target="_blank" rel="noopener noreferrer"
+                          title={supplier.website}
+                          className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg hover:bg-primary/20 transition-colors flex items-center gap-1"
+                        >
+                          🔗 الموقع
+                        </a>
+                      )}
+                      {supplier.facebook && (
+                        <a
+                          href={supplier.facebook} target="_blank" rel="noopener noreferrer"
+                          title={supplier.facebook}
+                          className="text-xs font-bold text-blue-500 bg-blue-500/10 px-2 py-1 rounded-lg hover:bg-blue-500/20 transition-colors flex items-center gap-1"
+                        >
+                          📘 فيسبوك
+                        </a>
+                      )}
+                    </div>
                   )}
                   {supplier.notes && (
                     <p className="text-xs text-text-muted bg-amber-500/5 border border-amber-500/20 rounded-xl p-2">💬 {supplier.notes}</p>
@@ -269,6 +289,14 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                     className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
                   >
                     📄 قالب
+                  </button>
+                  <button
+                    onClick={() => setIsImportHelpOpen(true)}
+                    title="دليل أعمدة ملف الاستيراد والقيم المقبولة"
+                    aria-label="مساعدة الاستيراد"
+                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
+                  >
+                    📖
                   </button>
                   <button
                     onClick={handleExportSupplierCSV}
@@ -436,7 +464,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
               </div>
 
               {/* Deactivate supplier */}
-              <div className="px-4 pb-6">
+              {/* <div className="px-4 pb-6">
                 <div className="border-t border-border pt-4">
                   {deleteError && (
                     <p className="text-xs text-rose-500 mb-2">{deleteError}</p>
@@ -454,11 +482,14 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                     </button>
                   )}
                 </div>
-              </div>
+              </div> */}
             </>
           )}
         </div>
       </div>
+
+      {/* Import help modal */}
+      <ImportHelpModal isOpen={isImportHelpOpen} onClose={() => setIsImportHelpOpen(false)} />
 
       {/* Product Form Modal */}
       {supplier && (

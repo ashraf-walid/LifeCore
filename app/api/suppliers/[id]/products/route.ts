@@ -3,7 +3,7 @@ import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/auth";
 import { Supplier, SupplierProduct } from "@/features/suppliers/models";
-import { pickProductFields, makeNameKey, handleError } from "@/features/suppliers/utils";
+import { pickProductFields, makeProductKey, handleError } from "@/features/suppliers/utils";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -29,20 +29,20 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
     const body = await req.json();
 
-    // ── Bulk import: array of products (upsert by name) ─────────────────────
+    // ── Bulk import: array of products (upsert by name + specs) ─────────────
     if (Array.isArray(body)) {
       const results: { created: number; updated: number; errors: string[] } = { created: 0, updated: 0, errors: [] };
       const existingDocs = await SupplierProduct.find({ supplierId: id });
-      const byName = new Map(existingDocs.map((d) => [makeNameKey(d.name), d]));
+      const byKey = new Map(existingDocs.map((d) => [makeProductKey(d), d]));
 
       for (let i = 0; i < body.length; i++) {
         const f = pickProductFields(body[i] as Record<string, unknown>);
         if (!f.name) { results.errors.push(`صف ${i + 1}: اسم المنتج مطلوب`); continue; }
         if (typeof f.price !== "number" || !(f.price >= 0)) { results.errors.push(`صف ${i + 1}: السعر غير صالح`); continue; }
 
-        const key = makeNameKey(f.name);
+        const key = makeProductKey(f);
         try {
-          const existing = byName.get(key);
+          const existing = byKey.get(key);
           if (existing) {
             // تحديث المكرر: نسجّل تغيّر السعر ثم نطبّق الحقول الجديدة
             if (existing.price !== f.price) existing.priceHistory.push({ price: f.price, date: new Date() });
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
               ...f, name: f.name, price: f.price, supplierId: id,
               priceHistory: [{ price: f.price, date: new Date() }],
             });
-            byName.set(key, created);
+            byKey.set(key, created);
             results.created++;
           }
         } catch (e) {

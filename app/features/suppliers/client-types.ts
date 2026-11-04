@@ -192,9 +192,13 @@ export interface ClientSupplier {
   name: string;
   phones: string[];
   address?: string;
+  website?: string;
+  facebook?: string;
   notes?: string;
   isActive: boolean;
   productsCount: number;
+  /** تُرفَق من /api/suppliers لدعم البحث في الأصناف */
+  products?: ClientSupplierProduct[];
   createdAt: string;
   updatedAt: string;
 }

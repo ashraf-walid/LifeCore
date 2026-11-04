@@ -5,9 +5,51 @@ import { ProductCondition, ProductCategory } from "./types";
 
 export const makeNameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
+const keyNorm = (v?: string) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+export interface ProductKeyFields {
+  name?: string;
+  category?: ProductCategory;
+  cpu?: string;
+  ram?: string;
+  storage?: string;
+  screenSize?: string;
+  gpu?: string;
+  condition?: ProductCondition;
+}
+
+/**
+ * توقيع المنتج للاستيراد: الاسم + المواصفات الهيكلية (تجاهل السعر/الملاحظات).
+ * يمنع دمج منتجات متشابهة بالاسم لكن مختلفة المواصفات في منتج واحد.
+ */
+export function makeProductKey(p: ProductKeyFields): string {
+  return [
+    keyNorm(p.name),
+    p.category ?? "",
+    keyNorm(p.cpu),
+    keyNorm(p.ram),
+    keyNorm(p.storage),
+    keyNorm(p.screenSize),
+    keyNorm(p.gpu),
+    p.condition ?? "",
+  ].join("|");
+}
+
 export function parsePhones(v: unknown): string[] {
   const arr = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,،\n]/) : [];
   return [...new Set(arr.map((p) => String(p).trim()).filter(Boolean))];
+}
+
+/** يطبّع رابط الموقع: يضيف https:// عند غيابها، ويعيد "" للفراغ و null للرابط غير الصالح. */
+export function normalizeWebsite(v: unknown): string | null {
+  const raw = String(v ?? "").trim();
+  if (!raw) return "";
+  const url = (() => {
+    try { return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); }
+    catch { return null; }
+  })();
+  if (!url || !url.hostname.includes(".")) return null;
+  return url.toString();
 }
 
 export async function nextSupplierCode(): Promise<string> {

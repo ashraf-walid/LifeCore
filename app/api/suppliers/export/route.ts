@@ -17,6 +17,23 @@ export async function GET(req: NextRequest) {
     const format = searchParams.get("format") ?? "json"; // json | csv
 
     const suppliers = await Supplier.find({}).sort({ code: 1 }).lean();
+
+    // تصدير الموردين فقط — ملف مستقل قابل لإعادة الاستيراد
+    if (format === "suppliers" || format === "suppliers-csv") {
+      const header = ["كود المورد", "اسم المورد", "الهواتف", "العنوان", "الموقع", "فيسبوك", "ملاحظات", "الحالة"];
+      const rows = suppliers.map((s) => [
+        s.code, s.name, s.phones.join("، "), s.address ?? "",
+        s.website ?? "", s.facebook ?? "", s.notes ?? "", s.isActive ? "نشط" : "موقوف",
+      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
+      const csv = "\uFEFF" + [header.join(","), ...rows].join("\r\n");
+      return new NextResponse(csv, {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="suppliers-list-${Date.now()}.csv"`,
+        },
+      });
+    }
+
     const products = await SupplierProduct.find({}).sort({ supplierId: 1, name: 1 }).lean();
 
     if (format === "csv") {
