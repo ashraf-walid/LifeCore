@@ -3,22 +3,12 @@ import { connectDB } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/auth";
 import { Supplier, SupplierProduct } from "@/features/suppliers/models";
 import { handleError } from "@/features/suppliers/utils";
+import { csvCell } from "@/features/suppliers/csv-export";
 
 const CONDITION_AR: Record<string, string> = { new: "جديد", imported: "مستورد", used: "مستعمل" };
 const CATEGORY_AR: Record<string, string> = {
   laptop: "لاب توب", desktop: "كمبيوتر مكتبي", monitor: "شاشة", accessory: "اكسسوار",
   tablet: "تابلت", printer: "طابعة", networking: "شبكات", storage: "وحدة تخزين", other: "أخرى",
-};
-
-/**
- * صياغة خلية CSV آمنة: تهرّب علامات الاقتباس، وتمنع تنفيذ الحقول التي تبدأ
- * بـ = أو @ أو +/− (غير رقمية) كصيغ عند فتح الملف في Excel. الأرقام والهواتف
- * التي تبدأ بـ ‎+20‎ لا تتأثر.
- */
-const csvCell = (v: unknown) => {
-  let s = String(v ?? "");
-  if (/^[=@]|^[+\-](?![\d\s])/.test(s)) s = "'" + s;
-  return `"${s.replace(/"/g, '""')}"`;
 };
 
 export async function GET(req: NextRequest) {

@@ -5,6 +5,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { CONDITION_LABELS, CONDITION_COLORS, CATEGORY_LABELS, CATEGORY_ICONS, type ClientSupplier, type ClientSupplierDetail, type ClientSupplierProduct } from "../client-types";
 import { parseProductsCsv, parsePrice } from "../csv-import";
 import { normalizeQuery, matchesProduct } from "../search";
+import { specsLine, priceAgeDays, ageLabel, STALE_DAYS } from "../product-display";
+import { toCsv, downloadText, safeFilename } from "../csv-export";
 import { telHref, whatsappHref } from "../phone";
 import ProductFormModal from "./ProductFormModal";
 import PasteProductsModal from "./PasteProductsModal";
@@ -144,28 +146,15 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
     const header = ["اسم المنتج", "التصنيف", "CPU", "RAM", "تخزين", "شاشة", "GPU", "الحالة", "السعر", "متوفر", "ملاحظات"];
     const rows = supplier.products.map((p) => [
       p.name, p.category ? (CATEGORY_LABELS[p.category] ?? p.category) : "", p.cpu ?? "", p.ram ?? "", p.storage ?? "", p.screenSize ?? "",
-      p.gpu ?? "", p.condition ? (CONDITION_LABELS[p.condition] ?? p.condition) : "",
-      String(p.price), p.isAvailable ? "نعم" : "لا", p.notes ?? "",
-    ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
-    const csv = "\uFEFF" + [header.join(","), ...rows].join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url;
-    a.download = `${supplier.name}-products.csv`; a.click();
-    URL.revokeObjectURL(url);
+      p.gpu ?? "", p.condition ? (CONDITION_LABELS[p.condition] ?? p.condition) : "", p.price, p.isAvailable ? "نعم" : "لا", p.notes ?? "",
+    ]);
+    downloadText(toCsv(header, rows), `${safeFilename(supplier.name, "supplier")}-products.csv`);
   };
 
   const handleDownloadTemplate = () => {
     const header = ["اسم المنتج", "السعر", "التصنيف", "CPU", "RAM", "التخزين", "الشاشة", "GPU", "الحالة", "متوفر", "ملاحظات"];
     const sample = ["مثال: Dell XPS 15", "45000", "لاب توب", "i7-12th", "16GB", "512GB SSD", '15.6"', "RTX 4060", "جديد", "نعم", "ضمان سنة"];
-    const csv = "\uFEFF" + [header, sample]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-      .join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url;
-    a.download = "supplier-products-template.csv"; a.click();
-    URL.revokeObjectURL(url);
+    downloadText(toCsv(header, [sample]), "supplier-products-template.csv");
   };
 
   const handleImportFile = async (file: File) => {
@@ -455,14 +444,14 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                            {product.cpu && <span className="text-[10px] text-text-muted">{product.cpu}</span>}
-                            {product.ram && <span className="text-[10px] text-text-muted">• {product.ram}</span>}
-                            {product.storage && <span className="text-[10px] text-text-muted">• {product.storage}</span>}
-                          </div>
+                          {specsLine(product) && <p className="mt-0.5 text-[11px] text-text-muted line-clamp-2">{specsLine(product)}</p>}
                         </div>
                         <div className="text-right shrink-0">
                           <span className="text-sm font-bold text-primary">{product.price.toLocaleString("ar-EG")} ج.م</span>
+                          {(() => {
+                            const d = priceAgeDays(product); if (d === null) return null; const stale = d >= STALE_DAYS;
+                            return <span className={`mt-0.5 block text-[10px] font-bold ${stale ? "text-amber-600" : "text-text-muted"}`}>{stale ? "⚠️ " : ""}{ageLabel(d)}</span>;
+                          })()}
                           <span className="block text-[10px] text-text-muted mt-0.5">{isExpanded ? "▲" : "▼"}</span>
                         </div>
                       </button>

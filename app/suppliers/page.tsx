@@ -9,9 +9,11 @@ import SupplierFormModal from "@/features/suppliers/components/SupplierFormModal
 import SupplierDrawer from "@/features/suppliers/components/SupplierDrawer";
 import ProductFormModal from "@/features/suppliers/components/ProductFormModal";
 import PasteProductsModal from "@/features/suppliers/components/PasteProductsModal";
-import { CATEGORY_ICONS, type ClientSupplier, type ClientSupplierProduct } from "@/features/suppliers/client-types";
+import { CATEGORY_ICONS, CATEGORY_LABELS, CONDITION_LABELS, type ClientSupplier, type ClientSupplierProduct } from "@/features/suppliers/client-types";
 import { normalizeQuery, matchesProduct, matchesSupplierFields } from "@/features/suppliers/search";
 import { parseSuppliersCsv, parsePrice as parseCsvPrice } from "@/features/suppliers/csv-import";
+import { specsLine, priceAgeDays, priceUpdatedAt, ageLabel, STALE_DAYS } from "@/features/suppliers/product-display";
+import { toCsv, downloadText, downloadUrl, safeFilename } from "@/features/suppliers/csv-export";
 import { telHref, whatsappHref } from "@/features/suppliers/phone";
 import { useToast, ToastViewport } from "@/features/suppliers/components/Toast";
 import { useEffect, useRef } from "react";
@@ -46,6 +48,8 @@ export default function SuppliersPage() {
   const [importingSuppliers, setImportingSuppliers] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [isPasteOpen, setIsPasteOpen] = useState(false);
+  const [view, setView] = useState<"suppliers" | "products">("suppliers");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const { toasts, show, dismiss } = useToast();
 
   // ── Auth check ─────────────────────────────────────────────
@@ -88,7 +92,7 @@ export default function SuppliersPage() {
   }, [search, priceValue]);
 
   // إعادة ضبط عدد البطاقات المعروضة عند تغيّر أي عامل تصفية/بحث
-  useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter]);
+  useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter, view, sortDir]);
 
   const { suppliers, loading, refreshing, invalidate } = useSuppliersData(authStatus === "authenticated");
 
@@ -149,6 +153,34 @@ export default function SuppliersPage() {
     [filtered, matchedMap]
   );
 
+  // قائمة المنتجات المسطّحة: نفس البحث والفلاتر، الأرخص أولاً وغير المتوفر في الآخر
+  const productRows = useMemo(() => {
+    const q = normalizeQuery(debouncedSearch);
+    const pv = parsePrice(debouncedPrice);
+    const cpuKey = normalizeQuery(cpuFilter);
+    const rows: { p: ClientSupplierProduct; s: ClientSupplier }[] = [];
+    for (const s of suppliers) {
+      const supplierHit = q !== "" && normalizeQuery(s.name).includes(q);
+      for (const p of s.products ?? []) {
+        if (q && !supplierHit && !matchesProduct(p, q)) continue;
+        if (pv !== null && (priceOp === "lt" ? p.price > pv : p.price < pv)) continue;
+        if (cpuKey && normalizeQuery(p.cpu) !== cpuKey) continue;
+        rows.push({ p, s });
+      }
+    }
+    const dir = sortDir === "asc" ? 1 : -1;
+    rows.sort((a, b) => (Number(!a.p.isAvailable) - Number(!b.p.isAvailable)) || (a.p.price - b.p.price) * dir);
+    return rows;
+  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, sortDir]);
+
+  // ما يُصدَّر عند الضغط على "تصدير النتائج الحالية": ما تراه الآن في أي من العرضين
+  const resultPairs = useMemo(
+    () => view === "products"
+      ? productRows
+      : filtered.flatMap((s) => (matchedMap.get(s._id) ?? s.products ?? []).map((p) => ({ p, s }))),
+    [view, productRows, filtered, matchedMap]
+  );
+
   const selectedSupplier = useMemo(
     () => suppliers.find((s) => s._id === selectedSupplierId) ?? null,
     [suppliers, selectedSupplierId]
@@ -156,38 +188,38 @@ export default function SuppliersPage() {
 
   const handleExportAll = async (format: "json" | "csv") => {
     if (format === "csv") {
-      window.open("/api/suppliers/export?format=csv", "_blank");
+      downloadUrl("/api/suppliers/export?format=csv");
     } else {
       const res = await fetch("/api/suppliers/export?format=json");
       if (!res.ok) { show("فشل التصدير.", "error"); return; }
       const data = await res.json();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `suppliers-export-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadText(JSON.stringify(data, null, 2), `suppliers-export-${Date.now()}.json`, "application/json");
     }
   };
 
-  const handleExportSuppliersCsv = () => {
-    window.open("/api/suppliers/export?format=suppliers", "_blank");
+  const handleExportSuppliersCsv = () => downloadUrl("/api/suppliers/export?format=suppliers");
+
+  const handleExportResults = () => {
+    if (resultPairs.length === 0) { show("لا توجد نتائج للتصدير.", "info"); return; }
+    const header = ["كود المورد", "اسم المورد", "اسم المنتج", "التصنيف", "CPU", "RAM", "تخزين", "شاشة", "GPU", "الحالة", "السعر", "متوفر", "ملاحظات", "هاتف المورد", "آخر تحديث للسعر"];
+    const rows = resultPairs.map(({ p, s }) => [
+      s.code, s.name, p.name,
+      p.category ? (CATEGORY_LABELS[p.category] ?? p.category) : "",
+      p.cpu ?? "", p.ram ?? "", p.storage ?? "", p.screenSize ?? "", p.gpu ?? "",
+      p.condition ? (CONDITION_LABELS[p.condition] ?? p.condition) : "",
+      p.price, p.isAvailable ? "نعم" : "لا", p.notes ?? "",
+      s.phones[0] ?? "",
+      (() => { const d = priceUpdatedAt(p); return d ? new Date(d).toLocaleDateString("en-CA") : ""; })(),
+    ]);
+    const tag = search.trim() ? `-${safeFilename(search.trim(), "")}` : "";
+    downloadText(toCsv(header, rows), `suppliers-results${tag}-${new Date().toISOString().slice(0, 10)}.csv`);
+    show(`تم تصدير ${rows.length} منتج.`, "success");
   };
 
   const handleDownloadSupplierTemplate = () => {
     const header = ["اسم المورد", "الكود", "الهواتف", "العنوان", "الموقع", "فيسبوك", "ملاحظات"];
     const sample = ["مثال: شركة التقنية", "", "01000000000، 01111111111", "القاهرة - مدينة نصر", "www.example.com", "www.facebook.com/example", "خصم 5% على الكمية"];
-    const csv = "\uFEFF" + [header, sample]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-      .join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "suppliers-template.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText(toCsv(header, [sample]), "suppliers-template.csv");
   };
 
   const handleImportSuppliers = async (file: File) => {
@@ -300,6 +332,11 @@ export default function SuppliersPage() {
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); handleExportSuppliersCsv(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📥 تصدير موردين (CSV)</button>
                 <div className="h-px bg-border" />
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); setIsPasteOpen(true); }} className="w-full text-right px-3 py-3 text-xs font-bold text-primary hover:bg-bg active:bg-bg transition-colors">📋 لصق منتجات من Excel</button>
+                <button type="button" role="menuitem" disabled={resultPairs.length === 0}
+                  onClick={() => { setOverflowOpen(false); handleExportResults(); }}
+                  className="w-full text-right px-3 py-3 text-xs font-bold text-primary hover:bg-bg active:bg-bg transition-colors disabled:opacity-40">
+                  📥 تصدير النتائج الحالية ({resultPairs.length})
+                </button>
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); handleExportAll("csv"); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📄 تصدير منتجات (CSV)</button>
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); handleExportAll("json"); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📦 تصدير منتجات (JSON)</button>
               </div>
@@ -339,6 +376,22 @@ export default function SuppliersPage() {
                 <span className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-primary text-white text-[10px]">{activeFilterCount}</span>
               )}
             </button>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <div className="flex flex-1 rounded-xl bg-bg border border-border p-0.5" role="tablist">
+              {([["suppliers", "🏪 الموردون", filtered.length], ["products", "📦 المنتجات", productRows.length]] as const).map(([key, label, n]) => (
+                <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
+                  className={`flex-1 min-h-[40px] rounded-lg text-xs font-bold transition-colors ${view === key ? "bg-primary text-white" : "text-text-muted"}`}>
+                  {label} <span className="opacity-80">({n})</span>
+                </button>
+              ))}
+            </div>
+            {view === "products" && (
+              <button type="button" onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                className="shrink-0 h-11 px-3 rounded-xl border border-border bg-bg text-xs font-bold text-text">
+                السعر {sortDir === "asc" ? "↑ الأقل" : "↓ الأعلى"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -428,7 +481,7 @@ export default function SuppliersPage() {
         )}
 
         {/* No results */}
-        {!loading && suppliers.length > 0 && filtered.length === 0 && (
+        {!loading && suppliers.length > 0 && (view === "suppliers" ? filtered.length === 0 : productRows.length === 0) && (
           <div className="text-center py-12">
             <p className="text-4xl mb-3">🔍</p>
             <p className="text-sm text-text-muted">
@@ -441,7 +494,7 @@ export default function SuppliersPage() {
         )}
 
         {/* Suppliers list */}
-        {!loading && filtered.length > 0 && (
+        {!loading && view === "suppliers" && filtered.length > 0 && (
           <div className="space-y-3">
             {filtered.slice(0, visible).map((supplier) => {
               const matched = matchedMap.get(supplier._id) ?? [];
@@ -517,8 +570,7 @@ export default function SuppliersPage() {
                         {search ? "نتائج داخل المنتجات" : "منتجات مطابقة"} ({matched.length})
                       </p>
                       {matched.slice(0, 3).map((p) => {
-                        const specs =
-                          [p.cpu, p.ram, p.storage, p.screenSize, p.gpu].filter(Boolean).join(" · ") || p.specs || "";
+                        const specs = specsLine(p);
                         return (
                           <div key={p._id} className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -546,6 +598,60 @@ export default function SuppliersPage() {
                 className="w-full py-3 text-sm font-bold text-primary bg-bg border border-border rounded-2xl active:scale-[0.99] transition-transform"
               >
                 عرض المزيد ({filtered.length - visible})
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Products flat list */}
+        {!loading && view === "products" && productRows.length > 0 && (
+          <div className="space-y-2">
+            {productRows.slice(0, visible).map(({ p, s }) => {
+              const days = priceAgeDays(p);
+              const stale = days !== null && days >= STALE_DAYS;
+              const specs = specsLine(p);
+              const phone = s.phones[0];
+              return (
+                <div key={p._id} role="button" tabIndex={0}
+                  onClick={() => setSelectedSupplierId(s._id)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedSupplierId(s._id); } }}
+                  className={`w-full text-right bg-bg border rounded-2xl p-3 active:scale-[0.99] transition-all cursor-pointer ${p.isAvailable ? "border-border hover:border-primary/50" : "border-border/60 opacity-70"}`}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-text line-clamp-2">{p.category ? `${CATEGORY_ICONS[p.category]} ` : ""}{p.name}</p>
+                      {specs && <p className="text-[12px] text-text-muted line-clamp-2">{specs}</p>}
+                    </div>
+                    <div className="text-left shrink-0">
+                      <span className="block text-base font-bold text-primary">{p.price.toLocaleString("ar-EG")}</span>
+                      <span className="block text-[10px] text-text-muted">ج.م</span>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-xs text-text-muted">🏪 {s.name}</span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {!p.isAvailable && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">غير متوفر</span>}
+                      {days !== null && (
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${stale ? "text-amber-600 bg-amber-500/10" : "text-text-muted bg-border/60"}`}>
+                          {stale ? "⚠️ " : ""}{ageLabel(days)}
+                        </span>
+                      )}
+                      {phone && (
+                        <a href={telHref(phone)} onClick={(e) => e.stopPropagation()} aria-label={`اتصال بـ ${s.name}`}
+                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-primary/10 text-primary">📞</a>
+                      )}
+                      {phone && whatsappHref(phone) && (
+                        <a href={whatsappHref(phone)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} aria-label={`واتساب ${s.name}`}
+                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">💬</a>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+            {productRows.length > visible && (
+              <button onClick={() => setVisible((v) => v + PAGE)}
+                className="w-full py-3 text-sm font-bold text-primary bg-bg border border-border rounded-2xl active:scale-[0.99] transition-transform">
+                عرض المزيد ({productRows.length - visible})
               </button>
             )}
           </div>
