@@ -253,17 +253,32 @@ export default function FinancePage() {
 
         {/* ── Summary Cards ──────────────────────────────────── */}
         {/* Net Worth — full width hero */}
-        <div className="bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs">
+        <button
+          type="button"
+          onClick={() => {
+            if (!isSensitiveRevealed) {
+              setIsUnlockModalOpen(true);
+            }
+          }}
+          className={`w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right transition-all active:scale-[0.99] ${!isSensitiveRevealed ? "hover:border-primary/40 cursor-pointer group" : "cursor-default"
+            }`}
+        >
           <div>
-            <p className="text-[11px] text-text-muted font-bold">السيولة</p>
-            <p className="text-2xl font-black text-text mt-0.5 tracking-tight leading-none">
-              {summary ? formatMoney(summary.liquidity) : "—"}
+            <p className="text-[11px] text-text-muted font-bold flex items-center gap-1.5">
+              <span>السيولة</span>
+              {!isSensitiveRevealed && (
+                <span className="text-[10px] opacity-60 group-hover:opacity-100 transition-opacity">🔒</span>
+              )}
+            </p>
+            <p className={`text-2xl font-black mt-0.5 leading-none ${isSensitiveRevealed ? "text-text tracking-tight" : "text-text-muted tracking-widest select-none"
+              }`}>
+              {isSensitiveRevealed ? (summary ? formatMoney(summary.liquidity) : "—") : "••••••"}
             </p>
           </div>
           <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-xl shrink-0">
             💵
           </div>
-        </div>
+        </button>
 
         {/* Sensitive metrics control header */}
         <div className="flex items-center justify-between text-xs px-1">
@@ -280,11 +295,10 @@ export default function FinancePage() {
                 setIsUnlockModalOpen(true);
               }
             }}
-            className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer ${
-              isSensitiveRevealed
+            className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer ${isSensitiveRevealed
                 ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 hover:bg-amber-500/20"
                 : "bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
-            }`}
+              }`}
           >
             <span>{isSensitiveRevealed ? "🔒 قفل وإخفاء" : "🔑 فك القفل"}</span>
           </button>
@@ -305,11 +319,10 @@ export default function FinancePage() {
                   setIsUnlockModalOpen(true);
                 }
               }}
-              className={`bg-surface border rounded-2xl p-3 flex flex-col gap-1.5 text-right transition-all ${
-                !isSensitiveRevealed
+              className={`bg-surface border rounded-2xl p-3 flex flex-col gap-1.5 text-right transition-all ${!isSensitiveRevealed
                   ? "border-border hover:border-primary/40 cursor-pointer group shadow-2xs"
                   : "border-border cursor-default shadow-2xs"
-              }`}
+                }`}
             >
               <div className={`flex items-center justify-between text-[10px] font-bold ${color}`}>
                 <div className="flex items-center gap-1 min-w-0">
@@ -320,11 +333,10 @@ export default function FinancePage() {
                   <span className="text-[10px] opacity-60 group-hover:opacity-100 transition-opacity shrink-0">🔒</span>
                 )}
               </div>
-              <p className={`text-xs font-black leading-none ${
-                !isSensitiveRevealed
+              <p className={`text-xs font-black leading-none ${!isSensitiveRevealed
                   ? "text-text-muted tracking-widest select-none py-0.5"
                   : "text-text"
-              }`}>
+                }`}>
                 {isSensitiveRevealed
                   ? (val !== undefined ? formatMoney(val) : "—")
                   : "••••••"}
@@ -343,8 +355,8 @@ export default function FinancePage() {
                 key={id}
                 onClick={() => setActiveTab(id)}
                 className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl text-[10px] font-bold transition-all leading-tight ${active
-                    ? "bg-primary text-white shadow-xs"
-                    : "text-text-muted hover:text-text"
+                  ? "bg-primary text-white shadow-xs"
+                  : "text-text-muted hover:text-text"
                   }`}
               >
                 <span className="text-base leading-none">{icon}</span>
@@ -372,8 +384,8 @@ export default function FinancePage() {
                   key={f.id}
                   onClick={() => setTxFilter(f.id)}
                   className={`px-3 py-1.5 rounded-xl whitespace-nowrap border text-xs font-bold shrink-0 transition-all ${txFilter === f.id
-                      ? "bg-primary/10 border-primary text-primary"
-                      : "bg-surface border-border text-text-muted"
+                    ? "bg-primary/10 border-primary text-primary"
+                    : "bg-surface border-border text-text-muted"
                     }`}
                 >
                   {f.label}
