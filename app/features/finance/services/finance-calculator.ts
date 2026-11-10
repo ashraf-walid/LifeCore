@@ -1,6 +1,7 @@
 // app/features/finance/services/finance-calculator.ts
 import { Types } from "mongoose";
-import { Transaction, Product, Wallet, FinancePerson } from "@/features/finance/models";
+import { Transaction, Product, Wallet, FinancePerson, Category } from "@/features/finance/models";
+import type { Scope } from "@/features/finance/types";
 
 /**
  * Round a number to 2 decimal places (JOD currency-safe).
@@ -10,6 +11,96 @@ import { Transaction, Product, Wallet, FinancePerson } from "@/features/finance/
  */
 export function roundTo2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Scope derivation (business vs personal)
+// ─────────────────────────────────────────────────────────────────────────────
+// Single source of truth for the `scope` field on a Transaction. Used by
+// POST /transactions and PATCH /transactions/[id] so both paths agree.
+//
+// Rules (in order):
+//   1) transfer                      → no scope (absent)
+//   2) productId present             → reserve ? "personal" : "business"
+//   3) else categoryId present       → category.scope
+//   4) else personId present         → accountType === "trade" ? "business" : "personal"
+//   5) else                          → bodyScope ?? "personal"
+//
+// A caller-supplied scope that CONFLICTS with a derived value (cases 2–4)
+// is rejected with an Arabic error. Scope never touches wallet/person balances.
+
+export type DeriveScopeInput = {
+  type: string;
+  productId?: Types.ObjectId | string | null;
+  categoryId?: Types.ObjectId | string | null;
+  personId?: Types.ObjectId | string | null;
+  bodyScope?: Scope | null;
+};
+
+export type DeriveScopeResult =
+  | { ok: true; scope?: Scope; derived: boolean }
+  | { ok: false; error: string };
+
+const SCOPE_LABEL_AR: Record<Scope, string> = {
+  business: "تجارة",
+  personal: "شخصي",
+};
+
+export async function deriveTransactionScope(
+  input: DeriveScopeInput
+): Promise<DeriveScopeResult> {
+  const { type, productId, categoryId, personId, bodyScope } = input;
+
+  if (bodyScope !== undefined && bodyScope !== null && bodyScope !== "business" && bodyScope !== "personal") {
+    return { ok: false, error: "قيمة النطاق غير صحيحة (يجب أن تكون تجارة أو شخصي)." };
+  }
+
+  // 1) Transfers are internal wallet movements — they never carry a scope.
+  if (type === "transfer") {
+    return { ok: true, scope: undefined, derived: true };
+  }
+
+  // 2) Product-linked → follows the product role.
+  if (productId && Types.ObjectId.isValid(productId)) {
+    const product = await Product.findById(productId).select("role").lean();
+    const scope: Scope = product?.role === "reserve" ? "personal" : "business";
+    if (bodyScope && bodyScope !== scope) {
+      return {
+        ok: false,
+        error: `نطاق المعاملة مستنتج من الأصل (${SCOPE_LABEL_AR[scope]}) ولا يمكن تعيينه يدوياً بشكل مخالف.`,
+      };
+    }
+    return { ok: true, scope, derived: true };
+  }
+
+  // 3) Category-linked → follows the category scope.
+  if (categoryId && Types.ObjectId.isValid(categoryId)) {
+    const category = await Category.findById(categoryId).select("scope").lean();
+    const scope: Scope = (category?.scope as Scope) ?? "personal";
+    if (bodyScope && bodyScope !== scope) {
+      return {
+        ok: false,
+        error: `نطاق المعاملة مستنتج من التصنيف (${SCOPE_LABEL_AR[scope]}) ولا يمكن تعيينه يدوياً بشكل مخالف.`,
+      };
+    }
+    return { ok: true, scope, derived: true };
+  }
+
+  // 4) Person-linked (no product/category) → follows the person account type.
+  if (personId && Types.ObjectId.isValid(personId)) {
+    const person = await FinancePerson.findById(personId).select("accountType").lean();
+    const scope: Scope = person?.accountType === "trade" ? "business" : "personal";
+    if (bodyScope && bodyScope !== scope) {
+      return {
+        ok: false,
+        error: `نطاق المعاملة مستنتج من نوع حساب الشخص (${SCOPE_LABEL_AR[scope]}) ولا يمكن تعيينه يدوياً بشكل مخالف.`,
+      };
+    }
+    return { ok: true, scope, derived: true };
+  }
+
+  // 5) Free-standing → caller value, defaulting to personal.
+  return { ok: true, scope: bodyScope ?? "personal", derived: false };
 }
 
 /**
@@ -92,11 +183,11 @@ export function roundTo2(n: number): number {
  * - If stock reaches 0, cost pool resets so subsequent purchases start clean.
  */
 export function replayProductTransactions(
-  transactions: Array<{ 
+  transactions: Array<{
     _id?: Types.ObjectId | string;
-    type: string; 
-    quantity?: number; 
-    amount?: number; 
+    type: string;
+    quantity?: number;
+    amount?: number;
     unitCost?: number;
     relatedTransactionId?: Types.ObjectId | string;
   }>,
@@ -113,7 +204,7 @@ export function replayProductTransactions(
   let averageCost = defaultPrice;
   let realizedProfit = 0;
   const EPS = 1e-9; // Epsilon: prevents false resets from floating-point drift
-  
+
   // NEW: Map to store replay-computed COGS for each sale (single source of truth)
   const salesCOGS = new Map<string, { unitCost: number; cogs: number }>();
 
@@ -280,7 +371,7 @@ export async function getWalletBalance(
   options: { session?: any } = {}
 ): Promise<number> {
   const oid = new Types.ObjectId(walletId);
-  
+
   // Fetch all transactions that affect this wallet
   const transactions = await Transaction.find({
     $or: [
@@ -340,7 +431,7 @@ export async function getPersonBalance(
   options: { session?: any } = {}
 ): Promise<number> {
   const oid = new Types.ObjectId(personId);
-  
+
   // Fetch all transactions affecting this person
   const transactions = await Transaction.find({
     personId: oid,
@@ -512,9 +603,9 @@ export async function checkProductTemporalIntegrity(
         const isXferIn = t === "transfer" && !!tx.toWalletId;
         const isXferOut = t === "transfer" && !!tx.walletId && !tx.toWalletId;
         if (t === "income" || t === "deposit" || t === "borrowing" || t === "collection" ||
-            t === "sale" || t === "purchase_return" || isXferIn) return 0;
+          t === "sale" || t === "purchase_return" || isXferIn) return 0;
         if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" ||
-            t === "repayment" || t === "sale_return" || isXferOut) return 2;
+          t === "repayment" || t === "sale_return" || isXferOut) return 2;
         return 1;
       };
       const groupDiff = flowGroup(a) - flowGroup(b);
@@ -610,9 +701,9 @@ export async function checkWalletTemporalIntegrity(
         const isXferIn = t === "transfer" && !!tx.toWalletId;
         const isXferOut = t === "transfer" && !!tx.walletId && !tx.toWalletId;
         if (t === "income" || t === "deposit" || t === "borrowing" || t === "collection" ||
-            t === "sale" || t === "purchase_return" || isXferIn) return 0;
+          t === "sale" || t === "purchase_return" || isXferIn) return 0;
         if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" ||
-            t === "repayment" || t === "sale_return" || isXferOut) return 2;
+          t === "repayment" || t === "sale_return" || isXferOut) return 2;
         return 1;
       };
       const groupDiff = flowGroup(a) - flowGroup(b);
@@ -886,7 +977,7 @@ export async function validateSaleReturn(returnTx: {
   const sess = returnTx.session || null;
   // 1. Fetch the original sale
   const originalSale = await Transaction.findById(returnTx.relatedTransactionId).session(sess).lean();
-  
+
   if (!originalSale) {
     return { valid: false, error: "المعاملة الأصلية المرتبطة (relatedTransactionId) غير موجودة." };
   }
@@ -903,7 +994,7 @@ export async function validateSaleReturn(returnTx: {
   // 3. Validate return date ≥ sale date (temporal ordering for replay)
   const saleDate = new Date(originalSale.date);
   const returnDate = new Date(returnTx.date);
-  
+
   if (returnDate < saleDate) {
     return {
       valid: false,
@@ -920,10 +1011,10 @@ export async function validateSaleReturn(returnTx: {
     previousReturnsQuery._id = { $ne: returnTx.excludeId };
   }
   const previousReturns = await Transaction.find(previousReturnsQuery).session(sess).lean();
-  
+
   const totalReturnedQuantity = previousReturns.reduce((sum, r) => sum + (r.quantity ?? 0), 0);
   const remainingQuantity = (originalSale.quantity ?? 0) - totalReturnedQuantity;
-  
+
   if (returnTx.quantity > remainingQuantity) {
     return {
       valid: false,
@@ -937,12 +1028,12 @@ export async function validateSaleReturn(returnTx: {
   if (originalSale.type === "sale") {
     // Cash sale: full refund (all money goes back to customer)
     calculatedRefundAmount = returnTx.amount;
-    
+
     // Validate walletId is provided
     if (!returnTx.walletId) {
       return { valid: false, error: "مرتجع البيع النقدي يحتاج إلى تحديد المحفظة لصرف الاسترداد (walletId)." };
     }
-    
+
     // personId must NOT be present for cash sale returns
     if (returnTx.personId) {
       return { valid: false, error: "مرتجع البيع النقدي لا يجب أن يحتوي على معرف شخص (personId)." };
@@ -952,7 +1043,7 @@ export async function validateSaleReturn(returnTx: {
     if (!returnTx.personId) {
       return { valid: false, error: "مرتجع البيع الآجل يحتاج إلى تحديد الشخص (personId)." };
     }
-    
+
     if (!originalSale.personId || originalSale.personId.toString() !== returnTx.personId.toString()) {
       return { valid: false, error: "معرف الشخص في المرتجع يجب أن يطابق العميل في البيعة الآجلة الأصلية." };
     }
@@ -1014,7 +1105,7 @@ export async function validateSaleReturn(returnTx: {
       // But never exceed the net cash actually in hand
       calculatedRefundAmount = Math.min(calculatedRefundAmount, netCashCollected);
     }
-    
+
     // If refunding cash, walletId is required
     if (calculatedRefundAmount > 0 && !returnTx.walletId) {
       return {
@@ -1046,29 +1137,29 @@ export async function checkTransactionDependencies(
   options: { session?: any } = {}
 ): Promise<{ hasDependent: boolean; dependentTypes?: string[]; count?: number }> {
   const oid = new Types.ObjectId(transactionId);
-  
+
   // Find all transactions that reference this one
   const dependents = await Transaction.find({
     relatedTransactionId: oid,
   })
     .session(options.session || null)
     .lean();
-  
+
   if (dependents.length === 0) {
     return { hasDependent: false };
   }
-  
+
   // Group by type for better error messages
   const typeCount = new Map<string, number>();
   for (const dep of dependents) {
     typeCount.set(dep.type, (typeCount.get(dep.type) ?? 0) + 1);
   }
-  
+
   const dependentTypes = Array.from(typeCount.entries()).map(([type, count]) => {
     const typeNameAr = TYPE_NAMES_AR[type] ?? type;
     return `${typeNameAr} (${count})`;
   });
-  
+
   return {
     hasDependent: true,
     dependentTypes,
@@ -1155,10 +1246,10 @@ export function computeInstallmentStatus(
   );
 
   return {
-    state:         shortfall > 0 ? "overdue" : "ok",
+    state: shortfall > 0 ? "overdue" : "ok",
     overdueAmount: shortfall,
-    monthsBehind:  shortfall > 0 ? Math.ceil(shortfall / plan.amount) : 0,
-    nextDue:       due.toISOString(),
+    monthsBehind: shortfall > 0 ? Math.ceil(shortfall / plan.amount) : 0,
+    nextDue: due.toISOString(),
   };
 }
 

@@ -82,12 +82,17 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     const body = await req.json();
-    const { name, phone, notes, installment } = body;
+    const { name, phone, notes, accountType, installment } = body;
+
+    if (accountType !== undefined && !["trade", "personal", "mixed"].includes(accountType)) {
+      return NextResponse.json({ error: "نوع الحساب غير صحيح." }, { status: 400 });
+    }
 
     const setFields: Record<string, unknown> = {};
     if (name !== undefined) setFields.name = String(name).trim();
     if (phone !== undefined) setFields.phone = String(phone).trim();
     if (notes !== undefined) setFields.notes = String(notes).trim();
+    if (accountType !== undefined) setFields.accountType = accountType;
 
     // installment === null  → remove the plan
     // installment = {...}   → set/replace the plan
@@ -118,6 +123,23 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
 
     if (!person) {
       return NextResponse.json({ error: "الشخص غير موجود." }, { status: 404 });
+    }
+
+    // When the account type changes, re-derive the scope of this person's
+    // person-only transactions (no product, no category, not a transfer) so the
+    // business/personal split stays consistent with the new type. Product- or
+    // category-linked transactions keep their own derived scope.
+    if (accountType !== undefined) {
+      const newScope = accountType === "trade" ? "business" : "personal";
+      await Transaction.updateMany(
+        {
+          personId: new Types.ObjectId(id),
+          productId: null,
+          categoryId: null,
+          type: { $ne: "transfer" },
+        },
+        { $set: { scope: newScope } }
+      );
     }
 
     return NextResponse.json(person);

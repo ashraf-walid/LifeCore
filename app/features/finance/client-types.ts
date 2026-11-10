@@ -4,6 +4,15 @@
 export type WalletType = "cash" | "bank" | "digital";
 export type WalletStatus = "active" | "archived";
 
+/** Trade vs personal split (RESULTS / WORKING CAPITAL). */
+export type Scope = "business" | "personal";
+
+/** trading (default) = goods; reserve = gold/savings kept aside. */
+export type ProductRole = "trading" | "reserve";
+
+/** Classifies a person's balance: trade / personal / mixed. */
+export type AccountType = "trade" | "personal" | "mixed";
+
 export interface ClientWallet {
   _id: string;
   name: string;
@@ -24,6 +33,8 @@ export interface ClientWallet {
 export interface ClientCategory {
   _id: string;
   name: string;
+  /** Trade vs personal — drives the scope of transactions using this category. */
+  scope: Scope;
   createdAt?: string;
 }
 
@@ -32,6 +43,8 @@ export interface ClientFinancePerson {
   name: string;
   phone?: string;
   notes?: string;
+  /** Classifies the person's balance: trade / personal / mixed. */
+  accountType?: AccountType;
   balance?: number;
   installment?: { amount: number; dueDay: number; startDate: string };
   installmentStatus?: {
@@ -47,6 +60,7 @@ export interface ClientProduct {
   _id: string;
   name: string;
   purchasePrice: number; // Reference/default cost
+  role: ProductRole;     // trading (default) | reserve
   averageCost?: number;  // Perpetual moving average cost
   quantity: number;
   notes?: string;
@@ -86,6 +100,8 @@ export interface ClientTransaction {
   refundAmount?: number; // Actual cash refunded in sale_return transactions
   paidAmount?: number;
   categoryId?: string | { _id: string; name: string };
+  /** Trade vs personal. Absent for transfers. */
+  scope?: Scope;
   relatedTransactionId?: string;
   notes?: string;
   createdAt?: string;
@@ -107,6 +123,49 @@ export interface FinanceSummaryData {
     _id: string;
     name: string;
     phone?: string;
+    accountType?: AccountType;
     balance: number;
   }>;
+  /** Always computed — the client shows the block matching the selected scope. */
+  business: ScopeBusinessBlock;
+  reserve: ScopeReserveBlock;
+  personal: ScopePersonalBlock;
+  /** All wallet balances + reserve.value. */
+  deployable: number;
+  /** The month the monthly figures were computed for (YYYY-MM). */
+  month: string;
+}
+
+export interface ScopeBusinessBlock {
+  /** Sum of replay realizedProfit over trading products (lifetime). */
+  realizedProfit: number;
+  /** sale/credit_sale profit in the selected month (amount − replay COGS). */
+  profitThisMonth: number;
+  /** Sum of "expense" transactions with scope "business" (lifetime). */
+  businessExpensesTotal: number;
+  businessExpensesThisMonth: number;
+  netProfit: number;
+  netProfitThisMonth: number;
+  /** Inventory at cost (replay) of trading products with stock > 0. */
+  inventoryValue: number;
+  /** Positive trade-person balances. */
+  receivables: number;
+  /** Absolute negative trade-person balances. */
+  payables: number;
+  workingCapital: number;
+  /** Mixed-account persons — shown separately, NOT inside working capital. */
+  mutualAccounts: Array<{ personId: string; name: string; net: number }>;
+}
+
+export interface ScopeReserveBlock {
+  /** Inventory at cost (replay) of reserve products with stock > 0. */
+  value: number;
+}
+
+export interface ScopePersonalBlock {
+  incomeThisMonth: number;
+  expensesThisMonth: number;
+  netThisMonth: number;
+  /** Absolute negative personal-person balances. */
+  liabilities: number;
 }

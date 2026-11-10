@@ -81,7 +81,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     const body = await req.json();
-    const { name, purchasePrice, notes } = body;
+    const { name, purchasePrice, notes, role } = body;
 
     const update: Record<string, unknown> = {};
     if (name !== undefined) {
@@ -91,6 +91,27 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     if (purchasePrice !== undefined) {
       if (Number(purchasePrice) < 0) return NextResponse.json({ error: "سعر الشراء لا يمكن أن يكون سالباً." }, { status: 400 });
       update.purchasePrice = Number(purchasePrice);
+    }
+    if (role !== undefined) {
+      if (role !== "trading" && role !== "reserve") {
+        return NextResponse.json({ error: "دور الأصل غير صحيح (trading أو reserve)." }, { status: 400 });
+      }
+      // Once a product has transactions its role is frozen: changing it would
+      // silently re-classify every linked transaction's scope.
+      const current = await Product.findById(id).select("role").lean();
+      if (!current) {
+        return NextResponse.json({ error: "المنتج غير موجود." }, { status: 404 });
+      }
+      if (current.role !== role) {
+        const txCount = await Transaction.countDocuments({ productId: new Types.ObjectId(id) });
+        if (txCount > 0) {
+          return NextResponse.json(
+            { error: "لا يمكن تغيير دور الأصل لوجود معاملات مالية مرتبطة به." },
+            { status: 400 }
+          );
+        }
+      }
+      update.role = role;
     }
     if (notes !== undefined) {
       update.notes = notes.trim();

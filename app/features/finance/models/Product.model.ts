@@ -17,6 +17,12 @@ const ProductSchema = new Schema<IProduct>(
       required: [true, "Purchase price is required"],
       min: [0, "Purchase price cannot be negative"],
     },
+    // trading = goods (default); reserve = gold/savings kept aside.
+    role: {
+      type: String,
+      enum: ["trading", "reserve"],
+      default: "trading",
+    },
     notes: {
       type: String,
       trim: true,

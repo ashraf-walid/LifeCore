@@ -25,10 +25,14 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     const body = await req.json();
-    const { name } = body;
+    const { name, scope } = body;
 
     if (!name?.trim()) {
       return NextResponse.json({ error: "اسم الفئة لا يمكن أن يكون فارغاً." }, { status: 400 });
+    }
+
+    if (scope !== undefined && scope !== "business" && scope !== "personal") {
+      return NextResponse.json({ error: "نطاق التصنيف غير صحيح (business أو personal)." }, { status: 400 });
     }
 
     const trimmedName = name.trim();
@@ -46,9 +50,29 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       );
     }
 
+    const update: Record<string, unknown> = { name: trimmedName };
+    if (scope !== undefined) {
+      // Once a category has transactions its scope is frozen: changing it would
+      // silently re-classify every transaction filed under it.
+      const current = await Category.findById(id).select("scope").lean();
+      if (!current) {
+        return NextResponse.json({ error: "الفئة غير موجودة." }, { status: 404 });
+      }
+      if (current.scope !== scope) {
+        const txCount = await Transaction.countDocuments({ categoryId: new Types.ObjectId(id) });
+        if (txCount > 0) {
+          return NextResponse.json(
+            { error: "لا يمكن تغيير نطاق التصنيف لوجود معاملات مالية مرتبطة به." },
+            { status: 400 }
+          );
+        }
+      }
+      update.scope = scope;
+    }
+
     const category = await Category.findByIdAndUpdate(
       id,
-      { $set: { name: trimmedName } },
+      { $set: update },
       { new: true, runValidators: true }
     ).lean();
 

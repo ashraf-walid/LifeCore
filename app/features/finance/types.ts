@@ -5,6 +5,33 @@
 import { Types } from "mongoose";
 
 // ─────────────────────────────────────────────
+// Shared enums
+// ─────────────────────────────────────────────
+
+/**
+ * Scope separates trade (business) from personal money in the RESULTS /
+ * WORKING CAPITAL split. It never affects wallet or person balances.
+ */
+export type Scope = "business" | "personal";
+
+/**
+ * Product role:
+ *   trading → normal goods; counts toward trade profit & working capital.
+ *   reserve → gold/savings kept aside; excluded from trade profit & working capital.
+ */
+export type ProductRole = "trading" | "reserve";
+
+/**
+ * Person account type — classifies a financial contact's balance so it can be
+ * reported in the right bucket (trade receivables/payables, personal
+ * liabilities, or mixed accounts shown separately).
+ *   trade    → balances count as trade receivables / payables
+ *   personal → balances count as personal liabilities
+ *   mixed    → shown separately (never inside working capital)
+ */
+export type AccountType = "trade" | "personal" | "mixed";
+
+// ─────────────────────────────────────────────
 // Wallet
 // ─────────────────────────────────────────────
 
@@ -34,6 +61,8 @@ export interface IWallet {
 export interface ICategory {
   _id: Types.ObjectId;
   name: string;
+  /** Trade vs personal — drives the scope of transactions that use this category. */
+  scope: Scope;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -58,6 +87,8 @@ export interface IFinancePerson {
   name: string;
   phone?: string;
   notes?: string;
+  /** Classifies the person's balance (trade / personal / mixed). Default "personal". */
+  accountType: AccountType;
   installment?: IInstallmentPlan;
   createdAt: Date;
   updatedAt: Date;
@@ -73,6 +104,8 @@ export interface IProduct {
   _id: Types.ObjectId;
   name: string;
   purchasePrice: number; // cost per unit (or per gram for gold)
+  /** trading (default) = goods; reserve = gold/savings kept aside. */
+  role: ProductRole;
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -86,29 +119,29 @@ export interface IProduct {
 export type TransactionType =
   // ─── Cash Movement (Physical Cash In/Out of Tracked System) ───
   | "deposit"          // إيداع نقد فيزيائي — cash that was outside the system now enters a wallet
-                       // (e.g., cash gift received, personal cash from pocket, found money)
-                       // Does NOT include business income (salaries, fees, revenue) — use "income" instead
+  // (e.g., cash gift received, personal cash from pocket, found money)
+  // Does NOT include business income (salaries, fees, revenue) — use "income" instead
   | "withdrawal"       // سحب نقد فيزيائي — cash leaving the system for personal holding, untracked
-                       // (e.g., ATM withdrawal to pocket, cash for personal use outside wallets)
+  // (e.g., ATM withdrawal to pocket, cash for personal use outside wallets)
   | "expense"          // مصروف — direct spending on consumable goods/services from a wallet
-                       // (e.g., groceries, bills, fuel — whether by card, transfer, or cash)
-  
+  // (e.g., groceries, bills, fuel — whether by card, transfer, or cash)
+
   // ─── Income (Revenue, Salary, Fees) ───
   | "income"           // دخل — business revenue, salary, freelance fees, service income
-                       // (e.g., monthly salary received, client payment for services, consulting fees)
-                       // Always increases wallet balance; can be categorized
-  
+  // (e.g., monthly salary received, client payment for services, consulting fees)
+  // Always increases wallet balance; can be categorized
+
   // ─── Wallet-to-Wallet Movement ───
   | "transfer"         // تحويل بين محافظ — internal movement between two tracked wallets
-                       // (e.g., bank → cash box, Vodafone Cash → CIB) — net wealth unchanged
-  
+  // (e.g., bank → cash box, Vodafone Cash → CIB) — net wealth unchanged
+
   // ─── Product/Asset Transactions ───
   | "purchase"         // شراء — buy inventory/asset: wallet -, product quantity +
   | "sale"             // بيع نقدي — cash sale: product quantity -, wallet +
   | "credit_sale"      // بيع آجل — credit/installment sale: product -, person debt +, wallet unchanged
   | "sale_return"      // مرتجع بيع — customer returns goods: wallet - (refund), product +, COGS reversed
   | "purchase_return"  // مرتجع شراء — return goods to vendor: wallet + (refund), product -
-  
+
   // ─── Person (Debtor/Creditor) Transactions ───
   | "lending"          // إقراض — lend money to someone: wallet -, person debt + (they owe you)
   | "borrowing"        // اقتراض — borrow money from someone: wallet +, person debt - (you owe them)
@@ -150,6 +183,10 @@ export interface ITransaction {
 
   // For expenses, deposits, and income (user-defined categories)
   categoryId?: Types.ObjectId;
+
+  // Trade vs personal split (RESULTS / WORKING CAPITAL).
+  // Absent for transfers — deriveTransactionScope() owns every write.
+  scope?: Scope;
 
   // Links repayments/installments back to their origin transaction
   relatedTransactionId?: Types.ObjectId;

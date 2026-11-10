@@ -9,6 +9,7 @@ import {
   ClientProduct,
   ClientCategory,
   ClientTransaction,
+  Scope,
 } from "../client-types";
 import { TRANSACTION_TYPE_CONFIG } from "../utils";
 
@@ -28,7 +29,6 @@ interface NewTransactionModalProps {
 const PRIMARY_TYPES: TransactionType[] = [
   "income",
   "expense",
-  "deposit",
   "transfer",
   "purchase",
   "sale",
@@ -72,6 +72,8 @@ export default function NewTransactionModal({
   const [categoryId, setCategoryId] = useState<string>("");
   const [date, setDate] = useState<string>(todayLocal());
   const [notes, setNotes] = useState<string>("");
+  /** Trade vs personal. Ignored when scope is derived from product/category. */
+  const [scope, setScope] = useState<Scope>("personal");
 
   // Down payment state for credit_sale
   const [hasDownPayment, setHasDownPayment] = useState<boolean>(false);
@@ -101,6 +103,30 @@ export default function NewTransactionModal({
     if (!q) return localCategories;
     return localCategories.filter((c) => c.name.toLowerCase().includes(q));
   }, [localCategories, categorySearch]);
+
+  /**
+   * Scope derived from the linked asset (product), category, or person account
+   * type — mirrors the server's `deriveTransactionScope`. When non-null, the
+   * segmented control is locked to this value; when null, the user may pick freely.
+   *   product.role === "reserve" → "personal"; otherwise → "business"
+   *   category.scope            → that scope
+   *   person.accountType        → "trade" ? "business" : "personal"
+   */
+  const derivedScope: Scope | null = useMemo(() => {
+    if (type === "transfer") return null; // transfers never carry a scope
+    const product = products.find((p) => p._id === productId);
+    if (productId && product) {
+      return product.role === "reserve" ? "personal" : "business";
+    }
+    if (categoryId && selectedCategory) {
+      return selectedCategory.scope;
+    }
+    const person = persons.find((p) => p._id === personId);
+    if (personId && person) {
+      return person.accountType === "trade" ? "business" : "personal";
+    }
+    return null;
+  }, [type, productId, products, categoryId, selectedCategory, personId, persons]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,6 +176,7 @@ export default function NewTransactionModal({
         setType(editTransaction.type);
         setAmount(String(editTransaction.amount));
         setNotes(editTransaction.notes || "");
+        setScope(editTransaction.scope ?? "personal");
 
         // Date: convert ISO string → YYYY-MM-DD local
         const d = new Date(editTransaction.date);
@@ -228,6 +255,7 @@ export default function NewTransactionModal({
         setPaidAmount("");
         setDate(todayLocal());
         setType("expense");
+        setScope("personal");
       }
     }
   }, [isOpen, categories, wallets, editTransaction]);
@@ -379,13 +407,19 @@ export default function NewTransactionModal({
       payload.walletId = walletId;
       payload.personId = personId;
     } else {
-      // expense, deposit, income, withdrawal
+      // expense, income, withdrawal, legacy deposit
       if (!walletId) {
         setError("يرجى اختيار المحفظة.");
         return;
       }
       payload.walletId = walletId;
       if (categoryId) payload.categoryId = categoryId;
+    }
+
+    // Scope: transfers carry none; product/category-derived value wins;
+    // otherwise the user's choice (defaults to personal).
+    if (type !== "transfer") {
+      payload.scope = derivedScope ?? scope;
     }
 
     setLoading(true);
@@ -1061,6 +1095,45 @@ export default function NewTransactionModal({
               className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
             />
           </div>
+
+          {/* Scope (business vs personal) — hidden for transfers */}
+          {type !== "transfer" && (
+            <div>
+              <label className="block text-xs font-bold text-text-muted mb-1">
+                النطاق (نتائج التجارة / شخصي)
+              </label>
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="نطاق المعاملة">
+                {(["business", "personal"] as const).map((s) => {
+                  const active = (derivedScope ?? scope) === s;
+                  const isLocked = derivedScope !== null;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      disabled={isLocked}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (!isLocked) setScope(s);
+                      }}
+                      className={`min-h-[44px] w-full rounded-xl border text-sm font-bold transition-all ${active
+                        ? "bg-primary/10 border-primary text-primary"
+                        : "bg-bg border-border text-text-muted"
+                        } ${isLocked ? "opacity-70 cursor-not-allowed" : ""}`}
+                    >
+                      {s === "business" ? "تجارة" : "شخصي"}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-text-muted mt-1">
+                {derivedScope !== null
+                  ? `النطاق مستنتج تلقائياً من ${productId ? "الأصل" : categoryId ? "التصنيف" : "نوع حساب الشخص"}: ${derivedScope === "business" ? "تجارة" : "شخصي"}.`
+                  : scope === "business"
+                    ? "تجارة — يدخل في نتائج التجارة ورأس المال العامل."
+                    : "شخصي — لا يدخل في نتائج التجارة أو رأس المال العامل."}
+              </p>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex flex-col gap-2 pt-2">

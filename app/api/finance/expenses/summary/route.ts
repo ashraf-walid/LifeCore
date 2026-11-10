@@ -1,9 +1,11 @@
 // app/api/finance/expenses/summary/route.ts
 // GET → total expenses within a date range, computed on the server.
 //
-// Query params (both required, ISO date strings):
-//   from → start of range (inclusive)
-//   to   → end of range (inclusive)
+// Query params:
+//   from  → start of range (inclusive)   (required, ISO date string)
+//   to    → end of range (inclusive)     (required, ISO date string)
+//   scope → business|personal|all (default all) → filters on transaction.scope;
+//           business/personal exclude transfers (which carry no scope).
 //
 // Why server-side? The transactions list on the client only holds the latest
 // 60 rows, so summing it would be wrong for older days/months.
@@ -31,14 +33,20 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "نطاق التاريخ غير صالح (from / to)." }, { status: 400 });
     }
 
+    // Scope filter: business|personal restrict to that scope; "all"/absent → everything.
+    // Transfers carry no scope, so they are naturally excluded from scoped queries.
+    const match: Record<string, unknown> = {
+      type: { $in: ["expense", "withdrawal"] },
+      date: { $gte: from, $lte: to },
+    };
+    const scope = searchParams.get("scope");
+    if (scope === "business" || scope === "personal") {
+      match.scope = scope;
+    }
+
     const rows: Array<{ _id: string; total: number; count: number }> =
       await Transaction.aggregate([
-        {
-          $match: {
-            type: { $in: ["expense", "withdrawal"] },
-            date: { $gte: from, $lte: to },
-          },
-        },
+        { $match: match },
         { $group: { _id: "$type", total: { $sum: "$amount" }, count: { $sum: 1 } } },
       ]);
 

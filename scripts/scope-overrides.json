@@ -1,0 +1,97 @@
+{
+  "_comment": "business = sure ones (linked to laptop deals). needsDecision = YOU decide; move the id to business or leave as personal. Product-linked transactions are scoped automatically and are NOT listed.",
+  "business": [
+    "6acfe02fe543b3390fb24368",
+    "6add159179582ae0b45f48b9",
+    "6ae0d593bc6f81484f21c002",
+    "6ae4c51031119ff6560df2be",
+    "6acf5a41a029043f21926807",
+    "6adbadb91560f9e99c1ac8e8"
+  ],
+  "businessNotes": [
+    "collection 5000 محمد يونس 2026-10-14",
+    "collection 3000 محمد الشحات 2026-10-24",
+    "collection 150 محمد الشحات 2026-10-27",
+    "collection 14850 خالي ياسر 2026-10-30",
+    "lending 9440 محمد الشحات 2026-10-14",
+    "borrowing 500 محمد الشحات 2026-10-14"
+  ],
+  "needsDecision": [
+    {
+      "id": "6ac11ab2251fd1a86142bbbc",
+      "desc": "2026-09-02 lending 5000 محمد زاهر | دفع 1000 من اصل 6000 قسط ينتهي فى 01/05/2027"
+    },
+    {
+      "id": "6ac1160b251fd1a86142bbb5",
+      "desc": "2026-09-27 lending 120 محمد الشحات | شحن شاشة لاب يوم ورق عُمر بتاع الاشعة"
+    },
+    {
+      "id": "6ac11670251fd1a86142bbb6",
+      "desc": "2026-09-30 lending 10000 محمد الشحات | سلفة"
+    },
+    {
+      "id": "6ac118b8251fd1a86142bbb8",
+      "desc": "2026-09-30 lending 1650 هشام عبدالعزيز | رصيد افتتاحي"
+    },
+    {
+      "id": "6ac11c9a251fd1a86142bbc8",
+      "desc": "2026-10-03 borrowing 500 اسراء | رصيد افتتاحي"
+    },
+    {
+      "id": "6ac2cc4b6343682f0768bc2e",
+      "desc": "2026-10-03 borrowing 10000 محمد غانم | "
+    },
+    {
+      "id": "6ac2bd439af5d48899941d85",
+      "desc": "2026-10-04 collection 4600 محمد الشحات | "
+    },
+    {
+      "id": "6ac2bdb6105174e6bcca565d",
+      "desc": "2026-10-04 collection 5400 محمد الشحات | من خلال محمد مجدي"
+    },
+    {
+      "id": "6ac31db8af9011dcd671610f",
+      "desc": "2026-10-05 lending 20000 ام فاروق | "
+    },
+    {
+      "id": "6ac61b615d854f8e227fcf1b",
+      "desc": "2026-10-07 borrowing 10000 محمد الشحات | تحويل لمحمد غانم"
+    },
+    {
+      "id": "6ac61c6130d2fc10d90ce95d",
+      "desc": "2026-10-07 lending 10000 محمد غانم | سداد السلفة"
+    },
+    {
+      "id": "6ac7ac5f1608a55f537bc257",
+      "desc": "2026-10-08 borrowing 6550 رد نقوط سبوع عُمر | رصيد افتتاحي"
+    },
+    {
+      "id": "6ac7ad088c4f4fafee179cbd",
+      "desc": "2026-10-08 lending 200 رد نقوط سبوع عُمر | رد نقوط زينب صاحبه اسراء"
+    },
+    {
+      "id": "6ac8ec705eeff729ba37208b",
+      "desc": "2026-10-09 collection 20000 ام فاروق | "
+    },
+    {
+      "id": "6ad61ff384d6988102979471",
+      "desc": "2026-10-19 collection 1650 هشام عبدالعزيز | "
+    },
+    {
+      "id": "6ad66c9c0de2cbfd66adc1be",
+      "desc": "2026-10-19 lending 440 محمد الشحات | تقفيل حساب"
+    },
+    {
+      "id": "6ada6ecaf06a562f6edd82d3",
+      "desc": "2026-10-22 lending 850 محمد الشحات | 50 ج راكة + 200 ج لتقفيل حساب + 600 ج بعد مكالمه تكملة حساب"
+    },
+    {
+      "id": "6add0f85b145c1e8998df454",
+      "desc": "2026-10-24 borrowing 105 اسراء | "
+    },
+    {
+      "id": "6ae8c3fd2d8a0b98fd491249",
+      "desc": "2026-11-02 collection 1500 محمد زاهر | "
+    }
+  ]
+}

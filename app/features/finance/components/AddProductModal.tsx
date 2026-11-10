@@ -2,7 +2,7 @@
 "use client";
 
 import { useState } from "react";
-import { ClientWallet } from "../client-types";
+import { ClientWallet, ProductRole } from "../client-types";
 
 interface AddProductModalProps {
   isOpen: boolean;
@@ -21,6 +21,7 @@ export default function AddProductModal({
   const [purchasePrice, setPurchasePrice] = useState("");
   const [initialQuantity, setInitialQuantity] = useState("");
   const [walletId, setWalletId] = useState("");
+  const [role, setRole] = useState<ProductRole>("trading");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +57,7 @@ export default function AddProductModal({
         body: JSON.stringify({
           name: name.trim(),
           purchasePrice: priceNum,
+          role,
           initialQuantity: qtyNum > 0 ? qtyNum : undefined,
           walletId: walletId || undefined,
           notes: notes.trim() || undefined,
@@ -72,6 +74,7 @@ export default function AddProductModal({
       setPurchasePrice("");
       setInitialQuantity("");
       setWalletId("");
+      setRole("trading");
       setNotes("");
 
       onSuccess();
@@ -127,6 +130,41 @@ export default function AddProductModal({
               onChange={(e) => setName(e.target.value)}
               className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-text-muted mb-1">
+              دور الأصل
+            </label>
+            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="دور الأصل">
+              <button
+                type="button"
+                onClick={() => setRole("trading")}
+                aria-pressed={role === "trading"}
+                className={`min-h-[44px] w-full rounded-xl border text-sm font-bold transition-all ${role === "trading"
+                    ? "bg-primary/10 border-primary text-primary"
+                    : "bg-bg border-border text-text-muted"
+                  }`}
+              >
+                تجارة
+              </button>
+              <button
+                type="button"
+                onClick={() => setRole("reserve")}
+                aria-pressed={role === "reserve"}
+                className={`min-h-[44px] w-full rounded-xl border text-sm font-bold transition-all ${role === "reserve"
+                    ? "bg-primary/10 border-primary text-primary"
+                    : "bg-bg border-border text-text-muted"
+                  }`}
+              >
+                احتياطي
+              </button>
+            </div>
+            <p className="text-[11px] text-text-muted mt-1">
+              {role === "reserve"
+                ? "احتياطي (ذهب / مدخرات) — لا يدخل في أرباح التجارة ورأس المال العامل."
+                : "تجارة — يدخل في أرباح التجارة ورأس المال العامل."}
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

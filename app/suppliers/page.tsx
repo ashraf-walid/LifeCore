@@ -14,6 +14,7 @@ import { normalizeQuery, matchesProduct, matchesSupplierFields } from "@/feature
 import { parseSuppliersCsv, parsePrice as parseCsvPrice } from "@/features/suppliers/csv-import";
 import { specsLine, priceAgeDays, priceUpdatedAt, ageLabel, STALE_DAYS } from "@/features/suppliers/product-display";
 import { toCsv, downloadText, downloadUrl, safeFilename } from "@/features/suppliers/csv-export";
+import { cpuFamilies, matchesCpu } from "@/features/suppliers/cpu";
 import { telHref, whatsappHref } from "@/features/suppliers/phone";
 import { useToast, ToastViewport } from "@/features/suppliers/components/Toast";
 import { useEffect, useRef } from "react";
@@ -36,7 +37,8 @@ export default function SuppliersPage() {
   const [priceOp, setPriceOp] = useState<PriceOp>("lt");
   const [priceValue, setPriceValue] = useState("");
   const [debouncedPrice, setDebouncedPrice] = useState("");
-  const [cpuFilter, setCpuFilter] = useState("");
+  const [cpuFilter, setCpuFilter] = useState(""); // اسم العائلة مثل "i7"
+  const [minGen, setMinGen] = useState(0);
   const [visible, setVisible] = useState(PAGE);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<ClientSupplier | null>(null);
@@ -92,23 +94,16 @@ export default function SuppliersPage() {
   }, [search, priceValue]);
 
   // إعادة ضبط عدد البطاقات المعروضة عند تغيّر أي عامل تصفية/بحث
-  useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter, view, sortDir]);
+  useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, view, sortDir]);
 
   const { suppliers, loading, refreshing, invalidate } = useSuppliersData(authStatus === "authenticated");
 
-  // خيارات المعالج المتاحة فعلاً في المنتجات (قيمة معروضة مبنية على القيمة المطبَّعة)
-  const cpuOptions = useMemo(() => {
-    const map = new Map<string, string>(); // normalized → display
-    for (const s of suppliers) {
-      for (const p of s.products ?? []) {
-        const raw = (p.cpu ?? "").trim();
-        if (raw) {
-          const k = normalizeQuery(raw);
-          if (!map.has(k)) map.set(k, raw);
-        }
-      }
-    }
-    return [...map.values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  // عائلات المعالج المتاحة فعلاً في المنتجات مع عدد المنتجات لكل عائلة
+  const cpuFamilyOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of suppliers) for (const p of s.products ?? [])
+      for (const f of cpuFamilies(p.cpu)) counts.set(f, (counts.get(f) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
   }, [suppliers]);
 
   // قيم cpu/ram/storage السابقة لاقتراحها في نموذج المنتج (datalist)
@@ -124,8 +119,8 @@ export default function SuppliersPage() {
   const [matchedMap, filtered] = useMemo(() => {
     const q = normalizeQuery(debouncedSearch);
     const pv = parsePrice(debouncedPrice);
-    const cpuKey = normalizeQuery(cpuFilter);
-    const productFilterOn = pv !== null || cpuKey !== "";
+    const cpuOn = cpuFilter !== "" || minGen > 0;
+    const productFilterOn = pv !== null || cpuOn;
 
     if (!q && !productFilterOn) return [new Map<string, ClientSupplierProduct[]>(), suppliers] as const;
 
@@ -136,18 +131,18 @@ export default function SuppliersPage() {
         (p) =>
           (!q || matchesProduct(p, q)) &&
           (pv === null || (priceOp === "lt" ? p.price <= pv : p.price >= pv)) &&
-          (cpuKey === "" || normalizeQuery(p.cpu) === cpuKey)
+          matchesCpu(p.cpu, cpuFilter, minGen)
       );
       if (matched.length > 0) map.set(s._id, matched);
       // عند تفعيل فلتر منتجات لا نُظهر موردًا بلا منتجات مطابقة
       if (matched.length > 0 || (!productFilterOn && matchesSupplierFields(s, q))) list.push(s);
     }
     return [map, list] as const;
-  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter]);
+  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen]);
 
   const activePrice = parsePrice(debouncedPrice);
-  const cpuActive = cpuFilter !== "";
-  const activeFilterCount = (activePrice !== null ? 1 : 0) + (cpuActive ? 1 : 0);
+  const cpuActive = cpuFilter !== "" || minGen > 0;
+  const activeFilterCount = (activePrice !== null ? 1 : 0) + (cpuFilter !== "" ? 1 : 0) + (minGen > 0 ? 1 : 0);
   const matchedCount = useMemo(
     () => filtered.reduce((acc, s) => acc + (matchedMap.get(s._id)?.length ?? 0), 0),
     [filtered, matchedMap]
@@ -157,21 +152,20 @@ export default function SuppliersPage() {
   const productRows = useMemo(() => {
     const q = normalizeQuery(debouncedSearch);
     const pv = parsePrice(debouncedPrice);
-    const cpuKey = normalizeQuery(cpuFilter);
     const rows: { p: ClientSupplierProduct; s: ClientSupplier }[] = [];
     for (const s of suppliers) {
       const supplierHit = q !== "" && normalizeQuery(s.name).includes(q);
       for (const p of s.products ?? []) {
         if (q && !supplierHit && !matchesProduct(p, q)) continue;
         if (pv !== null && (priceOp === "lt" ? p.price > pv : p.price < pv)) continue;
-        if (cpuKey && normalizeQuery(p.cpu) !== cpuKey) continue;
+        if (!matchesCpu(p.cpu, cpuFilter, minGen)) continue;
         rows.push({ p, s });
       }
     }
     const dir = sortDir === "asc" ? 1 : -1;
     rows.sort((a, b) => (Number(!a.p.isAvailable) - Number(!b.p.isAvailable)) || (a.p.price - b.p.price) * dir);
     return rows;
-  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, sortDir]);
+  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, sortDir]);
 
   // ما يُصدَّر عند الضغط على "تصدير النتائج الحالية": ما تراه الآن في أي من العرضين
   const resultPairs = useMemo(
@@ -436,21 +430,21 @@ export default function SuppliersPage() {
                 </button>
               )}
             </div>
-            {cpuOptions.length > 0 && (
-              <div className="relative flex-1 min-w-[130px]">
-                <select
-                  value={cpuFilter}
-                  onChange={(e) => setCpuFilter(e.target.value)}
-                  aria-label="فلترة بالمُعالج"
-                  title="فلترة بالمُعالج"
-                  className={`w-full appearance-none bg-bg border rounded-xl py-2 pr-3 pl-8 text-sm focus:outline-none transition-colors ${cpuFilter ? "border-primary text-primary font-bold" : "border-border text-text"}`}
-                >
-                  <option value="">كل المعالجات</option>
-                  {cpuOptions.map((c) => (
-                    <option key={c} value={c}>{c}</option>
+            {cpuFamilyOptions.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+                  {cpuFamilyOptions.map(([fam, n]) => (
+                    <button key={fam} type="button" onClick={() => setCpuFilter(cpuFilter === fam ? "" : fam)}
+                      className={`shrink-0 min-h-[40px] px-3 rounded-xl border text-xs font-bold transition-colors ${cpuFilter === fam ? "bg-primary text-white border-primary" : "bg-bg text-text-muted border-border"}`}>
+                      {fam} <span className="opacity-70">({n})</span>
+                    </button>
                   ))}
+                </div>
+                <select value={minGen} onChange={(e) => setMinGen(Number(e.target.value))}
+                  className={`w-full appearance-none bg-bg border rounded-xl py-2 px-3 text-sm focus:outline-none ${minGen ? "border-primary text-primary font-bold" : "border-border text-text-muted"}`}>
+                  <option value={0}>كل الأجيال</option>
+                  {[6, 8, 10, 11, 12, 13].map((g) => <option key={g} value={g}>الجيل {g} فأحدث</option>)}
                 </select>
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-xs pointer-events-none">▾</span>
               </div>
             )}
           </div>
@@ -488,7 +482,7 @@ export default function SuppliersPage() {
               لا توجد نتائج مطابقة
               {search && ` لـ "${search}"`}
               {activePrice !== null && ` (سعر ${priceOp === "lt" ? "أقل من أو يساوي" : "أعلى من أو يساوي"} ${activePrice.toLocaleString("ar-EG")})`}
-              {cpuActive && ` (معالج: ${cpuFilter})`}
+              {cpuActive && ` (معالج: ${[cpuFilter, minGen ? `جيل ${minGen}+` : ""].filter(Boolean).join(" ")})`}
             </p>
           </div>
         )}

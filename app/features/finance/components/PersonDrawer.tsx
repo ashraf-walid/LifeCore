@@ -3,13 +3,14 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { formatMoney, TRANSACTION_TYPE_CONFIG } from "../utils";
-import type { ClientTransaction, ClientWallet } from "../client-types";
+import type { ClientTransaction, ClientWallet, AccountType } from "../client-types";
 
 interface PersonDetail {
   _id: string;
   name: string;
   phone?: string;
   notes?: string;
+  accountType?: AccountType;
   balance: number;
   installment?: { amount: number; dueDay: number; startDate: string };
   installmentStatus?: {
@@ -43,6 +44,7 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editNotes, setEditNotes] = useState("");
+  const [editAccountType, setEditAccountType] = useState<AccountType>("personal");
   const [hasInstallment, setHasInstallment] = useState(false);
   const [instAmount, setInstAmount] = useState("");
   const [instDueDay, setInstDueDay] = useState("1");
@@ -103,6 +105,7 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
       setEditName(data.name);
       setEditPhone(data.phone ?? "");
       setEditNotes(data.notes ?? "");
+      setEditAccountType(data.accountType ?? "personal");
       if (data.installment) {
         setHasInstallment(true);
         setInstAmount(String(data.installment.amount));
@@ -169,6 +172,7 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
         name: editName.trim(),
         phone: editPhone.trim(),
         notes: editNotes.trim(),
+        accountType: editAccountType,
       };
 
       if (hasInstallment) {
@@ -492,6 +496,11 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                         iOwe ? `تدين له ${formatMoney(Math.abs(bal))}` :
                           "مسوَّى الحساب"}
                     </span>
+                    {!editing && (
+                      <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg mt-0.5 mr-1.5 bg-border/60 text-text-muted">
+                        {person.accountType === "trade" ? "تجارة" : person.accountType === "mixed" ? "مختلط" : "شخصي"}
+                      </span>
+                    )}
                     {person.installmentStatus?.state === "overdue" && (
                       <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg mt-0.5 mr-1.5 bg-rose-500/10 text-rose-500">
                         متأخر {formatMoney(person.installmentStatus.overdueAmount)}
@@ -529,6 +538,30 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                   <input type="text" placeholder="ملاحظات" value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
                     className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" />
+
+                  <div>
+                    <label className="block text-[10px] text-text-muted mb-1 font-bold">نوع الحساب</label>
+                    <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="نوع الحساب">
+                      {([
+                        { id: "trade", label: "تجارة" },
+                        { id: "personal", label: "شخصي" },
+                        { id: "mixed", label: "مختلط" },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={editAccountType === opt.id}
+                          onClick={() => setEditAccountType(opt.id)}
+                          className={`min-h-[44px] w-full rounded-xl border text-sm font-bold transition-all ${editAccountType === opt.id
+                            ? "bg-primary/10 border-primary text-primary"
+                            : "bg-bg border-border text-text-muted"
+                            }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
                   <div className="pt-2 border-t border-border/60">
                     <label className="flex items-center gap-2 cursor-pointer select-none">

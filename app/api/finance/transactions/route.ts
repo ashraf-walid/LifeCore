@@ -18,6 +18,7 @@ import {
   checkPersonTemporalIntegrity,
   validateSaleReturn,
   getProductStockAndCost,
+  deriveTransactionScope,
   // syncWalletCachedBalance,
 } from "@/features/finance/services/finance-calculator";
 import type { TransactionType } from "@/features/finance/types";
@@ -132,6 +133,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
+    // ── Scope Derivation (business vs personal) ───────────────
+    // Product → derived from product.role; else Category → category.scope;
+    // else caller value (default personal). Transfers carry no scope.
+    const scopeResult = await deriveTransactionScope({
+      type,
+      productId: body.productId,
+      categoryId: body.categoryId,
+      personId: body.personId,
+      bodyScope: body.scope,
+    });
+    if (!scopeResult.ok) {
+      return NextResponse.json({ error: scopeResult.error }, { status: 400 });
+    }
+
     const txDate = body.date ? new Date(body.date) : new Date();
 
     // ── Sale Return Validation ────────────────────────────────
@@ -231,9 +246,9 @@ export async function POST(req: NextRequest) {
     // into the person's chronological replay and reject if balance goes negative at any
     // historical point (prevents over-collection or over-repayment).
     if (
-      (type === "credit_sale" || type === "lending" || type === "collection" || 
-       type === "write_off" || type === "borrowing" || type === "repayment" ||
-       (type === "sale_return" && body.personId)) &&
+      (type === "credit_sale" || type === "lending" || type === "collection" ||
+        type === "write_off" || type === "borrowing" || type === "repayment" ||
+        (type === "sale_return" && body.personId)) &&
       body.personId
     ) {
       const personError = await checkPersonTemporalIntegrity(body.personId, {
@@ -259,8 +274,8 @@ export async function POST(req: NextRequest) {
       );
       const walletDocs = walletIds.length
         ? await Wallet.find({ _id: { $in: walletIds.map((id) => new Types.ObjectId(id)) } })
-            .select("name")
-            .lean()
+          .select("name")
+          .lean()
         : [];
       for (const w of walletDocs) walletMap.set(w._id.toString(), w.name || "بدون اسم");
     } catch {
@@ -379,6 +394,10 @@ export async function POST(req: NextRequest) {
     if (body.categoryId && Types.ObjectId.isValid(body.categoryId)) {
       txPayload.categoryId = new Types.ObjectId(body.categoryId);
     }
+    // Scope: absent for transfers (scopeResult.scope is undefined there).
+    if (scopeResult.scope) {
+      txPayload.scope = scopeResult.scope;
+    }
     if (body.relatedTransactionId && Types.ObjectId.isValid(body.relatedTransactionId)) {
       txPayload.relatedTransactionId = new Types.ObjectId(body.relatedTransactionId);
     }
@@ -431,6 +450,7 @@ export async function POST(req: NextRequest) {
               personId: new Types.ObjectId(body.personId),
               relatedTransactionId: tx._id,
               date: txDate,
+              scope: scopeResult.scope,
               notes: `دفعة مقدمة - ${body.notes ? body.notes.trim() : "بيع آجل"}`,
             },
           ],
@@ -460,6 +480,7 @@ export async function POST(req: NextRequest) {
           date: txDate,
           notes: `دين شراء - ${body.notes ? body.notes.trim() : "شراء آجل"}`,
         };
+        if (scopeResult.scope) borrowPayload.scope = scopeResult.scope;
 
         const [created] = await Transaction.create([borrowPayload], sessionOpt);
         borrowTx = created;
@@ -527,6 +548,13 @@ export async function GET(req: NextRequest) {
 
     const type = searchParams.get("type");
     if (type) filter.type = type;
+
+    // Scope filter: business|personal exclude transfers (which carry no scope);
+    // "all" (or absent) includes everything.
+    const scope = searchParams.get("scope");
+    if (scope === "business" || scope === "personal") {
+      filter.scope = scope;
+    }
 
     const walletId = searchParams.get("walletId");
     if (walletId && Types.ObjectId.isValid(walletId)) {

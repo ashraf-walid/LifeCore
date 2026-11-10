@@ -11,6 +11,12 @@ const CategorySchema = new Schema<ICategory>(
       trim: true,
       unique: true,
     },
+    // Trade vs personal — drives the scope of transactions using this category.
+    scope: {
+      type: String,
+      enum: ["business", "personal"],
+      default: "personal",
+    },
   },
   { timestamps: true }
 );

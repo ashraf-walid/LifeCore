@@ -21,6 +21,13 @@ const FinancePersonSchema = new Schema<IFinancePerson>(
       type: String,
       trim: true,
     },
+    // Classifies the person's balance: trade → receivables/payables,
+    // personal → liabilities, mixed → reported separately.
+    accountType: {
+      type: String,
+      enum: ["trade", "personal", "mixed"],
+      default: "personal",
+    },
     /** Optional recurring installment plan — drives overdue calculations */
     installment: {
       type: new Schema(

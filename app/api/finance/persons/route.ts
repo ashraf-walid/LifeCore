@@ -46,16 +46,20 @@ export async function POST(req: NextRequest) {
   try {
     requireAdmin(req);
     await connectDB();
-    const { name, phone, notes } = await req.json();
+    const { name, phone, notes, accountType } = await req.json();
 
     if (!name?.trim()) {
       return NextResponse.json({ error: "name مطلوب." }, { status: 400 });
+    }
+    if (accountType !== undefined && !["trade", "personal", "mixed"].includes(accountType)) {
+      return NextResponse.json({ error: "نوع الحساب غير صحيح." }, { status: 400 });
     }
 
     const person = await FinancePerson.create({
       name: name.trim(),
       phone: phone?.trim(),
       notes: notes?.trim(),
+      ...(accountType ? { accountType } : {}),
     });
 
     return NextResponse.json(person, { status: 201 });

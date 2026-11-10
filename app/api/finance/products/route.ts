@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     requireAdmin(req);
     await connectDB();
     const body = await req.json();
-    const { name, purchasePrice, notes, initialQuantity, walletId } = body;
+    const { name, purchasePrice, notes, initialQuantity, walletId, role } = body;
 
     if (!name?.trim()) {
       return NextResponse.json({ error: "اسم المنتج مطلوب." }, { status: 400 });
@@ -59,12 +59,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (role !== undefined && role !== "trading" && role !== "reserve") {
+      return NextResponse.json({ error: "دور الأصل غير صحيح (trading أو reserve)." }, { status: 400 });
+    }
+
     const priceNum = Number(purchasePrice);
+    const roleValue: "trading" | "reserve" = role === "reserve" ? "reserve" : "trading";
 
     // 1. Create the product (Source of Truth for name & default cost)
     const product = await Product.create({
       name: name.trim(),
       purchasePrice: priceNum,
+      role: roleValue,
       notes: notes?.trim(),
     });
 
@@ -77,6 +83,8 @@ export async function POST(req: NextRequest) {
         quantity: initQty,
         productId: product._id,
         date: new Date(),
+        // Product-linked → scope follows the product role.
+        scope: roleValue === "reserve" ? "personal" : "business",
         notes: "رصيد افتتاحي للمخزون",
       };
 

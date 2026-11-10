@@ -27,7 +27,7 @@ export const TRANSACTION_TYPE_CONFIG: Record<
     icon: string;
     textColor: string;
     bgColor: string;
-    badgeClass: string; 
+    badgeClass: string;
     sign: "+" | "-" | "⇄" | "⚖️";
   }
 > = {
@@ -88,7 +88,7 @@ export const TRANSACTION_TYPE_CONFIG: Record<
     sign: "+",
   },
   credit_sale: {
-    label: "بيع آجل / تقسيط",
+    label: "بيع آجل",
     icon: "📋",
     textColor: "text-indigo-500",
     bgColor: "bg-indigo-500/10",

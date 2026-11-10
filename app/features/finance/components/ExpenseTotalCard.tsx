@@ -11,6 +11,8 @@
 import { useEffect, useRef, useState } from "react";
 import { formatMoney } from "@/features/finance/utils";
 import type { ClientTransaction } from "@/features/finance/client-types";
+import type { ScopeFilter } from "@/features/finance/hooks/useFinanceData";
+import { scopeQuery } from "@/features/finance/hooks/useFinanceData";
 
 type Mode = "day" | "month";
 
@@ -30,6 +32,8 @@ interface Props {
   refreshKey?: unknown;
   /** Receives the period's transactions (null = unavailable/unmounted). */
   onListChange?: (view: ExpenseListView | null) => void;
+  /** Business/personal split — filters the totals and the period's list. */
+  scope?: ScopeFilter;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -67,13 +71,16 @@ function getRange(mode: Mode, value: string): { from: string; to: string } | nul
 async function fetchAllOfType(
   type: "expense" | "withdrawal",
   range: { from: string; to: string },
+  scope: ScopeFilter,
   signal: AbortSignal
 ): Promise<ClientTransaction[]> {
   const all: ClientTransaction[] = [];
+  const sq = scopeQuery(scope);
   for (let page = 1; page <= 10; page++) {
     const url =
       `/api/finance/transactions?type=${type}` +
       `&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}` +
+      (sq ? `&${sq}` : "") +
       `&limit=200&page=${page}`;
     const res = await fetch(url, { signal });
     if (!res.ok) throw new Error(`transactions ${type}: ${res.status}`);
@@ -84,7 +91,7 @@ async function fetchAllOfType(
   return all;
 }
 
-export default function ExpenseTotalCard({ refreshKey, onListChange }: Props) {
+export default function ExpenseTotalCard({ refreshKey, onListChange, scope = "all" }: Props) {
   const [mode, setMode] = useState<Mode>("day");
   const [day, setDay] = useState(todayValue());
   const [month, setMonth] = useState(monthValue());
@@ -115,14 +122,15 @@ export default function ExpenseTotalCard({ refreshKey, onListChange }: Props) {
     cbRef.current?.({ items: [], loading: true });
 
     const summaryReq = fetch(
-      `/api/finance/expenses/summary?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
+      `/api/finance/expenses/summary?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}${scope === "all" ? "" : `&scope=${scope}`
+      }`,
       { signal: ctrl.signal }
     ).then((r) => (r.ok ? (r.json() as Promise<ExpenseSummary>) : Promise.reject(new Error(`summary: ${r.status}`))));
 
     Promise.all([
       summaryReq,
-      fetchAllOfType("expense", range, ctrl.signal),
-      fetchAllOfType("withdrawal", range, ctrl.signal),
+      fetchAllOfType("expense", range, scope, ctrl.signal),
+      fetchAllOfType("withdrawal", range, scope, ctrl.signal),
     ])
       .then(([summary, expenses, withdrawals]) => {
         if (ctrl.signal.aborted) return;
@@ -143,7 +151,7 @@ export default function ExpenseTotalCard({ refreshKey, onListChange }: Props) {
       });
 
     return () => ctrl.abort();
-  }, [mode, value, refreshKey]);
+  }, [mode, value, refreshKey, scope]);
 
   return (
     <div className="bg-surface border border-border rounded-2xl p-3.5 space-y-3 shadow-2xs">
@@ -158,9 +166,8 @@ export default function ExpenseTotalCard({ refreshKey, onListChange }: Props) {
               key={m}
               type="button"
               onClick={() => setMode(m)}
-              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                mode === m ? "bg-primary text-white" : "text-text-muted"
-              }`}
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all ${mode === m ? "bg-primary text-white" : "text-text-muted"
+                }`}
             >
               {m === "day" ? "يوم" : "شهر"}
             </button>

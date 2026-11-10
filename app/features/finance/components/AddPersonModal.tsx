@@ -2,7 +2,7 @@
 "use client";
 
 import { useState } from "react";
-import type { ClientWallet } from "../client-types";
+import type { ClientWallet, AccountType } from "../client-types";
 
 interface AddPersonModalProps {
   isOpen: boolean;
@@ -19,18 +19,20 @@ export default function AddPersonModal({
   onSuccess,
   wallets,
 }: AddPersonModalProps) {
-  const [name, setName]         = useState("");
-  const [phone, setPhone]       = useState("");
-  const [notes, setNotes]       = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [notes, setNotes] = useState("");
+  const [accountType, setAccountType] = useState<AccountType>("personal");
   const [balanceDir, setBalanceDir] = useState<BalanceDirection>("none");
   const [balanceAmount, setBalanceAmount] = useState("");
-  const [loading, setLoading]   = useState(false);
-  const [error, setError]       = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const reset = () => {
     setName(""); setPhone(""); setNotes("");
+    setAccountType("personal");
     setBalanceDir("none"); setBalanceAmount("");
     setError(null);
   };
@@ -61,6 +63,7 @@ export default function AddPersonModal({
           name: name.trim(),
           phone: phone.trim() || undefined,
           notes: notes.trim() || undefined,
+          accountType,
         }),
       });
       const person = await personRes.json();
@@ -160,6 +163,38 @@ export default function AddPersonModal({
             />
           </div>
 
+          {/* ── Account Type ── */}
+          <div>
+            <label className="block text-xs font-bold text-text-muted mb-1">نوع الحساب</label>
+            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="نوع الحساب">
+              {([
+                { id: "trade", label: "تجارة" },
+                { id: "personal", label: "شخصي" },
+                { id: "mixed", label: "مختلط" },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={accountType === opt.id}
+                  onClick={() => setAccountType(opt.id)}
+                  className={`min-h-[44px] w-full rounded-xl border text-sm font-bold transition-all ${accountType === opt.id
+                    ? "bg-primary/10 border-primary text-primary"
+                    : "bg-bg border-border text-text-muted"
+                    }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-text-muted mt-1 leading-relaxed">
+              {accountType === "trade"
+                ? "تجارة — يدخل في مديونيات ودائنيات التجارة."
+                : accountType === "mixed"
+                  ? "مختلط — يظهر في حساب مستقل ولا يدخل في رأس المال العامل."
+                  : "شخصي — يدخل في الالتزامات الشخصية."}
+            </p>
+          </div>
+
           {/* ── Opening Balance ── */}
           <div className="border-t border-border/60 pt-3.5 space-y-3">
             <p className="text-xs font-bold text-text-muted">
@@ -170,23 +205,22 @@ export default function AddPersonModal({
             {/* Direction selector */}
             <div className="grid grid-cols-3 gap-1.5">
               {[
-                { id: "none",      label: "لا يوجد",  icon: "—",  desc: "" },
-                { id: "lending",   label: "يدين لك",  icon: "📥", desc: "أقرضته أو باعه بالآجل" },
-                { id: "borrowing", label: "تدين له",  icon: "📤", desc: "اقترضت منه" },
+                { id: "none", label: "لا يوجد", icon: "—", desc: "" },
+                { id: "lending", label: "يدين لك", icon: "📥", desc: "أقرضته أو باعه بالآجل" },
+                { id: "borrowing", label: "تدين له", icon: "📤", desc: "اقترضت منه" },
               ].map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => setBalanceDir(opt.id as BalanceDirection)}
-                  className={`py-2 px-1 rounded-xl border text-center transition-all ${
-                    balanceDir === opt.id
-                      ? opt.id === "lending"
-                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                        : opt.id === "borrowing"
+                  className={`py-2 px-1 rounded-xl border text-center transition-all ${balanceDir === opt.id
+                    ? opt.id === "lending"
+                      ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : opt.id === "borrowing"
                         ? "border-rose-500 bg-rose-500/10 text-rose-500"
                         : "border-primary bg-primary/10 text-primary"
-                      : "border-border bg-bg text-text-muted hover:border-border"
-                  }`}
+                    : "border-border bg-bg text-text-muted hover:border-border"
+                    }`}
                 >
                   <div className="text-base mb-0.5">{opt.icon}</div>
                   <div className="text-[10px] font-bold leading-tight">{opt.label}</div>

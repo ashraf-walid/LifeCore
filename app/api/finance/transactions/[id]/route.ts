@@ -17,6 +17,7 @@ import {
   checkProductTemporalIntegrity,
   checkWalletTemporalIntegrity,
   checkTransactionDependencies,
+  deriveTransactionScope,
   // syncWalletCachedBalance,
 } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
@@ -151,7 +152,7 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       if (purchasePaidNum > 0 && !targetWalletId) {
         return NextResponse.json({ error: "يرجى اختيار المحفظة للدفع." }, { status: 400 });
       }
-      
+
       if (purchasePaidNum < 0 || purchasePaidNum > numAmount) {
         return NextResponse.json({ error: "المبلغ المدفوع يجب أن يكون بين 0 وإجمالي الشراء." }, { status: 400 });
       }
@@ -204,6 +205,20 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       } else {
         existing.set("walletId", undefined);
       }
+
+      // Scope: product-linked → derived from product.role.
+      const purchaseScope = await deriveTransactionScope({
+        type: "purchase",
+        productId: prodId,
+        categoryId: null,
+        personId: targetPersonId,
+        bodyScope: body.scope,
+      });
+      if (!purchaseScope.ok) {
+        return NextResponse.json({ error: purchaseScope.error }, { status: 400 });
+      }
+      if (purchaseScope.scope) existing.scope = purchaseScope.scope;
+
       await existing.save();
 
       // Manage linked borrowing transaction for supplier debt
@@ -285,6 +300,24 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
     if (productId) existing.productId = new Types.ObjectId(productId);
     if (quantity !== undefined) existing.quantity = Number(quantity);
     if (categoryId) existing.categoryId = new Types.ObjectId(categoryId);
+
+    // Scope: product/category-derived, else caller value (transfers → none).
+    const scopeResult = await deriveTransactionScope({
+      type,
+      productId: productId ?? existing.productId?.toString() ?? null,
+      categoryId: categoryId ?? existing.categoryId?.toString() ?? null,
+      personId: personId ?? existing.personId?.toString() ?? null,
+      bodyScope: body.scope,
+    });
+    if (!scopeResult.ok) {
+      return NextResponse.json({ error: scopeResult.error }, { status: 400 });
+    }
+    if (scopeResult.derived) {
+      if (scopeResult.scope) existing.scope = scopeResult.scope;
+      else existing.set("scope", undefined);
+    } else if (body.scope !== undefined) {
+      existing.scope = scopeResult.scope;
+    }
 
     await existing.save();
 
@@ -368,6 +401,30 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       allowedFields.categoryId = body.categoryId && Types.ObjectId.isValid(body.categoryId)
         ? new Types.ObjectId(body.categoryId)
         : null;
+    }
+
+    // ── Scope re-derivation ───────────────────────────────────
+    // Category edits can change scope; product-linked scope follows product.role.
+    const effectiveCategoryId = body.categoryId !== undefined
+      ? body.categoryId
+      : existing.categoryId?.toString() ?? null;
+    const scopeResult = await deriveTransactionScope({
+      type: existing.type,
+      productId: existing.productId?.toString() ?? null,
+      categoryId: effectiveCategoryId,
+      personId: existing.personId?.toString() ?? null,
+      bodyScope: body.scope,
+    });
+    if (!scopeResult.ok) {
+      return NextResponse.json({ error: scopeResult.error }, { status: 400 });
+    }
+    if (scopeResult.derived) {
+      // Product/category-linked → authoritative derived value (transfers: none).
+      if (scopeResult.scope) allowedFields.scope = scopeResult.scope;
+    } else if (body.scope !== undefined) {
+      // Free-standing → only override when explicitly provided, so existing
+      // (e.g. backfilled "business") scopes survive unrelated edits.
+      allowedFields.scope = scopeResult.scope;
     }
 
     const updated = await Transaction.findByIdAndUpdate(

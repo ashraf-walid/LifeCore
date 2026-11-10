@@ -34,10 +34,14 @@ export async function POST(req: NextRequest) {
     requireAdmin(req);
     await connectDB();
     const body = await req.json();
-    const { name } = body;
+    const { name, scope } = body;
 
     if (!name?.trim()) {
       return NextResponse.json({ error: "اسم الفئة مطلوب." }, { status: 400 });
+    }
+
+    if (scope !== undefined && scope !== "business" && scope !== "personal") {
+      return NextResponse.json({ error: "نطاق التصنيف غير صحيح (business أو personal)." }, { status: 400 });
     }
 
     const trimmedName = name.trim();
@@ -54,7 +58,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const category = await Category.create({ name: trimmedName });
+    const category = await Category.create({
+      name: trimmedName,
+      scope: scope === "business" ? "business" : "personal",
+    });
     return NextResponse.json(category, { status: 201 });
   } catch (err) {
     console.error("POST /api/finance/categories error:", err);

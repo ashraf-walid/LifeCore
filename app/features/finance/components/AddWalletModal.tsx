@@ -47,7 +47,7 @@ export default function AddWalletModal({
         throw new Error(wallet.error || "فشل إنشاء المحفظة.");
       }
 
-      // 2. If initial balance provided > 0, create initial deposit transaction
+      // 2. If initial balance provided > 0, create initial income transaction
       const balanceNum = parseFloat(initialBalance);
       if (!isNaN(balanceNum) && balanceNum > 0) {
         await fetch("/api/finance/transactions", {
@@ -55,7 +55,7 @@ export default function AddWalletModal({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             walletId: wallet._id,
-            type: "deposit",
+            type: "income",
             amount: balanceNum,
             date: new Date().toISOString(),
             notes: "رصيد افتتاحي للمحفظة",

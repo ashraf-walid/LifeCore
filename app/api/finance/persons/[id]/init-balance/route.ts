@@ -88,6 +88,9 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       personId: personOid,
       // walletId intentionally omitted → no wallet effect
       date: txDate,
+      // Free-standing (no product / no category) → defaults to personal,
+      // so scope stays absent only for transfers.
+      scope: "personal",
       notes: notes?.trim() || "رصيد افتتاحي",
     });
 

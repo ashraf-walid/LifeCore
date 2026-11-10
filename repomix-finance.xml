@@ -1,0 +1,3266 @@
+This file is a merged representation of a subset of the codebase, containing specifically included files and files not matching ignore patterns, combined into a single document by Repomix.
+The content has been processed where content has been compressed (code blocks are separated by ⋮---- delimiter).
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of a subset of the repository's contents that is considered the most important context.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Only files matching these patterns are included: app/features/finance/**, app/api/finance/**, app/finance/**
+- Files matching these patterns are excluded: app/features/finance/models/**
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Content has been compressed - code blocks are separated by ⋮---- delimiter
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+app/
+  api/
+    finance/
+      backup/
+        route.ts
+      categories/
+        [id]/
+          route.ts
+        summary/
+          route.ts
+        route.ts
+      expenses/
+        summary/
+          route.ts
+      persons/
+        [id]/
+          init-balance/
+            route.ts
+          route.ts
+        route.ts
+      products/
+        [id]/
+          route.ts
+        route.ts
+      summary/
+        breakdown/
+          route.ts
+        route.ts
+      transactions/
+        [id]/
+          route.ts
+        route.ts
+      wallets/
+        [id]/
+          route.ts
+        route.ts
+  features/
+    finance/
+      components/
+        AddPersonModal.tsx
+        AddProductModal.tsx
+        AddWalletModal.tsx
+        BackupButton.tsx
+        CategoryExpensesView.tsx
+        ExpenseTotalCard.tsx
+        FinanceSettingsModal.tsx
+        LoginModal.tsx
+        NewTransactionModal.tsx
+        PersonDrawer.tsx
+        ProductDrawer.tsx
+        SensitiveDataUnlockModal.tsx
+      hooks/
+        useFinanceData.ts
+      services/
+        finance-calculator.ts
+      client-types.ts
+      types.ts
+      utils.ts
+  finance/
+    page.tsx
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="app/api/finance/summary/breakdown/route.ts">
+// app/api/finance/summary/breakdown/route.ts
+// GET → "explainable numbers": the itemised breakdown behind a single metric.
+//
+// Query params:
+//   metric → deployable | reserve | inventory | receivables | payables |
+//            workingCapital | netProfit | profitThisMonth | income |
+//            mutualAccounts | personalLiabilities | netWorth | wallets
+//   scope  → all | business | personal (accepted; each metric keeps its own
+//            semantic scope — this only mirrors the UI's current filter)
+//   month  → YYYY-MM (default = current Cairo month) for the month-scoped
+//            metrics (profitThisMonth, income).
+//
+// This endpoint is lazy-loaded when the user taps a card. It NEVER feeds the
+// /summary response, and it reuses the exact same calculators so the numbers
+// always match the card the user tapped.
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { Wallet, FinancePerson, Transaction } from "@/features/finance/models";
+import {
+  getWalletBalance,
+  getPersonBalance,
+  getAllProductsWithStock,
+  replayProductTransactions,
+  getInstallmentStatus,
+  roundTo2,
+} from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+// ─────────────────────────────────────────────────────────────────────────────
+// Africa/Cairo month boundaries (identical to /api/finance/summary)
+// ─────────────────────────────────────────────────────────────────────────────
+⋮----
+function cairoOffsetMinutes(date: Date): number
+⋮----
+/** UTC instant of 00:00 Africa/Cairo on the first day of (year, month 1-based). */
+function cairoMonthStartUTC(year: number, month: number): Date
+⋮----
+/** Resolve the requested month (or the current Cairo month) to [start, end). */
+function resolveMonth(monthParam: string | null): { year: number; month: number; start: Date; end: Date; label: string }
+⋮----
+// ─────────────────────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────────────────────
+⋮----
+type MetricKey = (typeof METRIC_KEYS)[number];
+⋮----
+type RefType = "person" | "product" | "transaction" | "wallet";
+⋮----
+interface BreakdownRef {
+  type: RefType;
+  id: string;
+}
+⋮----
+interface FormulaRow {
+  label: string;
+  value: number;
+  op: "+" | "-" | "=";
+}
+⋮----
+interface BreakdownItem {
+  label: string;
+  sublabel?: string;
+  value: number;
+  ref?: BreakdownRef;
+  /** Cross-metric navigation (netWorth rows open their own breakdown). */
+  metricKey?: MetricKey;
+}
+⋮----
+/** Cross-metric navigation (netWorth rows open their own breakdown). */
+⋮----
+interface Breakdown {
+  metric: MetricKey;
+  title: string;
+  definition: string;
+  formula: FormulaRow[];
+  items: BreakdownItem[];
+  total: number;
+  emptyMessage?: string;
+}
+⋮----
+const fmtQty = (n: number) =>
+const fmtDate = (d: Date | string) =>
+⋮----
+// ─────────────────────────────────────────────────────────────────────────────
+// GET
+// ─────────────────────────────────────────────────────────────────────────────
+⋮----
+export async function GET(req: NextRequest)
+⋮----
+// ── Base data (same sources as /summary) ────────────────
+⋮----
+// Transactions grouped by product (chronological) — drives replay, per-sale
+// profit and "days in stock since the last purchase".
+⋮----
+// ── Build the requested metric ──────────────────────────
+⋮----
+// ── deployable ────────────────────────────────────────
+⋮----
+// ── wallets (internal — used by netWorth rows) ────────
+⋮----
+// ── reserve ───────────────────────────────────────────
+⋮----
+// ── inventory ─────────────────────────────────────────
+⋮----
+// "Days in stock" = days since the last purchase (fallback: created).
+⋮----
+// ── receivables ───────────────────────────────────────
+⋮----
+// ── payables ──────────────────────────────────────────
+⋮----
+// ── workingCapital ────────────────────────────────────
+⋮----
+// ── netProfit & profitThisMonth ───────────────────────
+⋮----
+// ── income (personal) ─────────────────────────────────
+⋮----
+// ── mutualAccounts ────────────────────────────────────
+⋮----
+// ── personalLiabilities ───────────────────────────────
+⋮----
+// ── netWorth (all view) ───────────────────────────────
+</file>
+
+<file path="app/api/finance/categories/[id]/route.ts">
+// app/api/finance/categories/[id]/route.ts
+// PATCH  → rename category
+// DELETE → delete category if not linked to any transactions
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { Category, Transaction } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+type RouteContext = { params: Promise<{ id: string }> };
+⋮----
+// ─────────────────────────────────────────────
+// PATCH /api/finance/categories/[id]
+// Body: { name: string }
+// ─────────────────────────────────────────────
+export async function PATCH(req: NextRequest, { params }: RouteContext)
+⋮----
+// Check for duplicate name in other categories
+⋮----
+// ─────────────────────────────────────────────
+// DELETE /api/finance/categories/[id]
+// ─────────────────────────────────────────────
+export async function DELETE(req: NextRequest, { params }: RouteContext)
+</file>
+
+<file path="app/api/finance/categories/summary/route.ts">
+// app/api/finance/categories/summary/route.ts
+// GET → totals and itemized transactions per category for a given date or date range.
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import { Transaction, Category } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+import { roundTo2 } from "@/features/finance/services/finance-calculator";
+⋮----
+export async function GET(req: NextRequest)
+⋮----
+// Build date filter
+⋮----
+// 1. Fetch all registered categories from DB
+⋮----
+// 2. Fetch all matching transactions in this date range
+⋮----
+// 3. Group transactions by category
+⋮----
+// Initialize all existing categories with 0 total
+⋮----
+// Special entry for uncategorized
+⋮----
+// Convert map to array
+⋮----
+// If there are uncategorized expenses, add them to the list
+⋮----
+// Sort: categories with spending first (highest total first), then 0-spending categories alphabetically
+</file>
+
+<file path="app/api/finance/categories/route.ts">
+// app/api/finance/categories/route.ts
+// GET  → list all categories
+// POST → create a new category
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import { Category } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/categories
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest)
+⋮----
+// ─────────────────────────────────────────────
+// POST /api/finance/categories
+// Body: { name: string }
+// ─────────────────────────────────────────────
+export async function POST(req: NextRequest)
+⋮----
+// Check if category already exists (case-insensitive)
+</file>
+
+<file path="app/api/finance/expenses/summary/route.ts">
+// app/api/finance/expenses/summary/route.ts
+// GET → total expenses within a date range, computed on the server.
+//
+// Query params:
+//   from  → start of range (inclusive)   (required, ISO date string)
+//   to    → end of range (inclusive)     (required, ISO date string)
+//   scope → business|personal|all (default all) → filters on transaction.scope;
+//           business/personal exclude transfers (which carry no scope).
+//
+// Why server-side? The transactions list on the client only holds the latest
+// 60 rows, so summing it would be wrong for older days/months.
+//
+// `expense` and `withdrawal` are reported separately on purpose: per the
+// module design, a withdrawal is cash leaving the tracked system, not spending,
+// and mixing them would double count.
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import { Transaction } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+import { roundTo2 } from "@/features/finance/services/finance-calculator";
+⋮----
+export async function GET(req: NextRequest)
+⋮----
+// Scope filter: business|personal restrict to that scope; "all"/absent → everything.
+// Transfers carry no scope, so they are naturally excluded from scoped queries.
+⋮----
+const pick = (type: string) =>
+</file>
+
+<file path="app/api/finance/persons/[id]/init-balance/route.ts">
+// app/api/finance/persons/[id]/init-balance/route.ts
+//
+// POST → record an opening-balance entry for a person.
+//
+// This is deliberately separate from the main /transactions endpoint because
+// opening-balance entries have one key difference:
+//   • They affect the PERSON's debt balance (lending / borrowing).
+//   • They do NOT touch any wallet — the cash already existed before the user
+//     started tracking it in this app.
+//
+// Internally they are stored as ordinary "lending" or "borrowing" transactions
+// with no walletId, so:
+//   • getPersonBalance()   picks them up correctly  ✅
+//   • getWalletBalance()   ignores them completely  ✅  (queries by walletId)
+//   • Temporal integrity checks on wallets are skipped (no walletId to check).
+//   • Person temporal integrity is still validated to prevent over-collection.
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { FinancePerson, Transaction } from "@/features/finance/models";
+import { checkPersonTemporalIntegrity } from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+type RouteContext = { params: Promise<{ id: string }> };
+⋮----
+export async function POST(req: NextRequest, { params }: RouteContext)
+⋮----
+// ── Validate ───────────────────────────────────────────
+⋮----
+// ── Person temporal integrity check ───────────────────
+// Ensures this entry doesn't cause over-collection in person's timeline.
+⋮----
+// ── Create transaction (no walletId) ──────────────────
+⋮----
+// walletId intentionally omitted → no wallet effect
+⋮----
+// Free-standing (no product / no category) → defaults to personal,
+// so scope stays absent only for transfers.
+</file>
+
+<file path="app/api/finance/products/route.ts">
+// app/api/finance/products/route.ts
+// GET  → list all products with computed quantity (from transactions) and inventory value
+// POST → create a new product (optional opening stock via purchase transaction)
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { Product, Transaction } from "@/features/finance/models";
+import {
+  getProductStock,
+  getProductStockAndCost,
+  getAllProductsWithStock,
+} from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/products
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest)
+⋮----
+// ─────────────────────────────────────────────
+// POST /api/finance/products
+// Body: {
+//   name: string,
+//   purchasePrice: number,
+//   notes?: string,
+//   initialQuantity?: number, // if provided > 0, creates opening purchase transaction
+//   walletId?: string         // optional: if provided, deducts from wallet; if omitted, pre-owned asset
+// }
+// ─────────────────────────────────────────────
+export async function POST(req: NextRequest)
+⋮----
+// 1. Create the product (Source of Truth for name & default cost)
+⋮----
+// 2. If opening quantity is specified, record it as an initial purchase transaction
+⋮----
+// Product-linked → scope follows the product role.
+</file>
+
+<file path="app/api/finance/summary/route.ts">
+// app/api/finance/summary/route.ts
+// GET → financial snapshot: liquidity + assets + debts + net worth
+//       plus scope-separated blocks (business / reserve / personal / deployable).
+//
+// Query params:
+//   scope → all | business | personal  (default all). The scope only tells the
+//           client which block to show — every block is always computed.
+//   month → YYYY-MM (default = current calendar month, Africa/Cairo boundaries).
+//           Drives the "this month" figures only.
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import { Wallet, FinancePerson, Transaction } from "@/features/finance/models";
+import {
+  getWalletBalance,
+  getPersonBalance,
+  getAllProductsWithStock,
+  replayProductTransactions,
+  roundTo2,
+} from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+// ─────────────────────────────────────────────────────────────────────────────
+// Africa/Cairo month boundaries (month param → [start, end) UTC instants)
+// ─────────────────────────────────────────────────────────────────────────────
+⋮----
+function cairoOffsetMinutes(date: Date): number
+⋮----
+/** UTC instant of 00:00 Africa/Cairo on the first day of (year, month 1-based). */
+function cairoMonthStartUTC(year: number, month: number): Date
+⋮----
+/** Resolve the requested month (or the current Cairo month) to [start, end). */
+function resolveMonth(monthParam: string | null): { year: number; month: number; start: Date; end: Date; label: string }
+⋮----
+export async function GET(req: NextRequest)
+⋮----
+// ── 1. Wallets & Liquidity ──────────────────────────────
+⋮----
+// ── 2. Inventory Value (derived strictly from transactions)
+⋮----
+// Only include in inventory if stock > 0
+⋮----
+// ── 3. Person Balances & Debts ──────────────────────────
+⋮----
+// ── 4. Net Worth ────────────────────────────────────────
+⋮----
+// ── 5. Scope blocks ─────────────────────────────────────
+// Products split by role: trading (default) vs reserve.
+⋮----
+// profitThisMonth: sale/credit_sale (trading products) dated in the month,
+// valued as (amount − replay COGS). Returns are ignored for this figure.
+⋮----
+// Expense / income aggregates scoped by transaction.scope.
+⋮----
+// deposits without a category are opening balances → excluded
+⋮----
+const aggTotal = (rows: Array<{ total?: number }>) =>
+⋮----
+// Persons by account type.
+</file>
+
+<file path="app/features/finance/components/BackupButton.tsx">
+// app/features/finance/components/BackupButton.tsx
+// Downloads a JSON backup of all finance data to the user's device.
+⋮----
+import { useState } from "react";
+⋮----
+const pad = (n: number) =>
+⋮----
+function todayLocal()
+⋮----
+export default function BackupButton()
+⋮----
+const handleBackup = async () =>
+</file>
+
+<file path="app/features/finance/components/ExpenseTotalCard.tsx">
+// app/features/finance/components/ExpenseTotalCard.tsx
+// Total of expenses for a chosen day or month, plus the full list of that
+// period's transactions.
+//
+// Both the total and the list come from the server for the selected period,
+// because the page's own list only holds the latest transactions (so an
+// expense with an old date would be counted in a total but missing from it).
+⋮----
+import { useEffect, useRef, useState } from "react";
+import { formatMoney } from "@/features/finance/utils";
+import type { ClientTransaction } from "@/features/finance/client-types";
+import type { ScopeFilter } from "@/features/finance/hooks/useFinanceData";
+import { scopeQuery } from "@/features/finance/hooks/useFinanceData";
+⋮----
+type Mode = "day" | "month";
+⋮----
+interface ExpenseSummary {
+  expense: { total: number; count: number };
+  withdrawal: { total: number; count: number };
+}
+⋮----
+/** What the card reports to the page about the selected period's list. */
+export interface ExpenseListView {
+  items: ClientTransaction[];
+  loading: boolean;
+}
+⋮----
+interface Props {
+  /** Pass the transactions array so everything refreshes after add/delete. */
+  refreshKey?: unknown;
+  /** Receives the period's transactions (null = unavailable/unmounted). */
+  onListChange?: (view: ExpenseListView | null) => void;
+  /** Business/personal split — filters the totals and the period's list. */
+  scope?: ScopeFilter;
+}
+⋮----
+/** Pass the transactions array so everything refreshes after add/delete. */
+⋮----
+/** Receives the period's transactions (null = unavailable/unmounted). */
+⋮----
+/** Business/personal split — filters the totals and the period's list. */
+⋮----
+const pad = (n: number) =>
+⋮----
+function todayValue()
+⋮----
+function monthValue()
+⋮----
+/** Local-time boundaries, so "a day/month" matches the user's own calendar. */
+function getRange(mode: Mode, value: string): { from: string; to: string } | null
+⋮----
+to: new Date(y, m, 0, 23, 59, 59, 999).toISOString(), // day 0 = last day of month
+⋮----
+/** Fetches every page of one transaction type within the range. */
+async function fetchAllOfType(
+  type: "expense" | "withdrawal",
+  range: { from: string; to: string },
+  scope: ScopeFilter,
+  signal: AbortSignal
+): Promise<ClientTransaction[]>
+⋮----
+// Keep the latest callback in a ref so an unstable function can't cause refetch loops.
+⋮----
+// When the card disappears (filter changed), release the page back to its own list.
+⋮----
+cbRef.current?.(null); // fall back to the page's own list
+⋮----
+سحب نقدي في نفس الفترة (غير محسوب ضمن المصروفات):
+</file>
+
+<file path="app/features/finance/components/FinanceSettingsModal.tsx">
+// features/finance/components/FinanceSettingsModal.tsx
+⋮----
+import { useState, useMemo } from "react";
+import type { ClientCategory } from "../client-types";
+⋮----
+interface FinanceSettingsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  categories: ClientCategory[];
+  onMutated: () => void;
+}
+⋮----
+type SettingsTab = "categories" | "other";
+⋮----
+export default function FinanceSettingsModal({
+  isOpen,
+  onClose,
+  categories,
+  onMutated,
+}: FinanceSettingsModalProps)
+⋮----
+// Add category state
+⋮----
+// Edit category state
+⋮----
+// Delete category state
+⋮----
+// General feedback
+⋮----
+// Filter categories by search
+⋮----
+const showSuccess = (msg: string) =>
+⋮----
+// ── 1. Create Category ──────────────────────────────────────
+const handleCreateCategory = async (e: React.FormEvent) =>
+⋮----
+// ── 2. Rename Category ──────────────────────────────────────
+const handleStartEdit = (cat: ClientCategory) =>
+⋮----
+const handleCancelEdit = () =>
+⋮----
+const handleSaveEdit = async (catId: string) =>
+⋮----
+// ── 3. Delete Category ──────────────────────────────────────
+const handleDeleteCategory = async (catId: string) =>
+⋮----
+{/* ── Modal Header ── */}
+⋮----
+{/* ── Tabs Navigation ── */}
+⋮----
+{/* ── Notification Banners ── */}
+⋮----
+{/* ── Tab 1: Categories Management ── */}
+⋮----
+{/* Action Bar: Search & Add button */}
+⋮----
+{/* Inline Add Category Form */}
+⋮----
+onChange=
+⋮----
+{/* Categories List */}
+⋮----
+{/* Normal / View Mode */}
+⋮----
+{/* Action Buttons */}
+⋮----
+/* Editing Mode */
+⋮----
+{/* Delete Confirmation Warning */}
+⋮----
+{/* ── Tab 2: Extensible Other Data & Future Settings ── */}
+⋮----
+{/* Ready Slot 1 */}
+⋮----
+{/* Ready Slot 2 */}
+⋮----
+{/* Ready Slot 3 */}
+⋮----
+{/* ── Modal Footer ── */}
+</file>
+
+<file path="app/features/finance/components/SensitiveDataUnlockModal.tsx">
+// features/finance/components/SensitiveDataUnlockModal.tsx
+⋮----
+import { useState } from "react";
+⋮----
+interface SensitiveDataUnlockModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+⋮----
+const handleSubmit = async (e: React.FormEvent) =>
+⋮----
+const handleClose = () =>
+⋮----
+{/* Header */}
+⋮----
+{/* Error */}
+⋮----
+{/* Form */}
+⋮----
+onChange=
+</file>
+
+<file path="app/api/finance/backup/route.ts">
+// app/api/finance/backup/route.ts
+// GET → downloads a full JSON backup of every finance collection.
+//
+// Admin-only. The file contains all financial data, so it is never cached
+// and should be stored somewhere private by whoever downloads it.
+//
+// Note: this is a readable safety copy, not a replacement for mongodump.
+// ObjectIds are serialized as strings and dates as ISO strings (Mongoose
+// casts them back automatically when re-inserting through the models).
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import {
+  Wallet,
+  Category,
+  FinancePerson,
+  Product,
+  Transaction,
+} from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+export async function GET(req: NextRequest)
+</file>
+
+<file path="app/api/finance/products/[id]/route.ts">
+// app/api/finance/products/[id]/route.ts
+// GET    → single product with computed stock, average cost (WAC), inventory value, and recent history
+// PATCH  → update product details (name, purchasePrice, notes)
+// DELETE → delete product if no transactions exist
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { Product, Transaction } from "@/features/finance/models";
+import { getProductStockAndCost } from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+type RouteContext = { params: Promise<{ id: string }> };
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/products/[id]
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest, { params }: RouteContext)
+⋮----
+// ─────────────────────────────────────────────
+// PATCH /api/finance/products/[id]
+// Body: { name?: string, purchasePrice?: number, notes?: string }
+// Note: Stock quantity and cost are derived from transactions.
+// ─────────────────────────────────────────────
+export async function PATCH(req: NextRequest, { params }: RouteContext)
+⋮----
+// ─────────────────────────────────────────────
+// DELETE /api/finance/products/[id]
+// ─────────────────────────────────────────────
+export async function DELETE(req: NextRequest, { params }: RouteContext)
+</file>
+
+<file path="app/api/finance/wallets/[id]/route.ts">
+// app/api/finance/wallets/[id]/route.ts
+// GET    → single wallet with computed balance
+// PATCH  → update name / type / status
+// DELETE → archive the wallet (soft delete — never hard delete, transactions reference it)
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { Wallet } from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+type RouteContext = { params: Promise<{ id: string }> };
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/wallets/[id]
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest, { params }: RouteContext)
+⋮----
+// ─────────────────────────────────────────────
+// PATCH /api/finance/wallets/[id]
+// Body (all optional): { name?: string, type?: string, status?: string }
+// ─────────────────────────────────────────────
+export async function PATCH(req: NextRequest, { params }: RouteContext)
+⋮----
+// ── Guard: block archiving a wallet that still has a balance ─────────────────────
+⋮----
+// Build update object with only provided fields
+⋮----
+// ─────────────────────────────────────────────
+// DELETE /api/finance/wallets/[id]
+// Soft-archives the wallet. Hard delete is intentionally forbidden since
+// transactions reference wallets by ID. Archiving is also blocked when the
+// wallet has a non-zero balance to prevent silent wealth distortion.
+// ─────────────────────────────────────────────
+export async function DELETE(req: NextRequest, { params }: RouteContext)
+⋮----
+// ── Guard: refuse to archive a wallet that still holds a balance ───────────────
+// Net worth = Σ active wallets only, so archiving a wallet with money
+// would silently remove real wealth from the balance sheet.
+⋮----
+// Balance is zero — safe to archive
+</file>
+
+<file path="app/features/finance/components/AddPersonModal.tsx">
+// features/finance/components/AddPersonModal.tsx
+⋮----
+import { useState } from "react";
+import type { ClientWallet, AccountType } from "../client-types";
+⋮----
+interface AddPersonModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+  wallets: ClientWallet[];
+}
+⋮----
+type BalanceDirection = "none" | "lending" | "borrowing";
+⋮----
+const reset = () =>
+⋮----
+const handleClose = () =>
+⋮----
+const handleSubmit = async (e: React.FormEvent) =>
+⋮----
+// لا يشترط محفظة — التهيئة تؤثر على رصيد الشخص فقط
+⋮----
+// 1. Create person
+⋮----
+// 2. If opening balance requested — use init-balance endpoint (no wallet effect)
+⋮----
+{/* Header */}
+⋮----
+{/* Name */}
+⋮----
+onChange=
+⋮----
+{/* Phone */}
+⋮----
+{/* Notes */}
+⋮----
+{/* ── Account Type ── */}
+⋮----
+{/* ── Opening Balance ── */}
+⋮----
+{/* Direction selector */}
+⋮----
+{/* Amount — only when a direction is selected */}
+⋮----
+{/* Actions */}
+</file>
+
+<file path="app/features/finance/components/AddProductModal.tsx">
+// features/finance/components/AddProductModal.tsx
+⋮----
+import { useState } from "react";
+import { ClientWallet, ProductRole } from "../client-types";
+⋮----
+interface AddProductModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+  wallets?: ClientWallet[];
+}
+⋮----
+export default function AddProductModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  wallets = [],
+}: AddProductModalProps)
+⋮----
+const handleSubmit = async (e: React.FormEvent) =>
+⋮----
+// Reset form
+⋮----
+onChange=
+</file>
+
+<file path="app/features/finance/components/AddWalletModal.tsx">
+// features/finance/components/AddWalletModal.tsx
+⋮----
+import { useState } from "react";
+import { WalletType } from "../client-types";
+import { WALLET_TYPE_CONFIG } from "../utils";
+⋮----
+interface AddWalletModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+⋮----
+const handleSubmit = async (e: React.FormEvent) =>
+⋮----
+// 1. Create wallet
+⋮----
+// 2. If initial balance provided > 0, create initial income transaction
+⋮----
+onChange=
+</file>
+
+<file path="app/features/finance/components/CategoryExpensesView.tsx">
+// app/features/finance/components/CategoryExpensesView.tsx
+// Displays all available categories with the total amount spent per category
+// for a selected date (day, month, year, or all-time), with expandable transaction details.
+⋮----
+import { useEffect, useState } from "react";
+import { formatMoney } from "@/features/finance/utils";
+import type { ClientTransaction } from "@/features/finance/client-types";
+⋮----
+type DateMode = "day" | "month" | "year" | "all";
+⋮----
+interface CategorySummaryItem {
+  _id: string;
+  name: string;
+  total: number;
+  count: number;
+  percentage: number;
+  transactions: ClientTransaction[];
+}
+⋮----
+interface CategorySummaryData {
+  from: string | null;
+  to: string | null;
+  totalExpense: number;
+  totalCount: number;
+  categories: CategorySummaryItem[];
+}
+⋮----
+interface Props {
+  refreshKey?: unknown;
+  onEditTransaction?: (tx: ClientTransaction) => void;
+  onDeleteTransaction?: (id: string) => void;
+  onManageCategories?: () => void;
+}
+⋮----
+const pad = (n: number) =>
+⋮----
+function getTodayString()
+⋮----
+function getThisMonthString()
+⋮----
+function getThisYearString()
+⋮----
+function getDateRange(mode: DateMode, value: string): { from: string; to: string } | null
+⋮----
+// New category creation state
+⋮----
+// Fetch summary from API
+const fetchSummary = async () =>
+⋮----
+const handleCreateCategory = async (e: React.FormEvent) =>
+⋮----
+{/* ── Control Card: Date Filters & Period Picker ─────────── */}
+⋮----
+{/* Inline Add Category Form */}
+⋮----
+onChange=
+⋮----
+{/* Mode Selector Tabs (يوم / شهر / سنة / كل الأوقات) */}
+⋮----
+{/* Date / Month / Year Picker */}
+⋮----
+{/* Quick Date Presets */}
+⋮----
+setMode("day");
+setDay(getTodayString());
+⋮----
+{/* ── Overview Stat Card ───────────────────────────────── */}
+⋮----
+{/* ── Category Cards List ──────────────────────────────── */}
+⋮----
+{/* Header Row — Click to Expand */}
+⋮----
+{/* Amount & Arrow */}
+⋮----
+{/* Progress bar of percentage */}
+⋮----
+{/* Expanded Transactions List */}
+⋮----
+{/* Edit & Delete actions */}
+</file>
+
+<file path="app/features/finance/components/LoginModal.tsx">
+import { useState } from "react";
+⋮----
+interface LoginModalProps {
+  onSuccess: () => void;
+}
+⋮----
+const handleSubmit = async (e: React.FormEvent) =>
+⋮----
+// Full-screen overlay — no close on backdrop click (auth is mandatory)
+⋮----
+{/* Header */}
+⋮----
+{/* Form */}
+⋮----
+{/* Error banner */}
+⋮----
+{/* Username */}
+⋮----
+{/* Password */}
+⋮----
+onChange=
+⋮----
+{/* Submit */}
+</file>
+
+<file path="app/features/finance/components/ProductDrawer.tsx">
+// features/finance/components/ProductDrawer.tsx
+⋮----
+import { useState, useEffect, useCallback } from "react";
+import { formatMoney, formatNumber, TRANSACTION_TYPE_CONFIG } from "../utils";
+import type { ClientTransaction, ClientProduct } from "../client-types";
+⋮----
+interface ProductDetail extends ClientProduct {
+  transactions: ClientTransaction[];
+  transactionCount?: number;
+}
+⋮----
+interface ProductDrawerProps {
+  productId: string | null;
+  onClose: () => void;
+  onMutated: () => void;
+  onEditTransaction?: (tx: ClientTransaction) => void;
+}
+⋮----
+// ── Edit product ─────────────────────────────────────────
+⋮----
+// ── Delete product ───────────────────────────────────────
+⋮----
+// ── Load more transactions ────────────────────────────
+⋮----
+// ── Delete single transaction ────────────────────────────
+⋮----
+// Load next page of transactions and append
+⋮----
+} catch { /* silent */ }
+⋮----
+// ── Save product edits ───────────────────────────────────
+const handleSave = async () =>
+⋮----
+// ── Delete product ───────────────────────────────────────
+const handleDeleteProduct = async () =>
+⋮----
+// ── Delete a single transaction ──────────────────────────
+const handleDeleteTx = async (txId: string) =>
+⋮----
+{/* Backdrop */}
+⋮----
+{/* Drawer */}
+⋮----
+{/* Drag handle */}
+⋮----
+{/* Loading */}
+⋮----
+{/* Error */}
+⋮----
+{/* Loaded */}
+⋮----
+{/* ── Fixed Header ───────────────────────────────── */}
+⋮----
+الكمية المتوفرة:
+⋮----
+setEditing(true);
+setSaveError(null);
+⋮----
+{/* Edit Product Fields */}
+⋮----
+{/* ── Scrollable Body ────────────────────────────── */}
+⋮----
+{/* Financial Snapshot Cards */}
+⋮----
+{/* Extra Info Pills */}
+⋮----
+<span>أرباح محققة من البيع:
+⋮----
+{/* ── Transaction History ──────────────────────── */}
+⋮----
+onClose();
+onEditTransaction(tx);
+⋮----
+{/* Delete Confirmation for Transaction */}
+⋮----
+{/* ── Load More button ──────────────────────── */}
+⋮----
+{/* ── Danger Zone: Delete Product ──────────────── */}
+⋮----
+setConfirmDelete(true);
+setDeleteError(null);
+</file>
+
+<file path="app/features/finance/hooks/useFinanceData.ts">
+// app/features/finance/hooks/useFinanceData.ts
+//
+// Client-side session cache for finance data.
+//
+// Strategy:
+//   - On first load: fetch all 6 endpoints in parallel, store results in
+//     sessionStorage with a timestamp.
+//   - On subsequent navigations back to /finance (same browser tab):
+//     serve data from cache instantly — no network round-trip — as long as
+//     the cache is fresh (< CACHE_TTL_MS).
+//   - After any mutation (add/delete transaction, wallet, product, person):
+//     caller invokes `invalidate()` which clears the cache and re-fetches,
+//     so the user always sees the latest numbers after their own action.
+//   - Cache is session-scoped (sessionStorage): closing the tab or opening a
+//     new tab starts fresh. No stale data leaks across sessions.
+⋮----
+import { useState, useEffect, useCallback, useRef } from "react";
+import type {
+  FinanceSummaryData,
+  ClientWallet,
+  ClientTransaction,
+  ClientProduct,
+  ClientFinancePerson,
+  ClientCategory,
+} from "@/features/finance/client-types";
+⋮----
+// ── Scope ──────────────────────────────────────────────────────────────────
+/** Business / personal split selector used across the finance page. */
+export type ScopeFilter = "all" | "business" | "personal";
+⋮----
+/** localStorage key that persists the user's scope choice across sessions. */
+⋮----
+/** Reads the persisted scope choice (falls back to "all"). */
+export function readStoredScope(): ScopeFilter
+⋮----
+// ignore
+⋮----
+/** Appends the scope query param (omitted for "all") to an existing query. */
+export function scopeQuery(scope: ScopeFilter): string
+⋮----
+// ── Cache config ───────────────────────────────────────────────────────────
+⋮----
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes — balance freshness vs. speed
+⋮----
+/** Each scope keeps its own cache bucket so switching is instant and correct. */
+function cacheKeyFor(scope: ScopeFilter): string
+⋮----
+interface FinanceCache {
+  ts: number;
+  summary: FinanceSummaryData | null;
+  wallets: ClientWallet[];
+  transactions: ClientTransaction[];
+  products: ClientProduct[];
+  persons: ClientFinancePerson[];
+  categories: ClientCategory[];
+}
+⋮----
+// ── Helpers ────────────────────────────────────────────────────────────────
+function readCache(scope: ScopeFilter): FinanceCache | null
+⋮----
+function writeCache(scope: ScopeFilter, data: Omit<FinanceCache, "ts">)
+⋮----
+// sessionStorage full or unavailable — fail silently, data still in state
+⋮----
+export function clearFinanceCache()
+⋮----
+// ignore
+⋮----
+// ── Main hook ──────────────────────────────────────────────────────────────
+export interface UseFinanceDataReturn {
+  summary: FinanceSummaryData | null;
+  wallets: ClientWallet[];
+  transactions: ClientTransaction[];
+  products: ClientProduct[];
+  persons: ClientFinancePerson[];
+  categories: ClientCategory[];
+  /** true only on the very first network fetch — cached loads show false immediately */
+  loading: boolean;
+  /** true when a background refresh is in progress (data already visible) */
+  refreshing: boolean;
+  /** Clears cache and re-fetches all data. Call after any mutation. */
+  invalidate: () => Promise<void>;
+  /** Load the next 20 older transactions and append them to the list. */
+  loadMoreTransactions: () => Promise<void>;
+  /** True if there are more transactions to load from the server. */
+  txHasMore: boolean;
+  /** True while a load-more request is in flight. */
+  txLoadingMore: boolean;
+}
+⋮----
+/** true only on the very first network fetch — cached loads show false immediately */
+⋮----
+/** true when a background refresh is in progress (data already visible) */
+⋮----
+/** Clears cache and re-fetches all data. Call after any mutation. */
+⋮----
+/** Load the next 20 older transactions and append them to the list. */
+⋮----
+/** True if there are more transactions to load from the server. */
+⋮----
+/** True while a load-more request is in flight. */
+⋮----
+export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): UseFinanceDataReturn
+⋮----
+// ── Load on enable and whenever the scope changes ───────────
+⋮----
+// Skip if already loaded for this exact scope.
+⋮----
+// Serve from cache instantly — no loading state shown
+⋮----
+// Optionally: silently refresh in background if cache is older than 1 min
+⋮----
+fetchAll(/* background */ true);
+⋮----
+// ── loadMoreTransactions: append next page ─────────────────
+⋮----
+} catch { /* silent */ }
+⋮----
+// ── invalidate: clear cache + re-fetch ─────────────────────
+</file>
+
+<file path="app/features/finance/utils.ts">
+// features/finance/utils.ts
+// Helper utilities for the Finance module
+⋮----
+import { TransactionType, WalletType } from "./client-types";
+⋮----
+export function formatMoney(amount: number | undefined | null): string
+⋮----
+export function formatNumber(val: number | undefined | null): string
+</file>
+
+<file path="app/api/finance/persons/route.ts">
+// app/api/finance/persons/route.ts
+// GET  → list all finance persons with their computed debt balance
+// POST → create a new finance person
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/mongodb";
+import { FinancePerson } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+// Single source of truth for person balances (same function used by /summary)
+import { getPersonBalance, getInstallmentStatus } from "@/features/finance/services/finance-calculator";
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/persons
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest)
+⋮----
+// ─────────────────────────────────────────────
+// POST /api/finance/persons
+// Body: { name: string, phone?: string, notes?: string }
+// ─────────────────────────────────────────────
+export async function POST(req: NextRequest)
+</file>
+
+<file path="app/api/finance/wallets/route.ts">
+// app/api/finance/wallets/route.ts
+// GET  → list all wallets with their computed balance
+// POST → create a new wallet
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { Wallet } from "@/features/finance/models";
+import { getWalletBalance } from "@/features/finance/services/finance-calculator";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/wallets
+// Returns all wallets with:
+//   balance        → Single Source of Truth (replayed from transactions)
+//   cachedBalance  → Snapshot stored in Wallet.balance document
+//   balanceDrift   → (cachedBalance - balance). Non-zero = DRIFT ALERT.
+//
+// IMPORTANT: balance is the ONLY authoritative value the UI/validators should
+//            trust. cachedBalance/drift exist for debugging and user awareness.
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest)
+⋮----
+// const walletsWithBalance = await Promise.all(
+//   wallets.map(async (wallet) => {
+//     const cachedBalance = wallet.balance ?? 0;
+//     const balance = await getWalletBalance(wallet._id);
+//     const drift = cachedBalance - balance;
+//     return {
+//       ...wallet,
+//       balance,
+//       cachedBalance,
+//       balanceDrift: drift,
+//       hasDrift: Math.abs(drift) > 1e-6,
+//     };
+//   })
+// );
+⋮----
+// ─────────────────────────────────────────────
+// POST /api/finance/wallets
+// Body: { name: string, type: "cash" | "bank" | "digital" }
+// ─────────────────────────────────────────────
+export async function POST(req: NextRequest)
+</file>
+
+<file path="app/api/finance/persons/[id]/route.ts">
+// app/api/finance/persons/[id]/route.ts
+// GET    → single person with computed balance and transaction history
+// PATCH  → update person (name, phone, notes)
+// DELETE → delete person if no transactions exist
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB } from "@/lib/mongodb";
+import { FinancePerson, Transaction } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+// Single source of truth for person balances (same function used by /summary)
+import { getPersonBalance, getInstallmentStatus } from "@/features/finance/services/finance-calculator";
+⋮----
+type RouteContext = { params: Promise<{ id: string }> };
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/persons/[id]
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest, { params }: RouteContext)
+⋮----
+// ─────────────────────────────────────────────
+// PATCH /api/finance/persons/[id]
+// ─────────────────────────────────────────────
+export async function PATCH(req: NextRequest, { params }: RouteContext)
+⋮----
+// installment === null  → remove the plan
+// installment = {...}   → set/replace the plan
+⋮----
+// ─────────────────────────────────────────────
+// DELETE /api/finance/persons/[id]
+// ─────────────────────────────────────────────
+export async function DELETE(req: NextRequest, { params }: RouteContext)
+⋮----
+// Check if any transactions reference this person
+</file>
+
+<file path="app/features/finance/components/PersonDrawer.tsx">
+// features/finance/components/PersonDrawer.tsx
+⋮----
+import { useState, useEffect, useCallback } from "react";
+import { formatMoney, TRANSACTION_TYPE_CONFIG } from "../utils";
+import type { ClientTransaction, ClientWallet, AccountType } from "../client-types";
+⋮----
+interface PersonDetail {
+  _id: string;
+  name: string;
+  phone?: string;
+  notes?: string;
+  accountType?: AccountType;
+  balance: number;
+  installment?: { amount: number; dueDay: number; startDate: string };
+  installmentStatus?: {
+    state: "ok" | "overdue" | "settled";
+    overdueAmount: number;
+    monthsBehind: number;
+    nextDue: string | null;
+  };
+  transactions: ClientTransaction[];
+  transactionCount: number;
+}
+⋮----
+interface PersonDrawerProps {
+  personId: string | null;
+  onClose: () => void;
+  onMutated: () => void;
+  wallets: ClientWallet[];
+}
+⋮----
+type DrawerTab = "transactions" | "init";
+type BalanceDir = "lending" | "borrowing";
+⋮----
+// ── Edit person ─────────────────────────────────────────
+⋮----
+// ── Delete person ─────────────────────────────────────────────
+⋮----
+// ── Init-balance form ─────────────────────────────────
+⋮----
+// ── Per-transaction delete ─────────────────────────────
+⋮----
+// ── Load more transactions ────────────────────────────
+⋮----
+// ── Per-transaction edit ───────────────────────────────
+⋮----
+// ── Fetch ──────────────────────────────────────────────
+⋮----
+// Refresh transactions list without closing the drawer
+⋮----
+} catch {/* silent */ }
+⋮----
+// Load next page of transactions and append
+⋮----
+} catch { /* silent */ }
+⋮----
+// ── Save person edit ──────────────────────────────────
+const handleSave = async () =>
+⋮----
+// ── Delete person ─────────────────────────────────────────────
+const handleDelete = async () =>
+⋮----
+// ── Delete a single transaction ────────────────────────
+const handleDeleteTx = async (txId: string) =>
+⋮----
+// ── Open edit form for a transaction ──────────────────
+const openTxEdit = (tx: ClientTransaction) =>
+⋮----
+// ── Save transaction edit ──────────────────────────────
+const handleSaveTxEdit = async (tx: ClientTransaction) =>
+⋮----
+// ── Notes-only PATCH ──
+⋮----
+// Update locally
+⋮----
+// ── Structural edit: DELETE + POST ──
+// 1. Delete old
+⋮----
+// 2. Build new payload reusing all immutable fields
+⋮----
+// Preserve personId
+⋮----
+// Preserve productId & quantity
+⋮----
+// Wallet
+⋮----
+// toWalletId (if transfer)
+⋮----
+// categoryId
+⋮----
+// relatedTransactionId
+⋮----
+// ── Add init-balance entry ─────────────────────────────
+const handleAddInit = async (e: React.FormEvent) =>
+⋮----
+// Whether a tx type typically has a wallet field
+const txHasWallet = (type: ClientTransaction["type"]) =>
+⋮----
+{/* Backdrop */}
+⋮----
+{/* Drawer */}
+⋮----
+{/* Drag handle */}
+⋮----
+{/* Loading */}
+⋮----
+{/* Error */}
+⋮----
+{/* ── Loaded ── */}
+⋮----
+{/* ── Fixed header ────────────────────────────────── */}
+⋮----
+onClick=
+⋮----
+{/* Edit person fields */}
+⋮----
+onChange=
+⋮----
+{/* Contact info */}
+⋮----
+{/* Installment Plan Summary Info */}
+⋮----
+<span className="text-text-muted">{formatMoney(person.installment.amount)} شهرياً (يوم
+⋮----
+{/* ── Tab bar ── */}
+⋮----
+{/* ── TAB: Transactions ────────────────────────────── */}
+⋮----
+{/* Transaction row */}
+⋮----
+{/* Amount + action buttons */}
+⋮----
+{/* Edit button */}
+⋮----
+{/* Delete button */}
+⋮----
+{/* ── Delete confirm panel ── */}
+⋮----
+{/* ── Edit panel ── */}
+⋮----
+{/* Amount */}
+⋮----
+{/* Wallet (only when applicable) */}
+⋮----
+{/* Notes */}
+⋮----
+{/* Structural change notice */}
+⋮----
+{/* ── Load More button ──────────────────────── */}
+⋮----
+{/* ── TAB: Init balance ────────────────────────────── */}
+⋮----
+{/* Explanation banner */}
+⋮----
+{/* Form */}
+⋮----
+{/* Direction */}
+⋮----
+{/* Amount */}
+⋮----
+{/* Date */}
+⋮----
+{/* Notes */}
+⋮----
+{/* Recent init entries */}
+⋮----
+{/* ── Fixed footer — delete person ──────────────────────────── */}
+</file>
+
+<file path="app/features/finance/client-types.ts">
+// features/finance/client-types.ts
+// Frontend client types for the Finance module (without mongoose dependency)
+⋮----
+export type WalletType = "cash" | "bank" | "digital";
+export type WalletStatus = "active" | "archived";
+⋮----
+/** Trade vs personal split (RESULTS / WORKING CAPITAL). */
+export type Scope = "business" | "personal";
+⋮----
+/** trading (default) = goods; reserve = gold/savings kept aside. */
+export type ProductRole = "trading" | "reserve";
+⋮----
+/** Classifies a person's balance: trade / personal / mixed. */
+export type AccountType = "trade" | "personal" | "mixed";
+⋮----
+export interface ClientWallet {
+  _id: string;
+  name: string;
+  type: WalletType;
+  status: WalletStatus;
+  /** Single Source of Truth — chronologically replayed from Transactions. */
+  balance?: number;
+  /** Cached snapshot in Wallet.balance doc — can drift. */
+  // cachedBalance?: number;
+  /** cachedBalance - balance. Non-zero = data is misaligned (sync required). */
+  // balanceDrift?: number;
+  /** true when |balanceDrift| > 0 (UI can use this for warnings). */
+  // hasDrift?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+⋮----
+/** Single Source of Truth — chronologically replayed from Transactions. */
+⋮----
+/** Cached snapshot in Wallet.balance doc — can drift. */
+// cachedBalance?: number;
+/** cachedBalance - balance. Non-zero = data is misaligned (sync required). */
+// balanceDrift?: number;
+/** true when |balanceDrift| > 0 (UI can use this for warnings). */
+// hasDrift?: boolean;
+⋮----
+export interface ClientCategory {
+  _id: string;
+  name: string;
+  /** Trade vs personal — drives the scope of transactions using this category. */
+  scope: Scope;
+  createdAt?: string;
+}
+⋮----
+/** Trade vs personal — drives the scope of transactions using this category. */
+⋮----
+export interface ClientFinancePerson {
+  _id: string;
+  name: string;
+  phone?: string;
+  notes?: string;
+  /** Classifies the person's balance: trade / personal / mixed. */
+  accountType?: AccountType;
+  balance?: number;
+  installment?: { amount: number; dueDay: number; startDate: string };
+  installmentStatus?: {
+    state: "ok" | "overdue" | "settled";
+    overdueAmount: number;
+    monthsBehind: number;
+    nextDue: string | null;
+  };
+  createdAt?: string;
+}
+⋮----
+/** Classifies the person's balance: trade / personal / mixed. */
+⋮----
+export interface ClientProduct {
+  _id: string;
+  name: string;
+  purchasePrice: number; // Reference/default cost
+  role: ProductRole;     // trading (default) | reserve
+  averageCost?: number;  // Perpetual moving average cost
+  quantity: number;
+  notes?: string;
+  inventoryValue?: number;
+  realizedProfit?: number; // Total net profit realized from historical sales
+  createdAt?: string;
+}
+⋮----
+purchasePrice: number; // Reference/default cost
+role: ProductRole;     // trading (default) | reserve
+averageCost?: number;  // Perpetual moving average cost
+⋮----
+realizedProfit?: number; // Total net profit realized from historical sales
+⋮----
+export type TransactionType =
+  | "deposit"
+  | "withdrawal"
+  | "income"
+  | "expense"
+  | "transfer"
+  | "purchase"
+  | "sale"
+  | "credit_sale"
+  | "lending"
+  | "borrowing"
+  | "collection"
+  | "repayment"
+  | "sale_return"
+  | "purchase_return"
+  | "write_off";
+⋮----
+export interface ClientTransaction {
+  _id: string;
+  date: string;
+  amount: number;
+  type: TransactionType;
+  walletId: string | { _id: string; name: string; type: WalletType };
+  toWalletId?: string | { _id: string; name: string; type: WalletType };
+  personId?: string | { _id: string; name: string; phone?: string };
+  productId?: string | { _id: string; name: string; purchasePrice?: number };
+  quantity?: number;
+  unitCost?: number;
+  refundAmount?: number; // Actual cash refunded in sale_return transactions
+  paidAmount?: number;
+  categoryId?: string | { _id: string; name: string };
+  /** Trade vs personal. Absent for transfers. */
+  scope?: Scope;
+  relatedTransactionId?: string;
+  notes?: string;
+  createdAt?: string;
+}
+⋮----
+refundAmount?: number; // Actual cash refunded in sale_return transactions
+⋮----
+/** Trade vs personal. Absent for transfers. */
+⋮----
+export interface FinanceSummaryData {
+  liquidity: number;
+  inventoryValue: number;
+  debtsOwedToMe: number;
+  debtsIOwe: number;
+  netWorth: number;
+  wallets: Array<{
+    _id: string;
+    name: string;
+    type: WalletType;
+    balance: number;
+  }>;
+  persons: Array<{
+    _id: string;
+    name: string;
+    phone?: string;
+    accountType?: AccountType;
+    balance: number;
+  }>;
+  /** Always computed — the client shows the block matching the selected scope. */
+  business: ScopeBusinessBlock;
+  reserve: ScopeReserveBlock;
+  personal: ScopePersonalBlock;
+  /** All wallet balances + reserve.value. */
+  deployable: number;
+  /** The month the monthly figures were computed for (YYYY-MM). */
+  month: string;
+}
+⋮----
+/** Always computed — the client shows the block matching the selected scope. */
+⋮----
+/** All wallet balances + reserve.value. */
+⋮----
+/** The month the monthly figures were computed for (YYYY-MM). */
+⋮----
+export interface ScopeBusinessBlock {
+  /** Sum of replay realizedProfit over trading products (lifetime). */
+  realizedProfit: number;
+  /** sale/credit_sale profit in the selected month (amount − replay COGS). */
+  profitThisMonth: number;
+  /** Sum of "expense" transactions with scope "business" (lifetime). */
+  businessExpensesTotal: number;
+  businessExpensesThisMonth: number;
+  netProfit: number;
+  netProfitThisMonth: number;
+  /** Inventory at cost (replay) of trading products with stock > 0. */
+  inventoryValue: number;
+  /** Positive trade-person balances. */
+  receivables: number;
+  /** Absolute negative trade-person balances. */
+  payables: number;
+  workingCapital: number;
+  /** Mixed-account persons — shown separately, NOT inside working capital. */
+  mutualAccounts: Array<{ personId: string; name: string; net: number }>;
+}
+⋮----
+/** Sum of replay realizedProfit over trading products (lifetime). */
+⋮----
+/** sale/credit_sale profit in the selected month (amount − replay COGS). */
+⋮----
+/** Sum of "expense" transactions with scope "business" (lifetime). */
+⋮----
+/** Inventory at cost (replay) of trading products with stock > 0. */
+⋮----
+/** Positive trade-person balances. */
+⋮----
+/** Absolute negative trade-person balances. */
+⋮----
+/** Mixed-account persons — shown separately, NOT inside working capital. */
+⋮----
+export interface ScopeReserveBlock {
+  /** Inventory at cost (replay) of reserve products with stock > 0. */
+  value: number;
+}
+⋮----
+/** Inventory at cost (replay) of reserve products with stock > 0. */
+⋮----
+export interface ScopePersonalBlock {
+  incomeThisMonth: number;
+  expensesThisMonth: number;
+  netThisMonth: number;
+  /** Absolute negative personal-person balances. */
+  liabilities: number;
+}
+⋮----
+/** Absolute negative personal-person balances. */
+</file>
+
+<file path="app/features/finance/types.ts">
+// features/finance/types.ts
+// TypeScript interfaces for all Finance entities
+// These mirror the Mongoose models and are safe to import on the client side
+⋮----
+import { Types } from "mongoose";
+⋮----
+// ─────────────────────────────────────────────
+// Shared enums
+// ─────────────────────────────────────────────
+⋮----
+/**
+ * Scope separates trade (business) from personal money in the RESULTS /
+ * WORKING CAPITAL split. It never affects wallet or person balances.
+ */
+export type Scope = "business" | "personal";
+⋮----
+/**
+ * Product role:
+ *   trading → normal goods; counts toward trade profit & working capital.
+ *   reserve → gold/savings kept aside; excluded from trade profit & working capital.
+ */
+export type ProductRole = "trading" | "reserve";
+⋮----
+/**
+ * Person account type — classifies a financial contact's balance so it can be
+ * reported in the right bucket (trade receivables/payables, personal
+ * liabilities, or mixed accounts shown separately).
+ *   trade    → balances count as trade receivables / payables
+ *   personal → balances count as personal liabilities
+ *   mixed    → shown separately (never inside working capital)
+ */
+export type AccountType = "trade" | "personal" | "mixed";
+⋮----
+// ─────────────────────────────────────────────
+// Wallet
+// ─────────────────────────────────────────────
+⋮----
+export type WalletType = "cash" | "bank" | "digital";
+export type WalletStatus = "active" | "archived";
+⋮----
+export interface IWallet {
+  _id: Types.ObjectId;
+  name: string;
+  type: WalletType;
+  status: WalletStatus;
+  /**
+   * Cached balance snapshot — DERIVED, not authoritative.
+   * Readers MUST use getWalletBalance() (SSOT replay) for business logic.
+   * Writers MUST call syncWalletCachedBalance() after any wallet-affecting
+   * transaction to keep this field aligned. Default = 0 for new wallets.
+   */
+  // balance: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+⋮----
+/**
+   * Cached balance snapshot — DERIVED, not authoritative.
+   * Readers MUST use getWalletBalance() (SSOT replay) for business logic.
+   * Writers MUST call syncWalletCachedBalance() after any wallet-affecting
+   * transaction to keep this field aligned. Default = 0 for new wallets.
+   */
+// balance: number;
+⋮----
+// ─────────────────────────────────────────────
+// Category
+// ─────────────────────────────────────────────
+⋮----
+export interface ICategory {
+  _id: Types.ObjectId;
+  name: string;
+  /** Trade vs personal — drives the scope of transactions that use this category. */
+  scope: Scope;
+  createdAt: Date;
+  updatedAt: Date;
+}
+⋮----
+/** Trade vs personal — drives the scope of transactions that use this category. */
+⋮----
+// ─────────────────────────────────────────────
+// FinancePerson
+// A financial contact — holds a debt balance computed from transactions
+// ─────────────────────────────────────────────
+⋮----
+/** Recurring installment plan attached to a FinancePerson */
+export interface IInstallmentPlan {
+  /** Fixed installment amount (e.g. 1430 EGP) */
+  amount: number;
+  /** Day-of-month the installment is due (1–31; clamped to last day of month) */
+  dueDay: number;
+  /** Start date — first due date is the first dueDay on or after this date */
+  startDate: Date;
+}
+⋮----
+/** Fixed installment amount (e.g. 1430 EGP) */
+⋮----
+/** Day-of-month the installment is due (1–31; clamped to last day of month) */
+⋮----
+/** Start date — first due date is the first dueDay on or after this date */
+⋮----
+export interface IFinancePerson {
+  _id: Types.ObjectId;
+  name: string;
+  phone?: string;
+  notes?: string;
+  /** Classifies the person's balance (trade / personal / mixed). Default "personal". */
+  accountType: AccountType;
+  installment?: IInstallmentPlan;
+  createdAt: Date;
+  updatedAt: Date;
+}
+⋮----
+/** Classifies the person's balance (trade / personal / mixed). Default "personal". */
+⋮----
+// ─────────────────────────────────────────────
+// Product
+// Any purchasable/sellable asset: goods, gold, etc.
+// Gold is just a product — e.g. name: "ذهب 21 عيار", quantity in grams
+// ─────────────────────────────────────────────
+⋮----
+export interface IProduct {
+  _id: Types.ObjectId;
+  name: string;
+  purchasePrice: number; // cost per unit (or per gram for gold)
+  /** trading (default) = goods; reserve = gold/savings kept aside. */
+  role: ProductRole;
+  notes?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+⋮----
+purchasePrice: number; // cost per unit (or per gram for gold)
+/** trading (default) = goods; reserve = gold/savings kept aside. */
+⋮----
+// ─────────────────────────────────────────────
+// Transaction
+// Central engine — every financial movement passes through here
+// ─────────────────────────────────────────────
+⋮----
+export type TransactionType =
+  // ─── Cash Movement (Physical Cash In/Out of Tracked System) ───
+  | "deposit"          // إيداع نقد فيزيائي — cash that was outside the system now enters a wallet
+  // (e.g., cash gift received, personal cash from pocket, found money)
+  // Does NOT include business income (salaries, fees, revenue) — use "income" instead
+  | "withdrawal"       // سحب نقد فيزيائي — cash leaving the system for personal holding, untracked
+  // (e.g., ATM withdrawal to pocket, cash for personal use outside wallets)
+  | "expense"          // مصروف — direct spending on consumable goods/services from a wallet
+  // (e.g., groceries, bills, fuel — whether by card, transfer, or cash)
+
+  // ─── Income (Revenue, Salary, Fees) ───
+  | "income"           // دخل — business revenue, salary, freelance fees, service income
+  // (e.g., monthly salary received, client payment for services, consulting fees)
+  // Always increases wallet balance; can be categorized
+
+  // ─── Wallet-to-Wallet Movement ───
+  | "transfer"         // تحويل بين محافظ — internal movement between two tracked wallets
+  // (e.g., bank → cash box, Vodafone Cash → CIB) — net wealth unchanged
+
+  // ─── Product/Asset Transactions ───
+  | "purchase"         // شراء — buy inventory/asset: wallet -, product quantity +
+  | "sale"             // بيع نقدي — cash sale: product quantity -, wallet +
+  | "credit_sale"      // بيع آجل — credit/installment sale: product -, person debt +, wallet unchanged
+  | "sale_return"      // مرتجع بيع — customer returns goods: wallet - (refund), product +, COGS reversed
+  | "purchase_return"  // مرتجع شراء — return goods to vendor: wallet + (refund), product -
+
+  // ─── Person (Debtor/Creditor) Transactions ───
+  | "lending"          // إقراض — lend money to someone: wallet -, person debt + (they owe you)
+  | "borrowing"        // اقتراض — borrow money from someone: wallet +, person debt - (you owe them)
+  | "collection"       // تحصيل — collect debt payment: wallet +, person debt - (receivable reduced)
+  | "repayment"        // سداد — repay your debt: wallet -, person debt + (payable reduced)
+  | "write_off";       // شطب دين معدوم — write off bad debt: person debt -, wallet unchanged (loss recorded)
+⋮----
+// ─── Cash Movement (Physical Cash In/Out of Tracked System) ───
+| "deposit"          // إيداع نقد فيزيائي — cash that was outside the system now enters a wallet
+// (e.g., cash gift received, personal cash from pocket, found money)
+// Does NOT include business income (salaries, fees, revenue) — use "income" instead
+| "withdrawal"       // سحب نقد فيزيائي — cash leaving the system for personal holding, untracked
+// (e.g., ATM withdrawal to pocket, cash for personal use outside wallets)
+| "expense"          // مصروف — direct spending on consumable goods/services from a wallet
+// (e.g., groceries, bills, fuel — whether by card, transfer, or cash)
+⋮----
+// ─── Income (Revenue, Salary, Fees) ───
+| "income"           // دخل — business revenue, salary, freelance fees, service income
+// (e.g., monthly salary received, client payment for services, consulting fees)
+// Always increases wallet balance; can be categorized
+⋮----
+// ─── Wallet-to-Wallet Movement ───
+| "transfer"         // تحويل بين محافظ — internal movement between two tracked wallets
+// (e.g., bank → cash box, Vodafone Cash → CIB) — net wealth unchanged
+⋮----
+// ─── Product/Asset Transactions ───
+| "purchase"         // شراء — buy inventory/asset: wallet -, product quantity +
+| "sale"             // بيع نقدي — cash sale: product quantity -, wallet +
+| "credit_sale"      // بيع آجل — credit/installment sale: product -, person debt +, wallet unchanged
+| "sale_return"      // مرتجع بيع — customer returns goods: wallet - (refund), product +, COGS reversed
+| "purchase_return"  // مرتجع شراء — return goods to vendor: wallet + (refund), product -
+⋮----
+// ─── Person (Debtor/Creditor) Transactions ───
+| "lending"          // إقراض — lend money to someone: wallet -, person debt + (they owe you)
+| "borrowing"        // اقتراض — borrow money from someone: wallet +, person debt - (you owe them)
+| "collection"       // تحصيل — collect debt payment: wallet +, person debt - (receivable reduced)
+| "repayment"        // سداد — repay your debt: wallet -, person debt + (payable reduced)
+| "write_off";       // شطب دين معدوم — write off bad debt: person debt -, wallet unchanged (loss recorded)
+⋮----
+export interface ITransaction {
+  _id: Types.ObjectId;
+  date: Date;
+  amount: number;
+  type: TransactionType;
+
+  // Always required: the primary wallet affected
+  walletId: Types.ObjectId;
+
+  // Only for transfers (تحويل)
+  toWalletId?: Types.ObjectId;
+
+  // For sales, lending, borrowing, collection
+  personId?: Types.ObjectId;
+
+  // For sales and purchases (and returns)
+  productId?: Types.ObjectId;
+  quantity?: number;
+  // Optional manual unit cost override — used in sale_return / purchase_return
+  // when the user wants to specify the exact cost to reverse rather than using
+  // the current moving average at the time of the return.
+  unitCost?: number;
+
+  // Actual cash refunded to customer in a sale_return transaction
+  // For cash sale returns: defaults to amount (full refund)
+  // For credit sale returns: defaults to 0 (no cash, just debt cancellation)
+  // Allows proper handling of partial refunds when customer made down payment on credit sale
+  refundAmount?: number;
+
+  // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+  paidAmount?: number;
+
+  // For expenses, deposits, and income (user-defined categories)
+  categoryId?: Types.ObjectId;
+
+  // Trade vs personal split (RESULTS / WORKING CAPITAL).
+  // Absent for transfers — deriveTransactionScope() owns every write.
+  scope?: Scope;
+
+  // Links repayments/installments back to their origin transaction
+  relatedTransactionId?: Types.ObjectId;
+
+  notes?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+⋮----
+// Always required: the primary wallet affected
+⋮----
+// Only for transfers (تحويل)
+⋮----
+// For sales, lending, borrowing, collection
+⋮----
+// For sales and purchases (and returns)
+⋮----
+// Optional manual unit cost override — used in sale_return / purchase_return
+// when the user wants to specify the exact cost to reverse rather than using
+// the current moving average at the time of the return.
+⋮----
+// Actual cash refunded to customer in a sale_return transaction
+// For cash sale returns: defaults to amount (full refund)
+// For credit sale returns: defaults to 0 (no cash, just debt cancellation)
+// Allows proper handling of partial refunds when customer made down payment on credit sale
+⋮----
+// المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+⋮----
+// For expenses, deposits, and income (user-defined categories)
+⋮----
+// Trade vs personal split (RESULTS / WORKING CAPITAL).
+// Absent for transfers — deriveTransactionScope() owns every write.
+⋮----
+// Links repayments/installments back to their origin transaction
+</file>
+
+<file path="app/api/finance/transactions/[id]/route.ts">
+// app/api/finance/transactions/[id]/route.ts
+// GET    → single transaction with populated references
+// PATCH  → edit safe fields only (notes, categoryId); structural fields are immutable
+// DELETE → delete a transaction; temporal integrity is validated before deletion
+//
+// Immutability rule:
+//   Financial fields (amount, quantity, date, productId, personId, walletId,
+//   relatedTransactionId, unitCost, refundAmount, type) cannot be changed on an
+//   existing transaction. Delete and re-create instead.
+//   Only notes and categoryId may be updated via PATCH.
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB, withTransactionSafe } from "@/lib/mongodb";
+import { Transaction } from "@/features/finance/models";
+import {
+  checkProductTemporalIntegrity,
+  checkWalletTemporalIntegrity,
+  checkTransactionDependencies,
+  deriveTransactionScope,
+  // syncWalletCachedBalance,
+} from "@/features/finance/services/finance-calculator";
+⋮----
+// syncWalletCachedBalance,
+⋮----
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+⋮----
+type RouteContext = { params: Promise<{ id: string }> };
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/transactions/[id]
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest, { params }: RouteContext)
+⋮----
+// ─────────────────────────────────────────────
+// PUT /api/finance/transactions/[id]
+// Atomic update of a transaction without deleting and re-creating.
+// Preserves temporal integrity for products and wallets without
+// causing false negative-inventory errors when an asset has already been sold.
+// ─────────────────────────────────────────────
+export async function PUT(req: NextRequest, { params }: RouteContext)
+⋮----
+// ── Purchase Type Handling ──
+⋮----
+// If quantity or product changed, check temporal integrity.
+// If product and quantity are unchanged (e.g. ONLY price / supplier debt edited),
+// inventory stock is NOT affected, so skip product temporal check!
+⋮----
+// Check payment & supplier debt
+⋮----
+// Wallet temporal check if wallet is used
+⋮----
+// Update existing transaction
+⋮----
+// If partial payment (purchasePaidNum > 0 and purchaseUnpaid > 0),
+// the wallet outflow is ONLY the cash paid (purchasePaidNum).
+// The credit portion (purchaseUnpaid) is debt to the supplier and MUST NOT be debited from the wallet.
+// If full credit (purchasePaidNum === 0), no cash is paid, so no wallet is touched.
+// If full cash (purchaseUnpaid === 0), the full amount is paid from wallet.
+⋮----
+// Full credit purchase — no wallet outflow
+⋮----
+// Scope: product-linked → derived from product.role.
+⋮----
+// Manage linked borrowing transaction for supplier debt
+⋮----
+linkedBorrowing.set("walletId", undefined); // debt to supplier does NOT touch wallet
+⋮----
+// If no longer unpaid, delete the linked borrowing
+⋮----
+// ── Generic fallback for other transaction types ──
+⋮----
+// Scope: product/category-derived, else caller value (transfers → none).
+⋮----
+// Editable fields: date, amount, notes, categoryId, walletId, quantity
+// Type, productId, personId, and toWalletId are intentionally immutable
+// (changing them would alter the semantic meaning of the transaction).
+//
+// Temporal integrity is validated by:
+//   1. Excluding the old transaction from the timeline.
+//   2. Injecting the new (edited) version.
+//   3. Replaying chronologically — reject if quantity or balance < 0 anywhere.
+// ─────────────────────────────────────────────
+export async function PATCH(req: NextRequest, { params }: RouteContext)
+⋮----
+// ── Check for dependent transactions ──────────────────────
+// A transaction with children cannot be deleted or have its structural
+// fields changed. Only notes and categoryId are editable via PATCH.
+⋮----
+// ── Apply the edit ────────────────────────────────────────
+// Only safe, non-structural fields may be edited.
+// Changing amount, quantity, date, productId, personId, walletId, or
+// relatedTransactionId would alter the financial timeline and must be
+// done by deleting and re-creating the transaction instead.
+⋮----
+// ── Scope re-derivation ───────────────────────────────────
+// Category edits can change scope; product-linked scope follows product.role.
+⋮----
+// Product/category-linked → authoritative derived value (transfers: none).
+⋮----
+// Free-standing → only override when explicitly provided, so existing
+// (e.g. backfilled "business") scopes survive unrelated edits.
+⋮----
+// ─────────────────────────────────────────────
+// DELETE /api/finance/transactions/[id]
+//
+// Before deleting, simulates the timeline without this transaction.
+// Rejects if removing it would cause a product quantity or wallet balance
+// to go negative at any historical point.
+// ─────────────────────────────────────────────
+export async function DELETE(req: NextRequest, { params }: RouteContext)
+⋮----
+// ── Check for dependent transactions ──────────────────────
+⋮----
+// ── Temporal Check: Product ───────────────────────────────
+⋮----
+// ── Temporal Check: Wallet ────────────────────────────────
+⋮----
+// ── Atomic delete + wallet cache sync ─────────────────────
+⋮----
+// await withTransactionSafe(async (session) => {
+//   const sessionOpt = session ? { session } : {};
+//   await Transaction.deleteOne({ _id: id }, sessionOpt);
+⋮----
+//   for (const wid of walletsToSync) {
+//     await syncWalletCachedBalance(wid, { session });
+//   }
+// });
+</file>
+
+<file path="app/features/finance/services/finance-calculator.ts">
+// app/features/finance/services/finance-calculator.ts
+import { Types } from "mongoose";
+import { Transaction, Product, Wallet, FinancePerson, Category } from "@/features/finance/models";
+import type { Scope } from "@/features/finance/types";
+⋮----
+/**
+ * Round a number to 2 decimal places (JOD currency-safe).
+ * Uses Math.round to prevent floating-point drift artifacts.
+ *   roundTo2(1.005)        → 1.01
+ *   roundTo2(10.124999999) → 10.12
+ */
+export function roundTo2(n: number): number
+⋮----
+// ─────────────────────────────────────────────────────────────────────────────
+// Scope derivation (business vs personal)
+// ─────────────────────────────────────────────────────────────────────────────
+// Single source of truth for the `scope` field on a Transaction. Used by
+// POST /transactions and PATCH /transactions/[id] so both paths agree.
+//
+// Rules (in order):
+//   1) transfer                      → no scope (absent)
+//   2) productId present             → reserve ? "personal" : "business"
+//   3) else categoryId present       → category.scope
+//   4) else personId present         → accountType === "trade" ? "business" : "personal"
+//   5) else                          → bodyScope ?? "personal"
+//
+// A caller-supplied scope that CONFLICTS with a derived value (cases 2–4)
+// is rejected with an Arabic error. Scope never touches wallet/person balances.
+⋮----
+export type DeriveScopeInput = {
+  type: string;
+  productId?: Types.ObjectId | string | null;
+  categoryId?: Types.ObjectId | string | null;
+  personId?: Types.ObjectId | string | null;
+  bodyScope?: Scope | null;
+};
+⋮----
+export type DeriveScopeResult =
+  | { ok: true; scope?: Scope; derived: boolean }
+  | { ok: false; error: string };
+⋮----
+export async function deriveTransactionScope(
+  input: DeriveScopeInput
+): Promise<DeriveScopeResult>
+⋮----
+// 1) Transfers are internal wallet movements — they never carry a scope.
+⋮----
+// 2) Product-linked → follows the product role.
+⋮----
+// 3) Category-linked → follows the category scope.
+⋮----
+// 4) Person-linked (no product/category) → follows the person account type.
+⋮----
+// 5) Free-standing → caller value, defaulting to personal.
+⋮----
+/**
+ * ╔══════════════════════════════════════════════════════════════╗
+ * ║  CACHE COHERENCY — Wallet.balance reconciler                ║
+ * ╠══════════════════════════════════════════════════════════════╣
+ * ║  Design rule:                                                ║
+ * ║  ────────────                                                ║
+ * ║  Transactions = Single Source of Truth                      ║
+ * ║  Wallet.balance = DERIVED cached snapshot (can drift).      ║
+ * ║                                                              ║
+ * ║  Rule #1 — Readers: always compute via getWalletBalance()   ║
+ * ║            NEVER trust wallet.balance alone.                ║
+ * ║  Rule #2 — Writers: syncWalletCachedBalance() AFTER every   ║
+ * ║            create/update/delete of a wallet-affecting tx.   ║
+ * ║  Rule #3 — Healer:  POST /api/finance/wallets/sync exists   ║
+ * ║            so users can self-heal drift at any time.        ║
+ * ╚══════════════════════════════════════════════════════════════╝
+ */
+⋮----
+/**
+ * Recompute TRUE wallet balance (SSOT replay) and overwrite the cached
+ * Wallet.balance field. Pass a mongoose session to make this update
+ * atomic with the transaction that caused it.
+ *
+ * Returns { before, after, drift } for audit logs and diagnostics.
+ */
+// export async function syncWalletCachedBalance(
+//   walletId: Types.ObjectId | string,
+//   options: { session?: any } = {}
+// ): Promise<{ before: number; after: number; drift: number }> {
+//   const oid = new Types.ObjectId(walletId);
+//   const after = await getWalletBalance(oid, options);
+//   const wallet = await Wallet.findById(oid).session(options.session || null).select("balance");
+//   const before = wallet?.balance ?? 0;
+//   const drift = after - before;
+//   const EPS = 1e-6;
+⋮----
+//   if (Math.abs(drift) > EPS && wallet) {
+//     wallet.balance = after;
+//     await wallet.save({ session: options.session || null });
+//   }
+⋮----
+//   return { before, after, drift };
+// }
+⋮----
+/**
+ * Batch reconcile all wallets (used by /wallets/sync endpoint and seed scripts).
+ * Returns per-wallet drift report for logging / user notification.
+ */
+// export async function syncAllWalletCachedBalances(options: { session?: any } = {}): Promise<
+//   Array<{ walletId: string; name: string; before: number; after: number; drift: number }>
+// > {
+//   const wallets = await Wallet.find({}).session(options.session || null).select("name balance").lean();
+//   const report = [];
+//   for (const w of wallets) {
+//     const { before, after, drift } = await syncWalletCachedBalance(w._id, options);
+//     report.push({
+//       walletId: w._id.toString(),
+//       name: w.name || "بدون اسم",
+//       before,
+//       after,
+//       drift,
+//     });
+//   }
+//   return report;
+// }
+⋮----
+/**
+ * Perpetual Moving Average (المتوسط المرجح المتحرك)
+ * Chronologically replays transactions (ordered by date ASC, createdAt ASC):
+ * - purchase: adds quantity and total cost; updates moving averageCost.
+ * - sale / credit_sale: derives COGS based on moving averageCost at the moment of sale;
+ *   deducts COGS from totalCost and quantity; locks in realized profit.
+ *   STORES computed unitCost in salesCOGS map (NOT read from DB).
+ * - sale_return: reverses a previous sale — adds qty back and restores cost pool.
+ *   Uses REPLAY-COMPUTED unitCost from salesCOGS map (single source of truth).
+ * - purchase_return: reverses a previous purchase — removes qty and removes cost.
+ *   Uses actual refund amount (amount ÷ quantity) to prevent phantom gains/losses.
+ * - If stock reaches 0, cost pool resets so subsequent purchases start clean.
+ */
+export function replayProductTransactions(
+  transactions: Array<{
+    _id?: Types.ObjectId | string;
+    type: string;
+    quantity?: number;
+    amount?: number;
+    unitCost?: number;
+    relatedTransactionId?: Types.ObjectId | string;
+  }>,
+  defaultPrice: number = 0
+): {
+  quantity: number;
+  averageCost: number;
+  inventoryValue: number;
+  realizedProfit: number;
+  salesCOGS: Map<string, { unitCost: number; cogs: number }>; // NEW: replay-computed COGS map
+}
+⋮----
+salesCOGS: Map<string, { unitCost: number; cogs: number }>; // NEW: replay-computed COGS map
+⋮----
+const EPS = 1e-9; // Epsilon: prevents false resets from floating-point drift
+⋮----
+// NEW: Map to store replay-computed COGS for each sale (single source of truth)
+⋮----
+// Compute unitCost NOW from current averageCost (not from DB!)
+⋮----
+// Store computed COGS in replay map (single source of truth for COGS reversal)
+⋮----
+// Reset pool on depletion — prevents cost contamination on future purchases
+⋮----
+// Look up original sale's COGS from replay map (NOT from DB)
+let returnUnitCost = averageCost; // fallback for legacy data
+⋮----
+// Use replay-computed unitCost (always correct, even after editing old purchases)
+⋮----
+// Reverse the exact profit that was recorded at sale time
+⋮----
+// Reverse a purchase: remove units and their cost from the pool.
+// Use actual refund amount to determine removed cost (amount ÷ quantity).
+// This prevents phantom gains/losses from average cost differences.
+const removedCost = a; // total refund amount = exact cost removed
+⋮----
+// averageCost is display/audit only — round to 2dp (piasters).
+// The authoritative COGS lives inside the replay loop above (full precision).
+⋮----
+salesCOGS, // NEW: return the replay-computed COGS map
+⋮----
+/**
+ * Compute stock, Perpetual Moving Average Cost, and inventory value for a single product.
+ */
+export async function getProductStockAndCost(
+  productId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<{
+  quantity: number;
+  averageCost: number;
+  inventoryValue: number;
+  realizedProfit: number;
+}>
+⋮----
+/**
+ * Compute single product stock from transactions
+ */
+export async function getProductStock(productId: Types.ObjectId | string): Promise<number>
+⋮----
+/**
+ * Compute balance for a single wallet:
+ * Inflows:  income, deposit, borrowing, collection, cash sale, purchase_return, transfer (toWalletId)
+ * Outflows: withdrawal, expense, lending, purchase, repayment, transfer (walletId)
+ * 
+ * income: earned money (salary, fees, business revenue) → INFLOW
+ * deposit: external money (gifts, found money, personal savings) → INFLOW
+ * 
+ * sale_return: uses refundAmount field (actual cash refunded to customer)
+ *   - For cash sale returns: refundAmount defaults to amount (full refund)
+ *   - For credit sale returns: refundAmount = cash already collected and being returned
+ *   - If no refundAmount field exists (legacy data): falls back to amount for backward compatibility
+ * 
+ * (Note: credit_sale does not touch wallet balance)
+ */
+export function walletCashAmount(tx: { type: string; amount: number; paidAmount?: number })
+⋮----
+export async function getWalletBalance(
+  walletId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<number>
+⋮----
+// Fetch all transactions that affect this wallet
+⋮----
+// NEW: Use refundAmount field (actual cash refunded)
+// Falls back to amount for legacy data without refundAmount
+⋮----
+/**
+ * Compute net balance for a financial contact (person):
+ *
+ * Positive (+) = person owes YOU money (يدين لك):
+ *   Sources: lending (أقرضته), credit_sale (بعت له بالآجل)
+ *   Reduced by: collection (تحصّلت منه), write_off (شطبت دينه)
+ *   Also reduced by: sale_return debt reduction (إرجاع بضاعة آجلة)
+ *
+ * Negative (−) = YOU owe this person money (تدين له):
+ *   Sources: borrowing (اقترضت منه)
+ *   Reduced by: repayment (سددت له)
+ *
+ * NEW: sale_return uses (amount - refundAmount) for debt reduction:
+ *   - amount = total goods value (for inventory calculation)
+ *   - refundAmount = cash being returned (for wallet calculation)
+ *   - debtReduction = amount - refundAmount (portion that cancels debt)
+ */
+export async function getPersonBalance(
+  personId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<number>
+⋮----
+// Fetch all transactions affecting this person
+⋮----
+// They owe me (debt increases)
+⋮----
+// They owe me (debt decreases)
+⋮----
+// NEW: Debt reduction = (amount - refundAmount)
+// amount = total goods value
+// refundAmount = cash being returned (defaults to 0 for credit returns)
+const refundAmount = tx.refundAmount ?? 0; // default to 0 for legacy data
+⋮----
+// I owe them (liability increases)
+⋮----
+// I owe them (liability decreases)
+⋮----
+/**
+ * Get all products enriched with computed current stock, Perpetual Moving Average Cost, & inventory value.
+ */
+export async function getAllProductsWithStock(
+  options: { session?: any } = {}
+)
+⋮----
+// Group transactions chronologically by productId
+⋮----
+// ─────────────────────────────────────────────────────────────────────────────
+// Temporal Integrity Validation
+// ─────────────────────────────────────────────────────────────────────────────
+// A point-in-time snapshot ("is current stock ≥ qty?") is not enough.
+// We must replay the full chronological timeline and reject any operation that
+// would cause the running balance to go negative at ANY historical point.
+//
+// Both functions accept optional `exclude` and `inject` parameters so the same
+// logic covers create, edit, and delete:
+//   - create  → inject the new transaction, no exclude
+//   - delete  → exclude the target transaction, no inject
+//   - edit    → exclude the old version, inject the new version
+// ─────────────────────────────────────────────────────────────────────────────
+⋮----
+export interface TxRow {
+  _id?: Types.ObjectId;
+  type: string;
+  date: Date;
+  amount: number;
+  quantity?: number;
+  unitCost?: number;
+  refundAmount?: number; // NEW: for sale_return transactions
+  paidAmount?: number; // ?????? ??????? ????? ?? ?????? ??????
+  walletId?: Types.ObjectId;
+  toWalletId?: Types.ObjectId;
+  personId?: Types.ObjectId;
+  relatedTransactionId?: Types.ObjectId | string; // Added string for compatibility
+  createdAt?: Date;
+}
+⋮----
+refundAmount?: number; // NEW: for sale_return transactions
+paidAmount?: number; // ?????? ??????? ????? ?? ?????? ??????
+⋮----
+relatedTransactionId?: Types.ObjectId | string; // Added string for compatibility
+⋮----
+/**
+ * Validate that product quantity never goes negative at any point in the
+ * chronological replay after applying the hypothetical change.
+ *
+ * Returns null when the timeline is valid.
+ * Returns a human-readable error string when the timeline is violated.
+ */
+export async function checkProductTemporalIntegrity(
+  productId: Types.ObjectId | string,
+  options: { exclude?: Types.ObjectId; inject?: TxRow; session?: any } = {}
+): Promise<string | null>
+⋮----
+const EPS = 1e-9; // Epsilon for floating-point comparison
+⋮----
+// Build working list: exclude the target doc (for delete/edit), then inject the new version (for create/edit)
+⋮----
+// Re-sort after injection (immutable sort with calendar-day flow-group tiebreaker).
+//
+// Sort strategy:
+//   1) PRIMARY — Calendar date (year/month/day only).
+//      This groups ALL transactions of the same human calendar day.
+//   2) FLOW GROUP — inflows first, then neutrals, then outflows.
+//      Critical for UX: Any deposit/income recorded "on the same day"
+//      (regardless of whether the user attached a precise time) MUST
+//      cover any expense/withdrawal "on the same day". Users reason
+//      in calendar days ("I had 225 on Oct 3, so I can spend 25 on
+//      Oct 3") — not in millisecond timestamps.
+//   3) SECONDARY — Precise timestamp within the same flow-group
+//      & same calendar day. Preserves chronological order for
+//      transactions typed the same way (e.g. expenses in order).
+//   4) createdAt tiebreaker if timestamps match exactly.
+⋮----
+// Rule 1 — compare calendar day (year/month/day only)
+⋮----
+// Rule 2 — same calendar day → flow group (inflows 0, neutrals 1, outflows 2)
+const flowGroup = (tx: TxRow | (typeof txs)[number]) =>
+⋮----
+// Rule 3 — same day & same group → preserve precise timestamp order
+⋮----
+// Rule 4 — createdAt as final tiebreaker
+⋮----
+// Replay — quantity must never go below -EPS
+⋮----
+quantity += q; // increase stock
+⋮----
+quantity -= q; // decrease stock
+// if (quantity < -EPS) {
+//   const dateStr = new Date(tx.date).toLocaleDateString("ar-EG");
+//   const txTypeAr = tx.type === "purchase_return" ? "مرتجع الشراء" : "البيع";
+//   return `سيؤدي ${txTypeAr} إلى نقص في مخزون المنتج في تاريخ ${dateStr} (الكمية ستصبح ${Math.round(quantity * 10000) / 10000}).`;
+// }
+⋮----
+/**
+ * Validate that wallet balance never goes negative at any point in the
+ * chronological replay after applying the hypothetical change.
+ *
+ * `walletName` is optional and used only in the human-readable error message
+ * so the user can immediately tell which wallet is causing the failure.
+ *
+ * Returns null when the timeline is valid.
+ * Returns a human-readable error string when the timeline is violated.
+ */
+export async function checkWalletTemporalIntegrity(
+  walletId: Types.ObjectId | string,
+  options: { exclude?: Types.ObjectId; inject?: TxRow; walletName?: string; session?: any } = {}
+): Promise<string | null>
+⋮----
+const EPS = 1e-9; // Epsilon for floating-point comparison
+⋮----
+// Fetch every transaction that credits or debits this wallet
+// sale_return: only include those with walletId matching (cash returns)
+⋮----
+// Re-sort after injection (calendar-day + flow-group tiebreaker).
+// Same strategy as checkProductTemporalIntegrity — all transactions of the
+// same human calendar day are grouped, then inflows process before outflows
+// within that day. This guarantees that a deposit/opening-balance recorded
+// at ANY time on day X covers an expense at ANY time on day X.
+⋮----
+// Signed delta per transaction relative to this wallet
+// income: earned money (salary, fees, revenue) → INFLOW
+// deposit: external money (gifts, found) → INFLOW
+// purchase_return: vendor refunds money → INFLOW
+// sale_return: uses refundAmount field (actual cash refunded to customer) → OUTFLOW
+⋮----
+/**
+ * Guard against over-collection:
+ * A `collection`, `write_off`, or `sale_return` (on credit) amount must not
+ * exceed the person's current debt balance, because the system does not allow
+ * a person balance to go negative via these operations.
+ *
+ * Returns null when the amount is within the current debt.
+ * Returns a human-readable error string when it would exceed the debt.
+ *
+ * `options.exclude` is used for PATCH (exclude the old version before checking).
+ * `options.inject`  is used for POST/PATCH (inject the new transaction to test).
+ */
+export async function checkPersonOverCollection(
+  personId: Types.ObjectId | string,
+  options: { exclude?: Types.ObjectId; inject?: { type: string; amount: number }; session?: any } = {}
+): Promise<string | null>
+⋮----
+// Adjust for the excluded transaction if this is an edit
+⋮----
+// Reverse the old transaction's effect so we can re-evaluate with the new amount
+⋮----
+adjustedBalance += old.amount; // add back what was previously deducted
+⋮----
+/**
+ * Validates that a person's debt balance (theyOweMe) never goes below -EPS at any historical point.
+ * This prevents deleting/editing old credit_sale or lending transactions that would make
+ * later collection/write_off/sale_return operations invalid (over-collection).
+ */
+export async function checkPersonTemporalIntegrity(
+  personId: Types.ObjectId | string,
+  options: { exclude?: Types.ObjectId; inject?: TxRow; session?: any } = {}
+): Promise<string | null>
+⋮----
+// Fetch all transactions affecting this person's "they owe me" balance
+⋮----
+// Re-sort (calendar-day + flow-group tiebreaker).
+// Same strategy as checkWalletTemporalIntegrity: within the same calendar
+// day, process debt-creating transactions (lending/credit_sale/borrowing)
+// precede debt-reducing ones (collection/repayment/write_off).
+⋮----
+// Replay person balance: theyOweMe - iOweThem
+⋮----
+// They owe me (debt increases)
+⋮----
+// They owe me (debt decreases)
+⋮----
+// NEW: sale_return reduces debt by (amount - refundAmount)
+⋮----
+const refundAmount = tx.refundAmount ?? 0; // default to 0 for legacy data
+⋮----
+// I owe them (liability increases)
+⋮----
+// I owe them (liability decreases)
+⋮----
+// Validate: "they owe me" balance cannot go negative (over-collection)
+⋮----
+// Validate: "I owe them" balance cannot go negative (over-repayment)
+⋮----
+/**
+ * Validate a sale_return transaction against its original sale.
+ * 
+ * A sale_return MUST reference the original sale (sale or credit_sale) via
+ * relatedTransactionId. Its behavior depends on the original sale type:
+ * 
+ *   - Original = sale (cash)         → requires walletId, refunds cash (refundAmount = amount)
+ *   - Original = credit_sale (credit) → requires personId, calculates appropriate refundAmount
+ * 
+ * NEW: Calculates refundAmount automatically based on:
+ *   - Cash sale: refundAmount = amount (full refund)
+ *   - Credit sale: refundAmount = min(total collections made, amount)
+ *                  (refund only what was actually collected)
+ * 
+ * Validates:
+ *   1. relatedTransactionId points to an existing sale or credit_sale
+ *   2. productId matches the original sale
+ *   3. returned quantity ≤ (original quantity - sum of previous returns) [CUMULATIVE CHECK]
+ *   4. return date ≥ original sale date (temporal ordering for replay)
+ *   5. walletId provided if original was sale
+ *   6. personId matches if original was credit_sale
+ *   7. refundAmount ≤ total collections made (for credit sales)
+ * 
+ * Returns: { valid: true, originalSaleType, refundAmount } on success
+ *          { valid: false, error: string } on failure
+ */
+export async function validateSaleReturn(returnTx: {
+  relatedTransactionId: Types.ObjectId;
+  productId: Types.ObjectId;
+  quantity: number;
+  personId?: Types.ObjectId;
+  walletId?: Types.ObjectId;
+  amount: number;
+  date: Date;
+  refundAmount?: number; // Optional: user can override
+  excludeId?: Types.ObjectId; // Optional: exclude this transaction from cumulative checks (for PATCH edits)
+  session?: any;
+}): Promise<
+  | { valid: true; originalSaleType: "sale" | "credit_sale"; refundAmount: number }
+  | { valid: false; error: string }
+>
+⋮----
+refundAmount?: number; // Optional: user can override
+excludeId?: Types.ObjectId; // Optional: exclude this transaction from cumulative checks (for PATCH edits)
+⋮----
+// 1. Fetch the original sale
+⋮----
+// 2. Validate productId matches
+⋮----
+// 3. Validate return date ≥ sale date (temporal ordering for replay)
+⋮----
+// 4. Calculate cumulative returned quantity (including previous returns)
+⋮----
+// 5. Calculate appropriate refundAmount based on original sale type
+⋮----
+// Cash sale: full refund (all money goes back to customer)
+⋮----
+// Validate walletId is provided
+⋮----
+// personId must NOT be present for cash sale returns
+⋮----
+// Credit sale: calculate refundAmount based on collections made
+⋮----
+// Calculate total collections made for this credit sale
+⋮----
+// Calculate cash already refunded by previous sale_return transactions
+// (excludes the current transaction being edited, if applicable)
+⋮----
+// Debt already cancelled by previous sale_return transactions
+// (each return cancels: amount − refundAmount of that return)
+⋮----
+// Net cash currently "in hand" from this credit sale that could be returned:
+// = what was collected − what was already refunded by prior returns
+⋮----
+// Outstanding debt for this credit sale right now:
+// = original amount − total collected − debt already cancelled by prior returns
+⋮----
+// User can provide refundAmount, but it cannot exceed the net cash collected
+⋮----
+// Auto-calculate: return only the cash that "exceeds" the remaining debt.
+// If outstanding debt ≥ return amount → no cash to refund (all cancels debt).
+// If outstanding debt < return amount → the surplus must be refunded as cash.
+//   e.g. debt=8,000 amount=13,000 → refund = max(0, 13,000 − 8,000) = 5,000
+//   e.g. debt=8,000 amount=6,000  → refund = max(0, 6,000 − 8,000)  = 0
+⋮----
+// But never exceed the net cash actually in hand
+⋮----
+// If refunding cash, walletId is required
+⋮----
+/**
+ * Check if a transaction has dependent transactions linked to it via relatedTransactionId.
+ * 
+ * A transaction CANNOT be deleted or modified if other transactions depend on it:
+ *   - sale/credit_sale with linked sale_return or collection transactions
+ *   - Any transaction with children that reference it
+ * 
+ * Returns: { hasDependent: true, dependentTypes: string[] } if dependencies exist
+ *          { hasDependent: false } if safe to modify/delete
+ */
+export async function checkTransactionDependencies(
+  transactionId: Types.ObjectId | string,
+  options: { session?: any } = {}
+): Promise<{ hasDependent: boolean; dependentTypes?: string[]; count?: number }>
+⋮----
+// Find all transactions that reference this one
+⋮----
+// Group by type for better error messages
+⋮----
+// Arabic names for transaction types (for error messages)
+⋮----
+// ─────────────────────────────────────────────
+// Installment Plan Status
+// ─────────────────────────────────────────────
+⋮----
+/**
+ * Given a month (y/m, 0-indexed) and a desired day, return the actual Date,
+ * clamping to the last day of that month (e.g. dueDay=31 in Feb → Feb 28/29).
+ */
+function dueDateFor(y: number, m: number, dueDay: number): Date
+⋮----
+/**
+ * Pure function — no DB access. Given:
+ *   plan                — { amount, dueDay, startDate }
+ *   collectedSinceStart — sum of all collection transactions on or after startDate
+ *   balance             — current outstanding balance (positive = person owes you)
+ *   now                 — reference date (defaults to today)
+ *
+ * Returns:
+ *   state         — "settled" | "overdue" | "ok"
+ *   overdueAmount — how much is past-due right now (0 when ok/settled)
+ *   monthsBehind  — ceil(overdueAmount / plan.amount)
+ *   nextDue       — ISO string of the next upcoming due date (null when settled)
+ */
+export function computeInstallmentStatus(
+  plan: { amount: number; dueDay: number; startDate: Date | string },
+  collectedSinceStart: number,
+  balance: number,
+  now = new Date()
+): {
+  state: "ok" | "overdue" | "settled";
+  overdueAmount: number;
+  monthsBehind: number;
+  nextDue: string | null;
+}
+⋮----
+// Debt fully paid — no installment tracking needed
+⋮----
+// Find the first installment due date (on or after startDate)
+⋮----
+// Count how many due dates have passed (inclusive of today)
+⋮----
+// Shortfall = what was due so far − what was collected, capped at outstanding balance
+⋮----
+/**
+ * DB-backed version — queries the sum of collection transactions since plan.startDate,
+ * then delegates to computeInstallmentStatus.
+ */
+export async function getInstallmentStatus(
+  personId: Types.ObjectId,
+  plan: { amount: number; dueDay: number; startDate: Date | string },
+  balance: number
+)
+</file>
+
+<file path="app/api/finance/transactions/route.ts">
+// app/api/finance/transactions/route.ts
+// GET  → list transactions (with optional filters)
+// POST → create a new transaction
+//        - Temporal integrity check: replays the full chronological timeline
+//          for the affected product and/or wallet after inserting the new
+//          transaction. Rejects if quantity or balance would go negative at
+//          any historical point (not just the current snapshot).
+⋮----
+import { NextRequest, NextResponse } from "next/server";
+import { Types } from "mongoose";
+import { connectDB, withTransactionSafe } from "@/lib/mongodb";
+import { Transaction, Product, Wallet } from "@/features/finance/models";
+import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+import {
+  checkProductTemporalIntegrity,
+  checkWalletTemporalIntegrity,
+  checkPersonOverCollection,
+  checkPersonTemporalIntegrity,
+  validateSaleReturn,
+  getProductStockAndCost,
+  deriveTransactionScope,
+  // syncWalletCachedBalance,
+} from "@/features/finance/services/finance-calculator";
+⋮----
+// syncWalletCachedBalance,
+⋮----
+import type { TransactionType } from "@/features/finance/types";
+⋮----
+// ─────────────────────────────────────────────
+// Validation rules per transaction type
+// ─────────────────────────────────────────────
+function validateBody(body: Record<string, unknown>): string | null
+⋮----
+// walletId is required UNLESS personId is provided (credit purchase from supplier)
+⋮----
+// If partial payment (paidAmount), walletId is required
+⋮----
+// walletId or personId will be validated against original sale type in the detailed validation below
+⋮----
+// ─────────────────────────────────────────────
+// POST /api/finance/transactions
+// ─────────────────────────────────────────────
+export async function POST(req: NextRequest)
+⋮----
+// ── Scope Derivation (business vs personal) ───────────────
+// Product → derived from product.role; else Category → category.scope;
+// else caller value (default personal). Transfers carry no scope.
+⋮----
+// ── Sale Return Validation ────────────────────────────────
+// sale_return must reference an original sale and validate against it
+⋮----
+// Set the calculated refundAmount (from validation logic)
+⋮----
+// Ensure correct field is provided based on original sale type
+⋮----
+// ── Temporal Integrity: Product ───────────────────────────
+// For sale, credit_sale, sale_return, and purchase_return — inject the new
+// transaction into the chronological replay and reject if quantity goes
+// negative at any historical point.
+⋮----
+// ── Calculate unitCost for sale/credit_sale ─────────────────
+// Store averageCost at time of sale for display/audit only.
+// Rounded to 2dp (piasters) — the authoritative COGS is always replay-computed.
+⋮----
+// Override body.unitCost with the calculated value
+⋮----
+// ── Over-Collection Guard ─────────────────────────────────
+// collection, write_off, and sale_return (on credit) must not exceed person's debt
+⋮----
+// ── Temporal Integrity: Person ────────────────────────────
+// For transactions affecting person debt balance (credit_sale, lending, collection,
+// write_off, borrowing, repayment, sale_return[credit]), inject the new transaction
+// into the person's chronological replay and reject if balance goes negative at any
+// historical point (prevents over-collection or over-repayment).
+⋮----
+// ── Temporal Integrity: Wallet ────────────────────────────
+// Fetch wallet names upfront so error messages clearly identify which wallet
+// is failing (critical UX for multi-wallet setups).
+⋮----
+/* ignore */
+⋮----
+// For transaction types that debit a wallet, inject the new transaction
+// into the wallet's chronological replay and reject if balance goes negative.
+// sale_return: only check if walletId is present (cash return).
+// For sale_return: pass refundAmount (the actual cash outflow) to the injector,
+// since that's what determines the wallet impact (different from amount = goods value).
+⋮----
+// transfer: check both source and destination wallets
+⋮----
+// Also validate destination wallet has capacity (though balance going positive is always OK,
+// we replay to ensure historical integrity if transactions are backdated)
+⋮----
+// ── Clean payload for Transaction creation ────────────────
+⋮----
+// Round quantity to 3 decimal places (supports gold grams and similar fractional units)
+⋮----
+// Scope: absent for transfers (scopeResult.scope is undefined there).
+⋮----
+// ── Atomic write: transaction + wallet cache sync ──────────
+// Both documents are created inside a single MongoDB transaction so
+// they either both commit or both roll back.
+// Falls back to sequential (non-transactional) execution on standalone
+// MongoDB instances (local dev without --replSet).
+⋮----
+// ── Credit Purchase: adjust amount to paidAmount if partial payment ──
+// For credit purchases with personId, the main purchase transaction amount
+// equals paidAmount (wallet outflow). The unpaid portion creates a borrowing.
+⋮----
+// If credit purchase with partial or zero payment, adjust main tx:
+// - If paidAmount > 0: wallet pays paidAmount, rest is borrowing
+// - If paidAmount = 0 (full credit): no wallet needed, full borrowing
+⋮----
+txPayload.paidAmount = purchasePaidNum; // amount يبقى الإجمالي
+⋮----
+// If paidAmount === full amount, it's a normal purchase (wallet pays all)
+⋮----
+// 1. Create main transaction
+⋮----
+// 2. If credit_sale has a down payment, record atomic collection linked to it
+⋮----
+// 2b. If credit purchase has unpaid portion, create automatic borrowing
+⋮----
+// Choose wallet for the borrowing record:
+// Use the same walletId if partial payment, else use first available wallet
+⋮----
+// Create borrowing: money borrowed from supplier (person) → your liability
+// Note: walletId is omitted because this is merchandise credit, not a cash loan into the wallet
+⋮----
+// 3. ═══════ CACHE COHERENCY ═══════
+// Recompute and overwrite Wallet.balance for EVERY wallet touched by this write.
+// This guarantees the cached balance field stays equal to the SSOT replay.
+⋮----
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+⋮----
+// for (const wid of walletsToSync) {
+//   const { drift } = await syncWalletCachedBalance(wid, { session });
+//   if (Math.abs(drift) > 1e-6) syncReport.push({ id: wid, drift });
+// }
+⋮----
+// ─────────────────────────────────────────────
+// GET /api/finance/transactions
+// Query params (all optional):
+//   type        → filter by transaction type
+//   walletId    → filter by wallet
+//   personId    → filter by person
+//   productId   → filter by product
+//   from        → start date (ISO string)
+//   to          → end date (ISO string)
+//   limit       → max results (default 50)
+//   page        → page number (default 1)
+// ─────────────────────────────────────────────
+export async function GET(req: NextRequest)
+⋮----
+// Scope filter: business|personal exclude transfers (which carry no scope);
+// "all" (or absent) includes everything.
+</file>
+
+<file path="app/features/finance/components/NewTransactionModal.tsx">
+// features/finance/components/NewTransactionModal.tsx
+⋮----
+import { useState, useEffect, useMemo } from "react";
+import {
+  TransactionType,
+  ClientWallet,
+  ClientFinancePerson,
+  ClientProduct,
+  ClientCategory,
+  ClientTransaction,
+  Scope,
+} from "../client-types";
+import { TRANSACTION_TYPE_CONFIG } from "../utils";
+⋮----
+interface NewTransactionModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+  wallets: ClientWallet[];
+  persons: ClientFinancePerson[];
+  products: ClientProduct[];
+  categories: ClientCategory[];
+  onRefreshData?: () => void;
+  /** When provided, the modal opens in edit mode pre-filled with this transaction */
+  editTransaction?: ClientTransaction;
+}
+⋮----
+/** When provided, the modal opens in edit mode pre-filled with this transaction */
+⋮----
+/**
+ * Today's date as YYYY-MM-DD in the user's LOCAL timezone.
+ * (toISOString() returns the UTC date, which is "yesterday" for a few hours
+ * after local midnight in timezones ahead of UTC, such as Egypt.)
+ */
+function todayLocal(): string
+⋮----
+const pad = (n: number) =>
+⋮----
+/** Trade vs personal. Ignored when scope is derived from product/category. */
+⋮----
+// Down payment state for credit_sale
+⋮----
+// Credit purchase state (purchase with supplier/person)
+⋮----
+// Inline category creation & search
+⋮----
+/**
+   * Scope derived from the linked asset (product), category, or person account
+   * type — mirrors the server's `deriveTransactionScope`. When non-null, the
+   * segmented control is locked to this value; when null, the user may pick freely.
+   *   product.role === "reserve" → "personal"; otherwise → "business"
+   *   category.scope            → that scope
+   *   person.accountType        → "trade" ? "business" : "personal"
+   */
+⋮----
+if (type === "transfer") return null; // transfers never carry a scope
+⋮----
+const handleAddCategory = async (customName?: string) =>
+⋮----
+// ── Edit mode: pre-fill from existing transaction ──────
+⋮----
+// Date: convert ISO string → YYYY-MM-DD local
+⋮----
+// Wallet IDs
+⋮----
+// Person
+⋮----
+// Product
+⋮----
+// Category
+⋮----
+// Retrieve the payment mode from the stored payAmount (amount = total cost)
+⋮----
+// Fully deferred (or a legacy purchase without a portfolio, accompanied by a supplier)
+⋮----
+// credit_sale down payment — not recoverable from ClientTransaction
+⋮----
+// ── Create mode: reset all fields ─────────────────────
+⋮----
+const handleSubmit = async (e: React.FormEvent) =>
+⋮----
+// Full credit purchase — no wallet needed
+⋮----
+// Partial payment
+⋮----
+// Full cash payment (no person or full mode)
+⋮----
+// expense, income, withdrawal, legacy deposit
+⋮----
+// Scope: transfers carry none; product/category-derived value wins;
+// otherwise the user's choice (defaults to personal).
+⋮----
+// ── Atomic PUT: update transaction without deleting ──
+⋮----
+{/* Type Selector (Pills) */}
+⋮----
+{/* Amount & Date */}
+⋮----
+onChange=
+⋮----
+{/* Primary Wallet (For types that touch wallet directly) */}
+⋮----
+{/* To Wallet (Transfer only) */}
+⋮----
+{/* Product & Quantity (Purchase, Sale, Credit Sale) */}
+⋮----
+{/* Person Selector (Lending, Borrowing, Collection, Credit Sale, Purchase) */}
+⋮----
+{/* Purchase Payment Mode (only when purchase + person selected) */}
+⋮----
+{/* Down Payment Section (Only for credit_sale) */}
+⋮----
+{/* Category (Expense, Deposit, or Income) */}
+⋮----
+setShowAddCategory(true);
+setIsCategoryOpen(false);
+⋮----
+{/* Inline Add Category Form */}
+⋮----
+/* Searchable Category Selector */
+⋮----
+/* Collapsed / Selected State */
+⋮----
+e.stopPropagation();
+setCategoryId("");
+⋮----
+/* Expanded Searchable Dropdown / Panel */
+⋮----
+{/* Search Bar */}
+⋮----
+{/* Control Bar: Reset to None / Close */}
+⋮----
+{/* Scrollable Category Options */}
+⋮----
+
+⋮----
+{/* Quick Add Prompt if search term doesn't exactly match any existing category */}
+⋮----
+{/* Notes */}
+⋮----
+{/* Scope (business vs personal) — hidden for transfers */}
+⋮----
+{/* Action Buttons */}
+</file>
+
+<file path="app/finance/page.tsx">
+// app/finance/page.tsx
+⋮----
+import { useEffect, useState, useCallback, useMemo } from "react";
+import AppShell from "@/components/layout/AppShell";
+import {
+  TRANSACTION_TYPE_CONFIG,
+  WALLET_TYPE_CONFIG,
+  formatMoney,
+  formatNumber,
+} from "@/features/finance/utils";
+import NewTransactionModal from "@/features/finance/components/NewTransactionModal";
+import AddWalletModal from "@/features/finance/components/AddWalletModal";
+import AddProductModal from "@/features/finance/components/AddProductModal";
+import AddPersonModal from "@/features/finance/components/AddPersonModal";
+import PersonDrawer from "@/features/finance/components/PersonDrawer";
+import ProductDrawer from "@/features/finance/components/ProductDrawer";
+import FinanceSettingsModal from "@/features/finance/components/FinanceSettingsModal";
+import SensitiveDataUnlockModal from "@/features/finance/components/SensitiveDataUnlockModal";
+import LoginModal from "@/features/finance/components/LoginModal";
+import { useFinanceData, clearFinanceCache, readStoredScope, SCOPE_STORAGE_KEY, type ScopeFilter } from "@/features/finance/hooks/useFinanceData";
+import ExpenseTotalCard, { type ExpenseListView } from "@/features/finance/components/ExpenseTotalCard";
+import CategoryExpensesView from "@/features/finance/components/CategoryExpensesView";
+import BackupButton from "@/features/finance/components/BackupButton";
+⋮----
+type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
+type AuthStatus = "checking" | "authenticated" | "unauthenticated";
+⋮----
+// ── Persist the scope choice across sessions ───────────────
+⋮----
+// ignore (private mode / storage disabled)
+⋮----
+// ── Auth check on mount ────────────────────────────────────
+⋮----
+const handleLogout = async () =>
+⋮----
+// const handleSyncWallets = async () => {
+//   // if (syncingWallets) return;
+//   // setSyncingWallets(true);
+//   try {
+//     const res = await fetch("/api/finance/wallets/sync", { method: "POST" });
+//     const data = await res.json().catch(() => null);
+//     if (res.ok) {
+//       await invalidate();
+//       const msg = data?.message || "تمت المزامنة بنجاح.";
+//       if (data?.summary) {
+//         const { walletsWithDrift, totalWallets, totalDriftAbs } = data.summary;
+//         alert(
+//           walletsWithDrift === 0
+//             ? `✅ ${msg}`
+//             : `✅ ${msg}\n\nالتفاصيل:\n  • عدد المحافظ: ${totalWallets}\n  • محافظ تم إصلاحها: ${walletsWithDrift}\n  • الانحراف الكلي المُزاح: ${totalDriftAbs} ج.م`
+//         );
+//       } else {
+//         alert(`✅ ${msg}`);
+//       }
+//     } else {
+//       alert(`❌ فشلت المزامنة: ${data?.error || res.status}`);
+//     }
+//   } catch {
+//     alert("❌ حدث خطأ أثناء مزامنة المحافظ.");
+//   } finally {
+//     // setSyncingWallets(false);
+//   }
+// };
+⋮----
+// ── Finance data — from session cache or network ───────────
+⋮----
+// ⚠️ MUST be declared AFTER useFinanceData hook (wallets must be defined)
+// const walletsWithDrift = wallets.filter((w) => w.hasDrift);
+⋮----
+const getVal = (p: (typeof products)[number]) =>
+⋮----
+// Persons visible in the Debts tab for the active scope:
+//   business → trade persons; personal → personal persons; all → everyone (incl. mixed).
+⋮----
+// Group 1: bal > 0 (يدين لي) -> from highest to lowest
+⋮----
+// Group 2: bal < 0 (أدين له) -> from highest absolute debt to lowest
+⋮----
+// Group 3: bal === 0 (مسوَّى) -> sort alphabetically by name
+⋮----
+/** Masked money formatter honouring the sensitive-data reveal state. */
+⋮----
+// ── Auth gates ─────────────────────────────────────────────
+⋮----
+<LoginModal onSuccess=
+⋮----
+// ── Tab badge counts ───────────────────────────────────────
+⋮----
+{/* ── Header ─────────────────────────────────────────── */}
+⋮----
+onClick=
+⋮----
+{/* ── Scope segmented control — sticky under the header ─ */}
+⋮----
+{/* Sensitive metrics control header */}
+⋮----
+if (isSensitiveRevealed)
+setIsSensitiveRevealed(false);
+⋮----
+{/* ── Scope-aware hero + KPI cards ───────────────────── */}
+⋮----
+{/* Net Worth — full width hero */}
+⋮----
+{/* 3 metric cards — equal columns, protected by password */}
+⋮----
+{/* Deployable & Reserve — scope-split figures */}
+⋮----
+{/* Profit hero */}
+⋮----
+{/* Working-capital breakdown */}
+⋮----
+{/* Mutual accounts — mixed persons, shown separately */}
+⋮----
+{/* Personal month hero */}
+⋮----
+{/* ── Tab Bar — icon + short label, no overflow ──────── */}
+⋮----
+{/* ══════════════════════════════════════════════════════
+            TAB 1 — Transactions
+        ══════════════════════════════════════════════════════ */}
+⋮----
+{/* Filter strip — horizontal scroll */}
+⋮----
+onDeleteTransaction={(id) =>
+onManageCategories={() =>
+⋮----
+{/* Icon */}
+⋮----
+{/* Body — takes remaining space, clips gracefully */}
+⋮----
+{/* Row 1: type label + tags */}
+⋮----
+{/* Row 2: meta */}
+⋮----
+{/* Amount + actions */}
+⋮----
+{/* ── Load More button ─────────────────────────── */}
+⋮----
+{/* ══════════════════════════════════════════════════════
+            TAB 2 — Wallets
+        ══════════════════════════════════════════════════════ */}
+⋮----
+{/* <button
+                  onClick={handleSyncWallets}
+                  disabled={loading || refreshing}
+                  className="text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-3 py-1.5 rounded-xl active:scale-95 transition-all disabled:opacity-50"
+                  title="إعادة حساب أرصدة جميع المحافظ من المعاملات وتصحيح أي انحراف"
+                >
+                  {syncingWallets ? "جارٍ المزامنة..." : "🔄 مزامنة الأرصدة"}
+                </button> */}
+⋮----
+{/* ⚠️ Drift Warning Banner — appears when ANY wallet has cached vs SSOT misalignment */}
+{/* {walletsWithDrift.length > 0 && (
+              <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <span className="text-xl shrink-0">⚠️</span>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-xs font-black text-amber-700 dark:text-amber-400">
+                      تم اكتشاف عدم اتساق في أرصدة {walletsWithDrift.length} محفظة
+                    </h4>
+                    <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-1 leading-relaxed">
+                      هناك فرق بين الرصيد الظاهر في قاعدة البيانات والرصيد الحقيقي
+                      المحسوب من المعاملات. هذا لا يؤثر على التحققات الزمنية
+                      (تستخدم دائماً الرصيد الحقيقي)، لكن لحفظ اتساق بياناتك
+                      اضغط "مزامنة الأرصدة".
+                    </p>
+                    <div className="mt-2 space-y-1">
+                      {walletsWithDrift.map((w) => (
+                        <div
+                          key={w._id}
+                          className="flex items-center justify-between text-[11px] px-2 py-1 bg-amber-500/10 rounded-lg"
+                        >
+                          <span className="font-bold text-amber-800 dark:text-amber-300">{w.name}</span>
+                          <span className="text-amber-700 dark:text-amber-400">
+                            فرق: {formatMoney(Math.abs(w.balanceDrift ?? 0))} ج.م
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      onClick={handleSyncWallets}
+                      disabled={syncingWallets}
+                      className="mt-2.5 w-full py-2 bg-amber-500 text-white text-xs font-black rounded-xl active:scale-[0.98] transition-transform disabled:opacity-50"
+                    >
+                      {syncingWallets ? "جارٍ المزامنة..." : "🔄 إصلاح الانحراف الآن (مزامنة فورية)"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )} */}
+⋮----
+// const isDrifted = Boolean(w.hasDrift);
+⋮----
+{/* {isDrifted && (
+                              <span
+                                className="text-[9px] font-black text-amber-700 dark:text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded shrink-0"
+                                title="انحراف في الرصيد المخزن — اضغط مزامنة"
+                              >
+                                ⚠️ انحراف
+                              </span>
+                            )} */}
+⋮----
+{/* {isDrifted && (
+                          <div className="flex items-center justify-between text-[10px] text-amber-700/80 dark:text-amber-400/80">
+                            <span>الرصيد المخزن</span>
+                            <span className="font-bold line-through opacity-80">
+                              {formatMoney(w.cachedBalance ?? 0)}
+                            </span>
+                          </div>
+                        )} */}
+⋮----
+{/* ══════════════════════════════════════════════════════
+            TAB 3 — Assets & Gold
+        ══════════════════════════════════════════════════════ */}
+⋮----
+<span>الكمية:
+⋮----
+{/* ══════════════════════════════════════════════════════
+            TAB 4 — Debts & Persons
+        ══════════════════════════════════════════════════════ */}
+⋮----
+{/* ── Modals ─────────────────────────────────────────── */}
+⋮----
+onSuccess={() =>
+</file>
+
+</files>

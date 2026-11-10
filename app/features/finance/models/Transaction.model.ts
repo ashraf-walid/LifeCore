@@ -97,6 +97,13 @@ const TransactionSchema = new Schema<ITransaction>(
       ref: "Category",
     },
 
+    // Trade vs personal split (RESULTS / WORKING CAPITAL).
+    // Absent for transfers. Always written via deriveTransactionScope().
+    scope: {
+      type: String,
+      enum: ["business", "personal"],
+    },
+
     // Links repayment transactions back to their origin (e.g. a loan repayment → original loan)
     relatedTransactionId: {
       type: Schema.Types.ObjectId,
@@ -149,6 +156,10 @@ TransactionSchema.index({ date: -1, createdAt: -1 });
 // Category-filtered transactions:
 //   DELETE /categories/[id] → countDocuments({ categoryId })
 TransactionSchema.index({ categoryId: 1 });
+
+// Scope-filtered reporting (business vs personal):
+//   RESULTS / WORKING CAPITAL splits filter by { scope }
+TransactionSchema.index({ scope: 1 });
 
 const Transaction: Model<ITransaction> =
   mongoose.models.Transaction ??
