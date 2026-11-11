@@ -72,7 +72,7 @@ export default function SensitiveDataUnlockModal({
           </div>
           <h3 className="text-base font-black text-text">فك قفل البيانات الحساسة</h3>
           <p className="text-xs text-text-muted leading-relaxed">
-            أدخل كلمة مرور المالية لعرض (متوقع ما أملك، الأصول، والديون)
+            أدخل كلمة مرور المالية لعرض الأرقام المالية
           </p>
         </div>
 

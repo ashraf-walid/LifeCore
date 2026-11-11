@@ -1,7 +1,7 @@
 // app/finance/page.tsx
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import AppShell from "@/components/layout/AppShell";
 import {
   TRANSACTION_TYPE_CONFIG,
@@ -24,6 +24,7 @@ import CategoryExpensesView from "@/features/finance/components/CategoryExpenses
 import BackupButton from "@/features/finance/components/BackupButton";
 import TappableMetric from "@/features/finance/components/TappableMetric";
 import BreakdownSheet from "@/features/finance/components/BreakdownSheet";
+import InsightsCard from "@/features/finance/components/InsightsCard";
 
 type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
@@ -51,6 +52,43 @@ const SCOPE_OPTIONS: { id: ScopeFilter; label: string }[] = [
   { id: "personal", label: "شخصي" },
 ];
 
+// ── Sensitive-numbers unlock session ───────────────────────────────────────
+// The reveal state lives in memory only; a sessionStorage timestamp keeps the
+// numbers visible across reloads while the user stays active. Any reason to
+// consider the user "away" (idle > 5 min, app hidden, logout, manual lock)
+// re-locks the numbers and drops the timestamp.
+const UNLOCK_KEY = "finance_unlock_at_v1";
+const UNLOCK_IDLE_MS = 5 * 60 * 1000; // auto-relock after 5 minutes of inactivity
+const UNLOCK_CHECK_MS = 15 * 1000; // poll for inactivity every 15 seconds
+const UNLOCK_TOUCH_THROTTLE_MS = 5 * 1000; // write activity at most once per 5s
+
+function readUnlockAt(): number | null {
+  try {
+    const raw = sessionStorage.getItem(UNLOCK_KEY);
+    if (!raw) return null;
+    const ts = Number(raw);
+    return Number.isFinite(ts) ? ts : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUnlockAt() {
+  try {
+    sessionStorage.setItem(UNLOCK_KEY, String(Date.now()));
+  } catch {
+    // storage disabled (private mode) — reveal still works for this session
+  }
+}
+
+function clearUnlockAt() {
+  try {
+    sessionStorage.removeItem(UNLOCK_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export default function FinancePage() {
   const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
   const [activeTab, setActiveTab] = useState<ActiveTab>("transactions");
@@ -63,10 +101,28 @@ export default function FinancePage() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSensitiveRevealed, setIsSensitiveRevealed] = useState(false);
   const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [txFilter, setTxFilter] = useState("all");
   const [scope, setScope] = useState<ScopeFilter>(() => readStoredScope());
   const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<import("@/features/finance/client-types").ClientTransaction | null>(null);
+
+  // Mirror of isSensitiveRevealed, readable synchronously from native event
+  // handlers (a lock must take effect before the same click bubbles to window).
+  const revealedRef = useRef(false);
+
+  // Reveals the sensitive numbers and starts a fresh activity window.
+  const revealSensitive = useCallback(() => {
+    revealedRef.current = true;
+    setIsSensitiveRevealed(true);
+  }, []);
+
+  // Re-locks the sensitive numbers and forgets the session timestamp.
+  const lockSensitive = useCallback(() => {
+    revealedRef.current = false;
+    setIsSensitiveRevealed(false);
+    clearUnlockAt();
+  }, []);
 
   // ── Persist the scope choice across sessions ───────────────
   useEffect(() => {
@@ -81,7 +137,7 @@ export default function FinancePage() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/finance/summary");
+        const res = await fetch("/api/finance/session");
         setAuthStatus(res.status === 401 || res.status === 403 ? "unauthenticated" : "authenticated");
       } catch {
         setAuthStatus("unauthenticated");
@@ -89,40 +145,69 @@ export default function FinancePage() {
     })();
   }, []);
 
+  // ── Restore the reveal state after a successful login ──────
+  // Runs in an effect (never in the useState initializer) so the server-rendered
+  // markup and the first client render stay identical — no hydration mismatch.
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    void (async () => {
+      const ts = readUnlockAt();
+      if (ts && Date.now() - ts < UNLOCK_IDLE_MS) {
+        revealSensitive();
+      } else if (ts) {
+        // Stale timestamp (idle too long / different session) — forget it.
+        clearUnlockAt();
+      }
+    })();
+  }, [authStatus, revealSensitive]);
+
+  // ── While revealed: track activity, auto-relock on idle / hidden ──
+  useEffect(() => {
+    if (!isSensitiveRevealed) return;
+
+    let lastTouch = 0;
+    const markActive = () => {
+      if (!revealedRef.current) return; // already locked — ignore trailing events
+      const now = Date.now();
+      if (now - lastTouch < UNLOCK_TOUCH_THROTTLE_MS) return;
+      lastTouch = now;
+      writeUnlockAt();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") lockSensitive();
+    };
+
+    const idleTimer = window.setInterval(() => {
+      const ts = readUnlockAt();
+      if (!ts || Date.now() - ts >= UNLOCK_IDLE_MS) lockSensitive();
+    }, UNLOCK_CHECK_MS);
+
+    window.addEventListener("touchstart", markActive, { passive: true });
+    window.addEventListener("click", markActive, { passive: true });
+    window.addEventListener("keydown", markActive);
+    window.addEventListener("scroll", markActive, { passive: true, capture: true });
+    document.addEventListener("visibilitychange", onVisibility);
+
+    // Seed the timestamp as soon as the numbers are revealed.
+    markActive();
+
+    return () => {
+      window.clearInterval(idleTimer);
+      window.removeEventListener("touchstart", markActive);
+      window.removeEventListener("click", markActive);
+      window.removeEventListener("keydown", markActive);
+      window.removeEventListener("scroll", markActive, true);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [isSensitiveRevealed, lockSensitive]);
+
   const handleLogout = async () => {
     clearFinanceCache();
+    lockSensitive();
     await fetch("/api/auth/logout", { method: "POST" });
     setAuthStatus("unauthenticated");
   };
-
-  // const handleSyncWallets = async () => {
-  //   // if (syncingWallets) return;
-  //   // setSyncingWallets(true);
-  //   try {
-  //     const res = await fetch("/api/finance/wallets/sync", { method: "POST" });
-  //     const data = await res.json().catch(() => null);
-  //     if (res.ok) {
-  //       await invalidate();
-  //       const msg = data?.message || "تمت المزامنة بنجاح.";
-  //       if (data?.summary) {
-  //         const { walletsWithDrift, totalWallets, totalDriftAbs } = data.summary;
-  //         alert(
-  //           walletsWithDrift === 0
-  //             ? `✅ ${msg}`
-  //             : `✅ ${msg}\n\nالتفاصيل:\n  • عدد المحافظ: ${totalWallets}\n  • محافظ تم إصلاحها: ${walletsWithDrift}\n  • الانحراف الكلي المُزاح: ${totalDriftAbs} ج.م`
-  //         );
-  //       } else {
-  //         alert(`✅ ${msg}`);
-  //       }
-  //     } else {
-  //       alert(`❌ فشلت المزامنة: ${data?.error || res.status}`);
-  //     }
-  //   } catch {
-  //     alert("❌ حدث خطأ أثناء مزامنة المحافظ.");
-  //   } finally {
-  //     // setSyncingWallets(false);
-  //   }
-  // };
 
   // ── Finance data — from session cache or network ───────────
   const {
@@ -130,9 +215,6 @@ export default function FinancePage() {
     loading, refreshing, invalidate,
     loadMoreTransactions, txHasMore, txLoadingMore,
   } = useFinanceData(authStatus === "authenticated", scope);
-
-  // ⚠️ MUST be declared AFTER useFinanceData hook (wallets must be defined)
-  // const walletsWithDrift = wallets.filter((w) => w.hasDrift);
 
   const handleDeleteTransaction = useCallback(async (id: string) => {
     if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
@@ -217,9 +299,16 @@ export default function FinancePage() {
 
   /** Opens the explainable-number bottom sheet for a metric. */
   const [breakdownMetric, setBreakdownMetric] = useState<string | null>(null);
+  /** Metric waiting on a successful unlock — opened right after reveal. */
+  const [pendingMetric, setPendingMetric] = useState<string | null>(null);
   const openBreakdown = useCallback(
     (metric: string) => {
-      if (!isSensitiveRevealed) return; // الأرقام مخفية → لا تفتح التفاصيل
+      if (!isSensitiveRevealed) {
+        // الأرقام مخفية → اطلب كلمة المرور ثم افتح التفاصيل بعد الفك
+        setPendingMetric(metric);
+        setIsUnlockModalOpen(true);
+        return;
+      }
       setBreakdownMetric(metric);
     },
     [isSensitiveRevealed]
@@ -244,14 +333,6 @@ export default function FinancePage() {
     );
   }
 
-  // ── Tab badge counts ───────────────────────────────────────
-  const tabCount: Record<ActiveTab, number | null> = {
-    transactions: null,
-    wallets: wallets.length,
-    assets: products.length,
-    debts: scopedPersons.length,
-  };
-
   return (
     <AppShell>
       <div className="px-3 pt-3 pb-4 space-y-3 max-w-2xl mx-auto">
@@ -273,26 +354,52 @@ export default function FinancePage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => setIsTxModalOpen(true)}
-              className="flex items-center gap-1 bg-primary text-white text-xs font-bold py-2 px-3 rounded-xl active:scale-95 transition-transform"
+              className="flex items-center gap-1 bg-primary text-white text-xs font-bold py-2 px-3 min-h-[44px] rounded-xl active:scale-95 transition-transform"
             >
               <span className="text-sm leading-none">+</span>
               <span>جديدة</span>
             </button>
-            <BackupButton />
-            <button
-              onClick={() => setIsSettingsOpen(true)}
-              title="إعدادات وبيانات المالية"
-              className="w-8 h-8 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-base"
-            >
-              ⚙️
-            </button>
-            <button
-              onClick={handleLogout}
-              title="تسجيل الخروج"
-              className="w-8 h-8 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-rose-500 hover:border-rose-500/40 active:scale-95 transition-all text-base"
-            >
-              🚪
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsMenuOpen((v) => !v)}
+                aria-label="المزيد"
+                aria-expanded={isMenuOpen}
+                className="w-11 h-11 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-lg"
+              >
+                ⋯
+              </button>
+              {isMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
+                  <div className="absolute right-0 top-full mt-1 z-50 w-44 bg-surface border border-border rounded-2xl shadow-lg overflow-hidden">
+                    <BackupButton variant="menu" onNavigate={() => setIsMenuOpen(false)} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        setIsSettingsOpen(true);
+                      }}
+                      className="w-full min-h-[44px] flex items-center gap-2 px-3 text-right text-xs font-bold text-text border-t border-border active:bg-bg"
+                    >
+                      <span>⚙️</span>
+                      <span>الإعدادات والبيانات</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        handleLogout();
+                      }}
+                      className="w-full min-h-[44px] flex items-center gap-2 px-3 text-right text-xs font-bold text-rose-500 border-t border-border active:bg-bg"
+                    >
+                      <span>🚪</span>
+                      <span>تسجيل الخروج</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
@@ -336,7 +443,7 @@ export default function FinancePage() {
             type="button"
             onClick={() => {
               if (isSensitiveRevealed) {
-                setIsSensitiveRevealed(false);
+                lockSensitive();
               } else {
                 setIsUnlockModalOpen(true);
               }
@@ -365,189 +472,94 @@ export default function FinancePage() {
           </div>
         ) : scope === "all" ? (
           <>
-            {/* Net Worth — full width hero */}
-            <TappableMetric metric="netWorth" onOpen={openBreakdown}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isSensitiveRevealed) {
-                    setIsUnlockModalOpen(true);
-                  }
-                }}
-                className={`w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right transition-all active:scale-[0.99] ${!isSensitiveRevealed ? "hover:border-primary/40 cursor-pointer group" : "cursor-default"
-                  }`}
-              >
+            {/* Liquidity hero — main number */}
+            <TappableMetric metric="wallets" onOpen={openBreakdown}>
+              <div className="w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right">
                 <div>
                   <p className="text-[11px] text-text-muted font-bold flex items-center gap-1.5">
                     <span>السيولة</span>
-                    {!isSensitiveRevealed && (
-                      <span className="text-[10px] opacity-60 group-hover:opacity-100 transition-opacity">🔒</span>
-                    )}
+                    {!isSensitiveRevealed && <span className="text-[10px] opacity-60">🔒</span>}
                   </p>
-                  <p className={`text-2xl font-black mt-0.5 leading-none ${isSensitiveRevealed ? "text-text tracking-tight" : "text-text-muted tracking-widest select-none"
-                    }`}>
-                    {isSensitiveRevealed ? formatMoney(summary.liquidity) : "••••••"}
+                  <p className={`text-2xl font-black mt-0.5 leading-none ${isSensitiveRevealed ? "text-text tracking-tight" : "text-text-muted tracking-widest select-none"}`}>
+                    {money(Math.round(summary.liquidity))}
                   </p>
                 </div>
                 <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-xl shrink-0">
                   💵
                 </div>
-              </button>
+              </div>
             </TappableMetric>
 
-            {/* 3 metric cards — equal columns, protected by password */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* Two small chips */}
+            <div className="grid grid-cols-2 gap-2">
               {[
-                { label: "مُتوقع ما أملك", icon: "💎", color: "text-emerald-500", val: summary.netWorth },
-                { label: "الأصول", icon: "📦", color: "text-amber-500", val: summary.inventoryValue },
-                { label: "الديون", icon: "🤝", color: "text-violet-500", val: summary.debtsOwedToMe - summary.debtsIOwe },
-              ].map(({ label, icon, color, val }) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => {
-                    if (!isSensitiveRevealed) {
-                      setIsUnlockModalOpen(true);
-                    }
-                  }}
-                  className={`bg-surface border rounded-2xl p-3 flex flex-col gap-1.5 text-right transition-all ${!isSensitiveRevealed
-                    ? "border-border hover:border-primary/40 cursor-pointer group shadow-2xs"
-                    : "border-border cursor-default shadow-2xs"
-                    }`}
-                >
-                  <div className={`flex items-center justify-between text-[10px] font-bold ${color}`}>
-                    <div className="flex items-center gap-1 min-w-0">
+                { label: "صافي ما أملك", icon: "💎", color: "text-emerald-500", val: summary.netWorth, metric: "netWorth" },
+                { label: "الديون", icon: "🤝", color: "text-violet-500", val: summary.debtsOwedToMe - summary.debtsIOwe, metric: "debtsNet" },
+              ].map(({ label, icon, color, val, metric }) => (
+                <TappableMetric key={label} metric={metric} onOpen={openBreakdown}>
+                  <div className="bg-surface border border-border rounded-2xl px-3 py-2 flex flex-col gap-1 text-right shadow-2xs">
+                    <span className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
                       <span className="shrink-0">{icon}</span>
                       <span className="truncate">{label}</span>
-                    </div>
-                    {!isSensitiveRevealed && (
-                      <span className="text-[10px] opacity-60 group-hover:opacity-100 transition-opacity shrink-0">🔒</span>
-                    )}
+                    </span>
+                    <span className="text-xs font-black text-text leading-none">{money(Math.round(val))}</span>
                   </div>
-                  <p className={`text-xs font-black leading-none ${!isSensitiveRevealed
-                    ? "text-text-muted tracking-widest select-none py-0.5"
-                    : "text-text"
-                    }`}>
-                    {money(val)}
-                  </p>
-                </button>
+                </TappableMetric>
               ))}
-            </div>
-
-            {/* Deployable & Reserve — scope-split figures */}
-            <div className="grid grid-cols-2 gap-2">
-              <TappableMetric metric="deployable" onOpen={openBreakdown}>
-                <div className="bg-surface border border-border rounded-2xl p-3 space-y-1.5 text-right shadow-2xs">
-                  <p className="text-[10px] font-bold text-primary flex items-center gap-1">
-                    <span>💸</span>
-                    <span>قابل للضخ في التجارة</span>
-                  </p>
-                  <p className="text-sm font-black text-text leading-none">{money(summary.deployable)}</p>
-                </div>
-              </TappableMetric>
-              <TappableMetric metric="reserve" onOpen={openBreakdown}>
-                <div className="bg-surface border border-border rounded-2xl p-3 space-y-1.5 text-right shadow-2xs">
-                  <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                    <span>🪙</span>
-                    <span>احتياطي قابل للتحويل</span>
-                  </p>
-                  <p className="text-sm font-black text-text leading-none">{money(summary.reserve.value)}</p>
-                </div>
-              </TappableMetric>
             </div>
           </>
         ) : scope === "business" ? (
           <>
-            {/* Profit hero */}
+            {/* Profit hero — main = this month's profit */}
             <div className="w-full bg-surface border border-border rounded-2xl p-4 space-y-3 shadow-xs text-right">
               <div className="flex items-center justify-between">
-                <p className="text-[11px] text-text-muted font-bold">صافي الربح · تجارة</p>
+                <p className="text-[11px] text-text-muted font-bold">ربح هذا الشهر · تجارة</p>
                 <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-xl shrink-0">
                   📈
                 </div>
               </div>
-              <TappableMetric metric="netProfit" onOpen={openBreakdown}>
-                <p className={`text-3xl font-black leading-none tracking-tight ${summary.business.netProfit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+              <TappableMetric metric="profitThisMonth" onOpen={openBreakdown}>
+                <p className={`text-3xl font-black leading-none tracking-tight ${summary.business.profitThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                   }`}>
-                  {money(summary.business.netProfit)}
+                  {money(Math.round(summary.business.profitThisMonth))}
                 </p>
               </TappableMetric>
-              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-border/50">
-                <TappableMetric metric="workingCapital" onOpen={openBreakdown}>
-                  <div className="text-right">
-                    <p className="text-[10px] text-text-muted font-bold">رأس المال العامل</p>
-                    <p className="text-sm font-black text-text mt-0.5 leading-none">{money(summary.business.workingCapital)}</p>
-                  </div>
-                </TappableMetric>
-                <TappableMetric metric="profitThisMonth" onOpen={openBreakdown}>
-                  <div className="text-right">
-                    <p className="text-[10px] text-text-muted font-bold">ربح هذا الشهر</p>
-                    <p className="text-sm font-black text-text mt-0.5 leading-none">{money(summary.business.profitThisMonth)}</p>
-                  </div>
-                </TappableMetric>
-              </div>
             </div>
 
-            {/* Working-capital breakdown */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* Two small chips */}
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { label: "المخزون", icon: "📦", color: "text-amber-500", val: summary.business.inventoryValue, metric: "inventory" },
-                { label: "مدينون", icon: "📥", color: "text-emerald-500", val: summary.business.receivables, metric: "receivables" },
-                { label: "دائنون", icon: "📤", color: "text-rose-500", val: summary.business.payables, metric: "payables" },
+                { label: "لي عند الناس", icon: "📥", color: "text-emerald-500", val: summary.business.receivables, metric: "receivables" },
               ].map(({ label, icon, color, val, metric }) => (
                 <TappableMetric key={label} metric={metric} onOpen={openBreakdown}>
-                  <div className="bg-surface border border-border rounded-2xl p-3 flex flex-col gap-1.5 text-right shadow-2xs">
-                    <div className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
+                  <div className="bg-surface border border-border rounded-2xl px-3 py-2 flex flex-col gap-1 text-right shadow-2xs">
+                    <span className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
                       <span className="shrink-0">{icon}</span>
                       <span className="truncate">{label}</span>
-                    </div>
-                    <p className="text-xs font-black text-text leading-none">{money(val)}</p>
+                    </span>
+                    <span className="text-xs font-black text-text leading-none">{money(Math.round(val))}</span>
                   </div>
                 </TappableMetric>
               ))}
             </div>
 
-            {/* Mutual accounts — mixed persons, shown separately */}
-            <div className="bg-surface border border-border rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
-              <TappableMetric metric="mutualAccounts" onOpen={openBreakdown}>
-                <h4 className="text-xs font-black flex items-center gap-1.5">
-                  <span>🔁</span>
-                  <span>حسابات متبادلة</span>
-                </h4>
-              </TappableMetric>
-              {summary.business.mutualAccounts.length === 0 ? (
-                <p className="text-[11px] text-text-muted">لا توجد حسابات متبادلة.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {summary.business.mutualAccounts.map((a) => {
-                    const owesMe = a.net >= 0;
-                    return (
-                      <button
-                        key={a.personId}
-                        type="button"
-                        onClick={() => setSelectedPersonId(a.personId)}
-                        className="w-full min-h-[44px] flex items-center justify-between gap-2 bg-bg border border-border rounded-xl px-3 py-2 text-right active:scale-[0.98] transition-transform"
-                      >
-                        <span className="text-xs font-bold truncate">{a.name}</span>
-                        <span className="flex items-center gap-2 shrink-0">
-                          <span className={`text-[10px] font-bold ${owesMe ? "text-emerald-500" : "text-rose-500"}`}>
-                            {owesMe ? "له" : "عليه"}
-                          </span>
-                          <span className={`text-sm font-black leading-none ${owesMe ? "text-emerald-500" : "text-rose-500"}`}>
-                            {money(Math.abs(a.net))}
-                          </span>
-                          <span className="text-text-muted text-xs opacity-50">›</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {/* Mutual accounts — single row → debts tab */}
+            <button
+              type="button"
+              onClick={() => setActiveTab("debts")}
+              className="w-full min-h-[44px] flex items-center justify-between gap-2 bg-surface border border-border rounded-2xl px-3.5 py-2.5 text-right active:scale-[0.99] transition-transform"
+            >
+              <span className="text-xs font-black flex items-center gap-1.5">
+                <span>🔁</span>
+                <span>حسابات مشتركة ({summary.business.mutualAccounts.length})</span>
+              </span>
+              <span className="text-text-muted text-xs opacity-50">›</span>
+            </button>
           </>
         ) : (
           <>
-            {/* Personal month hero */}
+            {/* Personal month hero — main */}
             <div className="w-full bg-surface border border-border rounded-2xl p-4 space-y-3 shadow-xs text-right">
               <div className="flex items-center justify-between">
                 <p className="text-[11px] text-text-muted font-bold">صافي الشهر · شخصي</p>
@@ -555,36 +567,46 @@ export default function FinancePage() {
                   🏠
                 </div>
               </div>
-              <p className={`text-3xl font-black leading-none tracking-tight ${summary.personal.netThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
-                }`}>
-                {money(summary.personal.netThisMonth)}
-              </p>
-              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-border/50">
-                <TappableMetric metric="income" onOpen={openBreakdown}>
-                  <div className="text-right">
-                    <p className="text-[10px] text-text-muted font-bold">الدخل</p>
-                    <p className="text-sm font-black text-emerald-600 dark:text-emerald-400 mt-0.5 leading-none">{money(summary.personal.incomeThisMonth)}</p>
+              <TappableMetric metric="personalNet" onOpen={openBreakdown}>
+                <p className={`text-3xl font-black leading-none tracking-tight ${summary.personal.netThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                  }`}>
+                  {money(Math.round(summary.personal.netThisMonth))}
+                </p>
+              </TappableMetric>
+            </div>
+
+            {/* Two small chips */}
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { label: "الدخل", icon: "💰", color: "text-emerald-500", val: summary.personal.incomeThisMonth, metric: "income" },
+                { label: "المصروفات", icon: "🧾", color: "text-rose-500", val: summary.personal.expensesThisMonth, metric: "personalExpenses" },
+              ].map(({ label, icon, color, val, metric }) => (
+                <TappableMetric key={label} metric={metric} onOpen={openBreakdown}>
+                  <div className="bg-surface border border-border rounded-2xl px-3 py-2 flex flex-col gap-1 text-right shadow-2xs">
+                    <span className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
+                      <span className="shrink-0">{icon}</span>
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="text-xs font-black text-text leading-none">{money(Math.round(val))}</span>
                   </div>
                 </TappableMetric>
-                <div className="text-right">
-                  <p className="text-[10px] text-text-muted font-bold">المصروفات</p>
-                  <p className="text-sm font-black text-rose-600 dark:text-rose-400 mt-0.5 leading-none">{money(summary.personal.expensesThisMonth)}</p>
-                </div>
-              </div>
-              <TappableMetric metric="personalLiabilities" onOpen={openBreakdown}>
-                <div className="flex items-center justify-between pt-3 border-t border-border/50">
-                  <span className="text-[10px] text-text-muted font-bold">الالتزامات (شخصي)</span>
-                  <span className="text-sm font-black text-rose-600 dark:text-rose-400 leading-none">{money(summary.personal.liabilities)}</span>
-                </div>
-              </TappableMetric>
+              ))}
             </div>
           </>
         )}
 
+        {/* ── Insights — scope-filtered observations ─────────── */}
+        <InsightsCard
+          insights={summary?.insights ?? []}
+          scope={scope}
+          isSensitiveRevealed={isSensitiveRevealed}
+          onUnlock={() => setIsUnlockModalOpen(true)}
+          onOpenMetric={openBreakdown}
+        />
+
         {/* ── Tab Bar — icon + short label, no overflow ──────── */}
         <div className="grid grid-cols-4 gap-1 bg-surface border border-border p-1 rounded-2xl">
           {TABS.map(({ id, label, icon }) => {
-            const count = tabCount[id];
             const active = activeTab === id;
             return (
               <button
@@ -597,11 +619,6 @@ export default function FinancePage() {
               >
                 <span className="text-base leading-none">{icon}</span>
                 <span>{label}</span>
-                {count !== null && count > 0 && (
-                  <span className={`text-[9px] font-black leading-none ${active ? "opacity-80" : "text-text-muted"}`}>
-                    ({count})
-                  </span>
-                )}
               </button>
             );
           })}
@@ -767,14 +784,6 @@ export default function FinancePage() {
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold">المحافظ النشطة</h3>
               <div className="flex items-center gap-2 shrink-0">
-                {/* <button
-                  onClick={handleSyncWallets}
-                  disabled={loading || refreshing}
-                  className="text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-3 py-1.5 rounded-xl active:scale-95 transition-all disabled:opacity-50"
-                  title="إعادة حساب أرصدة جميع المحافظ من المعاملات وتصحيح أي انحراف"
-                >
-                  {syncingWallets ? "جارٍ المزامنة..." : "🔄 مزامنة الأرصدة"}
-                </button> */}
                 <button
                   onClick={() => setIsWalletModalOpen(true)}
                   className="text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-xl active:scale-95 transition-all shrink-0"
@@ -783,46 +792,6 @@ export default function FinancePage() {
                 </button>
               </div>
             </div>
-
-            {/* ⚠️ Drift Warning Banner — appears when ANY wallet has cached vs SSOT misalignment */}
-            {/* {walletsWithDrift.length > 0 && (
-              <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3.5 space-y-2">
-                <div className="flex items-start gap-2.5">
-                  <span className="text-xl shrink-0">⚠️</span>
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-xs font-black text-amber-700 dark:text-amber-400">
-                      تم اكتشاف عدم اتساق في أرصدة {walletsWithDrift.length} محفظة
-                    </h4>
-                    <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-1 leading-relaxed">
-                      هناك فرق بين الرصيد الظاهر في قاعدة البيانات والرصيد الحقيقي
-                      المحسوب من المعاملات. هذا لا يؤثر على التحققات الزمنية
-                      (تستخدم دائماً الرصيد الحقيقي)، لكن لحفظ اتساق بياناتك
-                      اضغط "مزامنة الأرصدة".
-                    </p>
-                    <div className="mt-2 space-y-1">
-                      {walletsWithDrift.map((w) => (
-                        <div
-                          key={w._id}
-                          className="flex items-center justify-between text-[11px] px-2 py-1 bg-amber-500/10 rounded-lg"
-                        >
-                          <span className="font-bold text-amber-800 dark:text-amber-300">{w.name}</span>
-                          <span className="text-amber-700 dark:text-amber-400">
-                            فرق: {formatMoney(Math.abs(w.balanceDrift ?? 0))} ج.م
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                    <button
-                      onClick={handleSyncWallets}
-                      disabled={syncingWallets}
-                      className="mt-2.5 w-full py-2 bg-amber-500 text-white text-xs font-black rounded-xl active:scale-[0.98] transition-transform disabled:opacity-50"
-                    >
-                      {syncingWallets ? "جارٍ المزامنة..." : "🔄 إصلاح الانحراف الآن (مزامنة فورية)"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )} */}
 
             {wallets.length === 0 ? (
               <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
@@ -834,27 +803,16 @@ export default function FinancePage() {
               <div className="grid grid-cols-2 gap-2">
                 {wallets.map((w) => {
                   const cfg = WALLET_TYPE_CONFIG[w.type] ?? { label: "أخرى", icon: "💳" };
-                  // const isDrifted = Boolean(w.hasDrift);
                   return (
                     <div
                       key={w._id}
-                      className={`bg-surface border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs transition-colors ${"border-amber-500/40 ring-1 ring-amber-500/20"
-
-                        }`}
+                      className="bg-surface border border-border p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-2xs"
                     >
                       <div className="flex items-center gap-2">
                         <span className="text-2xl shrink-0">{cfg.icon}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <h4 className="text-sm font-bold truncate">{w.name}</h4>
-                            {/* {isDrifted && (
-                              <span
-                                className="text-[9px] font-black text-amber-700 dark:text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded shrink-0"
-                                title="انحراف في الرصيد المخزن — اضغط مزامنة"
-                              >
-                                ⚠️ انحراف
-                              </span>
-                            )} */}
                           </div>
                           <span className="text-[10px] text-text-muted">{cfg.label}</span>
                         </div>
@@ -866,14 +824,6 @@ export default function FinancePage() {
                             {formatMoney(w.balance ?? 0)}
                           </span>
                         </div>
-                        {/* {isDrifted && (
-                          <div className="flex items-center justify-between text-[10px] text-amber-700/80 dark:text-amber-400/80">
-                            <span>الرصيد المخزن</span>
-                            <span className="font-bold line-through opacity-80">
-                              {formatMoney(w.cachedBalance ?? 0)}
-                            </span>
-                          </div>
-                        )} */}
                       </div>
                     </div>
                   );
@@ -971,10 +921,16 @@ export default function FinancePage() {
               </button>
             </div>
 
-            {persons.length === 0 ? (
+            {scopedPersons.length === 0 ? (
               <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
                 <span className="text-4xl block">👥</span>
-                <p className="text-sm font-bold">لا توجد جهات مالية</p>
+                <p className="text-sm font-bold">
+                  {scope === "business"
+                    ? "لا توجد جهات تجارية"
+                    : scope === "personal"
+                      ? "لا توجد جهات شخصية"
+                      : "لا توجد جهات مالية"}
+                </p>
                 <p className="text-xs text-text-muted">أضف الأشخاص لتتبع الديون والأقساط</p>
               </div>
             ) : (
@@ -1083,8 +1039,18 @@ export default function FinancePage() {
         />
         <SensitiveDataUnlockModal
           isOpen={isUnlockModalOpen}
-          onClose={() => setIsUnlockModalOpen(false)}
-          onSuccess={() => setIsSensitiveRevealed(true)}
+          onClose={() => {
+            setIsUnlockModalOpen(false);
+            setPendingMetric(null);
+          }}
+          onSuccess={() => {
+            revealSensitive();
+            writeUnlockAt();
+            if (pendingMetric) {
+              setBreakdownMetric(pendingMetric);
+              setPendingMetric(null);
+            }
+          }}
         />
         <BreakdownSheet
           metric={breakdownMetric}
@@ -1099,6 +1065,19 @@ export default function FinancePage() {
           onOpenProduct={(id) => {
             setBreakdownMetric(null);
             setSelectedProductId(id);
+          }}
+          onShowTransactions={(nextScope, m) => {
+            setScope(nextScope);
+            setActiveTab("transactions");
+            setTxFilter(
+              m === "income"
+                ? "income"
+                : m === "personalExpenses"
+                  ? "expense"
+                  : m === "netProfit" || m === "profitThisMonth"
+                    ? "trading"
+                    : "all"
+            );
           }}
         />
       </div>

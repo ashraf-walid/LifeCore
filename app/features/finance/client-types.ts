@@ -107,7 +107,19 @@ export interface ClientTransaction {
   createdAt?: string;
 }
 
+/** A short observation built on the server (facts only, no monetary amounts). */
+export interface ClientInsight {
+  id: string;
+  tone: "warn" | "info";
+  scope: "personal" | "business" | "all";
+  text: string;
+  /** Metric key to open the explainable-number sheet; absent when not tappable. */
+  metric?: string;
+}
+
 export interface FinanceSummaryData {
+  /** Short, scope-filtered observations (facts only). Optional for cached data. */
+  insights?: ClientInsight[];
   liquidity: number;
   inventoryValue: number;
   debtsOwedToMe: number;

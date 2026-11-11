@@ -31,11 +31,12 @@ interface Props {
   onOpenMetric: (metric: string) => void;
   onOpenPerson: (id: string) => void;
   onOpenProduct: (id: string) => void;
-  onShowTransactions?: (scope: "business" | "personal") => void;
+  onShowTransactions?: (scope: "business" | "personal", metric: string) => void;
 }
 
 const TX_FOOTER: Record<string, "business" | "personal"> = {
   income: "personal",
+  personalExpenses: "personal",
   netProfit: "business",
   profitThisMonth: "business",
 };
@@ -141,7 +142,7 @@ export default function BreakdownSheet({
     <div className="fixed inset-0 z-50" dir="rtl">
       <div className="absolute inset-0 bg-black/50" onClick={close} />
       <div
-        className="absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col rounded-t-2xl bg-white text-gray-900 shadow-xl dark:bg-gray-900 dark:text-gray-100"
+        className="absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col rounded-t-2xl bg-surface text-text shadow-xl"
         style={{
           transform: `translateY(${dragY}px)`,
           transition: dragY ? "none" : "transform 0.2s",
@@ -158,7 +159,7 @@ export default function BreakdownSheet({
           onTouchEnd={onTouchEnd}
         >
           <div className="w-11" />
-          <div className="h-1.5 w-10 rounded-full bg-gray-300 dark:bg-gray-600" />
+          <div className="h-1.5 w-10 rounded-full bg-border" />
           <button
             onClick={close}
             aria-label="إغلاق"
@@ -171,10 +172,10 @@ export default function BreakdownSheet({
         <div className="overflow-y-auto overscroll-contain px-4 pb-4">
           {loading && (
             <div className="space-y-3 py-4">
-              <div className="h-6 w-1/2 animate-pulse rounded bg-gray-200 dark:bg-gray-700" />
-              <div className="h-4 w-full animate-pulse rounded bg-gray-200 dark:bg-gray-700" />
-              <div className="h-4 w-5/6 animate-pulse rounded bg-gray-200 dark:bg-gray-700" />
-              <div className="h-12 w-full animate-pulse rounded bg-gray-200 dark:bg-gray-700" />
+              <div className="h-6 w-1/2 animate-pulse rounded bg-border/60" />
+              <div className="h-4 w-full animate-pulse rounded bg-border/60" />
+              <div className="h-4 w-5/6 animate-pulse rounded bg-border/60" />
+              <div className="h-12 w-full animate-pulse rounded bg-border/60" />
             </div>
           )}
 
@@ -183,7 +184,7 @@ export default function BreakdownSheet({
               <p className="mb-3 text-sm text-red-600">{error}</p>
               <button
                 onClick={() => metric && load(metric)}
-                className="min-h-[44px] rounded-lg bg-gray-900 px-5 text-sm text-white dark:bg-gray-100 dark:text-gray-900"
+                className="min-h-[44px] rounded-lg bg-primary px-5 text-sm text-white"
               >
                 إعادة المحاولة
               </button>
@@ -195,18 +196,18 @@ export default function BreakdownSheet({
               <h2 className="text-base font-semibold">{data.title}</h2>
               <p className="mb-3 text-3xl font-bold tabular-nums">{formatMoney(data.total)}</p>
 
-              <h3 className="mb-1 text-xs font-semibold opacity-60">ما هذا؟</h3>
+              <h3 className="mb-1 text-xs font-semibold text-text-muted">ما هذا؟</h3>
               <p className="mb-4 text-sm leading-relaxed">{data.definition}</p>
 
               {data.formula.length > 0 && (
                 <>
-                  <h3 className="mb-1 text-xs font-semibold opacity-60">كيف حُسب؟</h3>
-                  <div className="mb-4 rounded-xl bg-gray-50 p-3 dark:bg-gray-800">
+                  <h3 className="mb-1 text-xs font-semibold text-text-muted">كيف حُسب؟</h3>
+                  <div className="mb-4 rounded-xl bg-bg p-3">
                     {data.formula.map((r, i) => (
                       <div
                         key={i}
                         className={`flex items-center justify-between py-1 text-sm ${
-                          r.op === "=" ? "mt-1 border-t border-gray-300 pt-2 font-bold dark:border-gray-600" : ""
+                          r.op === "=" ? "mt-1 border-t border-border pt-2 font-bold" : ""
                         }`}
                       >
                         <span>{r.label}</span>
@@ -219,27 +220,27 @@ export default function BreakdownSheet({
                 </>
               )}
 
-              <h3 className="mb-1 text-xs font-semibold opacity-60">التفاصيل</h3>
+              <h3 className="mb-1 text-xs font-semibold text-text-muted">التفاصيل</h3>
               {data.items.length === 0 ? (
-                <p className="py-4 text-center text-sm opacity-60">
+                <p className="py-4 text-center text-sm text-text-muted">
                   {data.emptyMessage || "لا توجد عناصر"}
                 </p>
               ) : (
-                <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+                <ul className="divide-y divide-border">
                   {data.items.map((it, i) => {
                     const inner = (
                       <div className="flex w-full items-center justify-between gap-3 py-3 text-right">
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium">{it.label}</div>
                           {it.sublabel && (
-                            <div className="truncate text-xs opacity-60">{it.sublabel}</div>
+                            <div className="truncate text-xs text-text-muted">{it.sublabel}</div>
                           )}
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           <span className="text-sm font-semibold tabular-nums">
                             {formatMoney(it.value)}
                           </span>
-                          {isTappable(it) && <span className="opacity-40">‹</span>}
+                          {isTappable(it) && <span className="text-text-muted">‹</span>}
                         </div>
                       </div>
                     );
@@ -248,7 +249,7 @@ export default function BreakdownSheet({
                         {isTappable(it) ? (
                           <button
                             onClick={() => handleItem(it)}
-                            className="block min-h-[44px] w-full active:bg-gray-100 dark:active:bg-gray-800"
+                            className="block min-h-[44px] w-full active:bg-bg"
                           >
                             {inner}
                           </button>
@@ -264,10 +265,10 @@ export default function BreakdownSheet({
               {footerScope && onShowTransactions && (
                 <button
                   onClick={() => {
-                    onShowTransactions(footerScope);
+                    onShowTransactions(footerScope, metric as string);
                     close();
                   }}
-                  className="mt-4 min-h-[44px] w-full rounded-xl bg-gray-900 text-sm font-medium text-white dark:bg-gray-100 dark:text-gray-900"
+                  className="mt-4 min-h-[44px] w-full rounded-xl bg-primary text-sm font-medium text-white"
                 >
                   عرض المعاملات
                 </button>

@@ -5,14 +5,16 @@
 // Client-side session cache for finance data.
 //
 // Strategy:
-//   - On first load: fetch all 6 endpoints in parallel, store results in
-//     sessionStorage with a timestamp.
-//   - On subsequent navigations back to /finance (same browser tab):
-//     serve data from cache instantly — no network round-trip — as long as
-//     the cache is fresh (< CACHE_TTL_MS).
+//   - "Core" data (summary / wallets / products / persons / categories) does
+//     NOT depend on the selected scope, so it lives in ONE shared bucket
+//     (finance_core_v2) and is fetched once.
+//   - Transactions DO depend on the scope, so each scope keeps its own bucket
+//     (finance_tx_v2_{scope}). Switching scope only re-reads/fetches the
+//     transactions — the cards never re-load or flash a skeleton.
 //   - After any mutation (add/delete transaction, wallet, product, person):
-//     caller invokes `invalidate()` which clears the cache and re-fetches,
-//     so the user always sees the latest numbers after their own action.
+//     caller invokes `invalidate()` which silently re-fetches (refreshing=true)
+//     WITHOUT flipping `loading`, so lists stay visible instead of reverting
+//     to a loading state.
 //   - Cache is session-scoped (sessionStorage): closing the tab or opening a
 //     new tab starts fresh. No stale data leaks across sessions.
 
@@ -52,33 +54,39 @@ export function scopeQuery(scope: ScopeFilter): string {
 }
 
 // ── Cache config ───────────────────────────────────────────────────────────
-const CACHE_KEY = "finance_data_v1";
+const CORE_KEY = "finance_core_v2";
+const TX_KEY_PREFIX = "finance_tx_v2_";
+const LEGACY_KEY_PREFIX = "finance_data_v1";
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes — balance freshness vs. speed
+const BG_REFRESH_MS = 60 * 1000; // silently refresh a cached bucket after 1 minute
 
-/** Each scope keeps its own cache bucket so switching is instant and correct. */
-function cacheKeyFor(scope: ScopeFilter): string {
-  return `${CACHE_KEY}_${scope}`;
-}
-
-interface FinanceCache {
+interface CoreCache {
   ts: number;
   summary: FinanceSummaryData | null;
   wallets: ClientWallet[];
-  transactions: ClientTransaction[];
   products: ClientProduct[];
   persons: ClientFinancePerson[];
   categories: ClientCategory[];
 }
 
+interface TxCache {
+  ts: number;
+  transactions: ClientTransaction[];
+  total: number;
+}
+
+function txKeyFor(scope: ScopeFilter): string {
+  return `${TX_KEY_PREFIX}${scope}`;
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────────
-function readCache(scope: ScopeFilter): FinanceCache | null {
-  const key = cacheKeyFor(scope);
+function readCore(): CoreCache | null {
   try {
-    const raw = sessionStorage.getItem(key);
+    const raw = sessionStorage.getItem(CORE_KEY);
     if (!raw) return null;
-    const parsed: FinanceCache = JSON.parse(raw);
+    const parsed: CoreCache = JSON.parse(raw);
     if (Date.now() - parsed.ts > CACHE_TTL_MS) {
-      sessionStorage.removeItem(key);
+      sessionStorage.removeItem(CORE_KEY);
       return null;
     }
     return parsed;
@@ -87,17 +95,52 @@ function readCache(scope: ScopeFilter): FinanceCache | null {
   }
 }
 
-function writeCache(scope: ScopeFilter, data: Omit<FinanceCache, "ts">) {
+function writeCore(data: Omit<CoreCache, "ts">) {
   try {
-    sessionStorage.setItem(cacheKeyFor(scope), JSON.stringify({ ...data, ts: Date.now() }));
+    sessionStorage.setItem(CORE_KEY, JSON.stringify({ ...data, ts: Date.now() }));
   } catch {
     // sessionStorage full or unavailable — fail silently, data still in state
   }
 }
 
+function readTx(scope: ScopeFilter): TxCache | null {
+  try {
+    const raw = sessionStorage.getItem(txKeyFor(scope));
+    if (!raw) return null;
+    const parsed: TxCache = JSON.parse(raw);
+    if (Date.now() - parsed.ts > CACHE_TTL_MS) {
+      sessionStorage.removeItem(txKeyFor(scope));
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeTx(scope: ScopeFilter, data: { transactions: ClientTransaction[]; total: number }) {
+  try {
+    sessionStorage.setItem(txKeyFor(scope), JSON.stringify({ ...data, ts: Date.now() }));
+  } catch {
+    // ignore
+  }
+}
+
+/** Removes buckets written by the previous (v1) cache layout. */
+function cleanupLegacy() {
+  try {
+    for (const s of SCOPE_VALUES) sessionStorage.removeItem(`${LEGACY_KEY_PREFIX}_${s}`);
+    sessionStorage.removeItem(LEGACY_KEY_PREFIX);
+  } catch {
+    // ignore
+  }
+}
+
 export function clearFinanceCache() {
   try {
-    for (const s of SCOPE_VALUES) sessionStorage.removeItem(cacheKeyFor(s));
+    sessionStorage.removeItem(CORE_KEY);
+    for (const s of SCOPE_VALUES) sessionStorage.removeItem(txKeyFor(s));
+    cleanupLegacy();
   } catch {
     // ignore
   }
@@ -111,11 +154,11 @@ export interface UseFinanceDataReturn {
   products: ClientProduct[];
   persons: ClientFinancePerson[];
   categories: ClientCategory[];
-  /** true only on the very first network fetch — cached loads show false immediately */
+  /** true only on the very first network fetch — cache hits show false immediately */
   loading: boolean;
   /** true when a background refresh is in progress (data already visible) */
   refreshing: boolean;
-  /** Clears cache and re-fetches all data. Call after any mutation. */
+  /** Silently re-fetches all data. Call after any mutation. */
   invalidate: () => Promise<void>;
   /** Load the next 20 older transactions and append them to the list. */
   loadMoreTransactions: () => Promise<void>;
@@ -128,85 +171,138 @@ export interface UseFinanceDataReturn {
 export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): UseFinanceDataReturn {
   const [summary, setSummary] = useState<FinanceSummaryData | null>(null);
   const [wallets, setWallets] = useState<ClientWallet[]>([]);
-  const [transactions, setTransactions] = useState<ClientTransaction[]>([]);
   const [products, setProducts] = useState<ClientProduct[]>([]);
   const [persons, setPersons] = useState<ClientFinancePerson[]>([]);
   const [categories, setCategories] = useState<ClientCategory[]>([]);
+  const [transactions, setTransactions] = useState<ClientTransaction[]>([]);
+  const [txTotal, setTxTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const hasFetched = useRef(false);
-  const lastScope = useRef<ScopeFilter | null>(null);
-  const [txTotal, setTxTotal] = useState(0);
   const [txLoadingMore, setTxLoadingMore] = useState(false);
 
-  const applyData = useCallback((data: Omit<FinanceCache, "ts">) => {
-    if (data.summary) setSummary(data.summary);
-    if (Array.isArray(data.wallets)) setWallets(data.wallets);
-    if (Array.isArray(data.transactions)) setTransactions(data.transactions);
-    if (Array.isArray(data.products)) setProducts(data.products);
-    if (Array.isArray(data.persons)) setPersons(data.persons);
-    if (Array.isArray(data.categories)) setCategories(data.categories);
+  const coreLoaded = useRef(false);
+  const lastTxScope = useRef<ScopeFilter | null>(null);
+  const txLenRef = useRef(0);
+  const txTotalRef = useRef(0);
+  const refreshCount = useRef(0);
+
+  const beginRefresh = useCallback(() => {
+    refreshCount.current += 1;
+    setRefreshing(true);
+  }, []);
+  const endRefresh = useCallback(() => {
+    refreshCount.current = Math.max(0, refreshCount.current - 1);
+    if (refreshCount.current === 0) setRefreshing(false);
   }, []);
 
-  const fetchAll = useCallback(async (background = false) => {
-    if (background) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
+  const applyCore = useCallback(
+    (data: Omit<CoreCache, "ts">) => {
+      if (data.summary) setSummary(data.summary);
+      if (Array.isArray(data.wallets)) setWallets(data.wallets);
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.persons)) setPersons(data.persons);
+      if (Array.isArray(data.categories)) setCategories(data.categories);
+    },
+    []
+  );
 
-    try {
-      const qs = scopeQuery(scope);
-      const [sumRes, walRes, txRes, prodRes, perRes, catRes] = await Promise.all([
-        fetch(`/api/finance/summary${qs ? `?${qs}` : ""}`).then((r) => (r.ok ? r.json() : null)),
-        fetch("/api/finance/wallets").then((r) => (r.ok ? r.json() : [])),
-        fetch(`/api/finance/transactions?limit=50${qs ? `&${qs}` : ""}`).then((r) => (r.ok ? r.json() : { transactions: [] })),
-        fetch("/api/finance/products").then((r) => (r.ok ? r.json() : [])),
-        fetch("/api/finance/persons").then((r) => (r.ok ? r.json() : [])),
-        fetch("/api/finance/categories").then((r) => (r.ok ? r.json() : [])),
-      ]);
+  const applyTx = useCallback((data: { transactions: ClientTransaction[]; total: number }) => {
+    setTransactions(data.transactions);
+    setTxTotal(data.total);
+    txLenRef.current = data.transactions.length;
+    txTotalRef.current = data.total;
+  }, []);
 
-      const fresh: Omit<FinanceCache, "ts"> = {
-        summary: sumRes ?? null,
-        wallets: Array.isArray(walRes) ? walRes : [],
-        transactions: txRes?.transactions ?? [],
-        products: Array.isArray(prodRes) ? prodRes : [],
-        persons: Array.isArray(perRes) ? perRes : [],
-        categories: Array.isArray(catRes) ? catRes : [],
-      };
+  // Core (scope-independent) data — summary / wallets / products / persons / categories.
+  const fetchCore = useCallback(
+    async (background = false) => {
+      if (background) beginRefresh();
+      else setLoading(true);
 
-      applyData(fresh);
-      writeCache(scope, fresh);
-      setTxTotal(txRes?.pagination?.total ?? fresh.transactions.length);
-    } catch (err) {
-      console.error("[useFinanceData] fetch error:", err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [applyData, scope]);
+      try {
+        const [sumRes, walRes, prodRes, perRes, catRes] = await Promise.all([
+          fetch("/api/finance/summary").then((r) => (r.ok ? r.json() : null)),
+          fetch("/api/finance/wallets").then((r) => (r.ok ? r.json() : [])),
+          fetch("/api/finance/products").then((r) => (r.ok ? r.json() : [])),
+          fetch("/api/finance/persons").then((r) => (r.ok ? r.json() : [])),
+          fetch("/api/finance/categories").then((r) => (r.ok ? r.json() : [])),
+        ]);
 
-  // ── Load on enable and whenever the scope changes ───────────
+        const core: Omit<CoreCache, "ts"> = {
+          summary: sumRes ?? null,
+          wallets: Array.isArray(walRes) ? walRes : [],
+          products: Array.isArray(prodRes) ? prodRes : [],
+          persons: Array.isArray(perRes) ? perRes : [],
+          categories: Array.isArray(catRes) ? catRes : [],
+        };
+
+        applyCore(core);
+        writeCore(core);
+      } catch (err) {
+        console.error("[useFinanceData] core fetch error:", err);
+      } finally {
+        setLoading(false);
+        if (background) endRefresh();
+      }
+    },
+    [applyCore, beginRefresh, endRefresh]
+  );
+
+  // Transactions for a single scope.
+  const fetchTx = useCallback(
+    async (s: ScopeFilter, background = false) => {
+      if (background) beginRefresh();
+
+      try {
+        const qs = scopeQuery(s);
+        const res = await fetch(`/api/finance/transactions?limit=50${qs ? `&${qs}` : ""}`);
+        const json = res.ok ? await res.json() : { transactions: [] };
+        const txs: ClientTransaction[] = json.transactions ?? [];
+        const total = json.pagination?.total ?? txs.length;
+        applyTx({ transactions: txs, total });
+        writeTx(s, { transactions: txs, total });
+      } catch (err) {
+        console.error("[useFinanceData] tx fetch error:", err);
+      } finally {
+        if (background) endRefresh();
+      }
+    },
+    [applyTx, beginRefresh, endRefresh]
+  );
+
+  // ── Load core data once ─────────────────────────────────────
   useEffect(() => {
     if (!enabled) return;
-    // Skip if already loaded for this exact scope.
-    if (lastScope.current === scope && hasFetched.current) return;
-    lastScope.current = scope;
-    hasFetched.current = true;
+    cleanupLegacy();
 
-    const cached = readCache(scope);
+    if (coreLoaded.current) return;
+    coreLoaded.current = true;
+
+    const cached = readCore();
     if (cached) {
-      // Serve from cache instantly — no loading state shown
-      applyData(cached);
+      // Serve from cache instantly — no loading state shown.
+      applyCore(cached);
       setLoading(false);
-      // Optionally: silently refresh in background if cache is older than 1 min
-      if (Date.now() - cached.ts > 60_000) {
-        fetchAll(/* background */ true);
-      }
+      if (Date.now() - cached.ts > BG_REFRESH_MS) fetchCore(true);
     } else {
-      fetchAll(false);
+      fetchCore(false);
     }
-  }, [enabled, scope, applyData, fetchAll]);
+  }, [enabled, applyCore, fetchCore]);
+
+  // ── Load transactions whenever the scope changes ────────────
+  useEffect(() => {
+    if (!enabled) return;
+    if (lastTxScope.current === scope) return;
+    lastTxScope.current = scope;
+
+    const cached = readTx(scope);
+    if (cached) {
+      applyTx(cached);
+      if (Date.now() - cached.ts > BG_REFRESH_MS) fetchTx(scope, true);
+    } else {
+      fetchTx(scope, false);
+    }
+  }, [enabled, scope, applyTx, fetchTx]);
 
   // ── loadMoreTransactions: append next page ─────────────────
   const loadMoreTransactions = useCallback(async () => {
@@ -214,25 +310,30 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     setTxLoadingMore(true);
     try {
       const qs = scopeQuery(scope);
-      const res = await fetch(`/api/finance/transactions?limit=20&skip=${transactions.length}${qs ? `&${qs}` : ""}`);
+      const res = await fetch(`/api/finance/transactions?limit=20&skip=${txLenRef.current}${qs ? `&${qs}` : ""}`);
       if (!res.ok) return;
       const json = await res.json();
       const newTxs: ClientTransaction[] = json.transactions ?? [];
-      setTransactions((prev) => [...prev, ...newTxs]);
-      setTxTotal(json.pagination?.total ?? txTotal);
-    } catch { /* silent */ }
-    finally { setTxLoadingMore(false); }
-  }, [txLoadingMore, transactions.length, txTotal, scope]);
+      const total = json.pagination?.total ?? txTotalRef.current;
+      setTransactions((prev) => {
+        const merged = [...prev, ...newTxs];
+        txLenRef.current = merged.length;
+        writeTx(scope, { transactions: merged, total });
+        return merged;
+      });
+      txTotalRef.current = total;
+      setTxTotal(total);
+    } catch {
+      // silent
+    } finally {
+      setTxLoadingMore(false);
+    }
+  }, [txLoadingMore, scope]);
 
-  // ── invalidate: clear cache + re-fetch ─────────────────────
+  // ── invalidate: silent re-fetch (keeps lists visible) ──────
   const invalidate = useCallback(async () => {
-    clearFinanceCache();
-    setTxTotal(0);
-    hasFetched.current = false;
-    await fetchAll(false);
-    hasFetched.current = true;
-    lastScope.current = scope;
-  }, [fetchAll, scope]);
+    await Promise.all([fetchCore(true), fetchTx(scope, true)]);
+  }, [fetchCore, fetchTx, scope]);
 
   const txHasMore = transactions.length < txTotal;
 

@@ -4,7 +4,9 @@
 // Query params:
 //   metric → deployable | reserve | inventory | receivables | payables |
 //            workingCapital | netProfit | profitThisMonth | income |
-//            mutualAccounts | personalLiabilities | netWorth | wallets
+//            mutualAccounts | personalLiabilities | netWorth | wallets |
+//            assetsAll | owedToMeAll | iOweAll | debtsNet |
+//            personalExpenses | personalNet
 //   scope  → all | business | personal (accepted; each metric keeps its own
 //            semantic scope — this only mirrors the UI's current filter)
 //   month  → YYYY-MM (default = current Cairo month) for the month-scoped
@@ -47,6 +49,12 @@ const METRIC_KEYS = [
   "personalLiabilities",
   "netWorth",
   "wallets",
+  "assetsAll",
+  "owedToMeAll",
+  "iOweAll",
+  "debtsNet",
+  "personalExpenses",
+  "personalNet",
 ] as const;
 type MetricKey = (typeof METRIC_KEYS)[number];
 
@@ -170,6 +178,15 @@ export async function GET(req: NextRequest) {
       tradePersons.filter((p) => p.balance < 0).reduce((s, p) => s + Math.abs(p.balance), 0)
     );
     const workingCapital = roundTo2(businessInventoryValue + receivables - payables);
+
+    // All-persons debt totals (any accountType) — used by netWorth and the
+    // all-scope debt metrics (owedToMeAll / iOweAll / debtsNet).
+    const debtsOwedToMe = roundTo2(
+      personsWithBalance.filter((p) => p.balance > 0).reduce((s, p) => s + p.balance, 0)
+    );
+    const debtsIOwe = roundTo2(
+      personsWithBalance.filter((p) => p.balance < 0).reduce((s, p) => s + Math.abs(p.balance), 0)
+    );
 
     // ── Build the requested metric ──────────────────────────
     let result: Breakdown;
@@ -505,12 +522,6 @@ export async function GET(req: NextRequest) {
 
       // ── netWorth (all view) ───────────────────────────────
       case "netWorth": {
-        const debtsOwedToMe = roundTo2(
-          personsWithBalance.filter((p) => p.balance > 0).reduce((s, p) => s + p.balance, 0)
-        );
-        const debtsIOwe = roundTo2(
-          personsWithBalance.filter((p) => p.balance < 0).reduce((s, p) => s + Math.abs(p.balance), 0)
-        );
         const total = roundTo2(liquidity + inventoryValue + debtsOwedToMe - debtsIOwe);
 
         result = {
@@ -527,11 +538,170 @@ export async function GET(req: NextRequest) {
           ],
           items: [
             { label: "المحافظ", value: liquidity, metricKey: "wallets" },
-            { label: "المخزون", value: inventoryValue, metricKey: "inventory" },
-            { label: "المدينون", value: debtsOwedToMe, metricKey: "receivables" },
-            { label: "الدائنون", value: debtsIOwe, metricKey: "payables" },
+            { label: "الأصول", value: inventoryValue, metricKey: "assetsAll" },
+            { label: "الاحتياطي", value: reserveValue, metricKey: "reserve" },
+            { label: "قابل للضخ", value: roundTo2(liquidity + reserveValue), metricKey: "deployable" },
+            { label: "المدينون", value: debtsOwedToMe, metricKey: "owedToMeAll" },
+            { label: "الدائنون", value: debtsIOwe, metricKey: "iOweAll" },
           ],
           total,
+        };
+        break;
+      }
+
+      // ── assetsAll (all view) ──────────────────────────────
+      case "assetsAll": {
+        const rows: BreakdownItem[] = productsWithStock
+          .filter((p) => p.quantity > 0)
+          .sort((a, b) => b.inventoryValue - a.inventoryValue)
+          .map((p) => ({
+            label: p.name,
+            sublabel: `الكمية: ${fmtQty(p.quantity)}`,
+            value: roundTo2(p.inventoryValue),
+            ref: { type: "product", id: String(p._id) },
+          }));
+        result = {
+          metric,
+          title: "الأصول",
+          definition:
+            "قيمة كل ما تملكه من منتجات (تجارة واحتياطي) بسعر الشراء (متوسط التكلفة × الكمية) دون بيع.",
+          formula: [{ label: "قيمة الأصول", value: inventoryValue, op: "=" }],
+          items: rows,
+          total: inventoryValue,
+          emptyMessage: "لا توجد أصول حالياً.",
+        };
+        break;
+      }
+
+      // ── owedToMeAll (all view) ────────────────────────────
+      case "owedToMeAll": {
+        result = {
+          metric,
+          title: "المدينون",
+          definition: "ما يُستحق لك من جميع الأشخاص، بغض النظر عن نوع الحساب.",
+          formula: [{ label: "إجمالي المستحق لك", value: debtsOwedToMe, op: "=" }],
+          items: personsWithBalance
+            .filter((p) => p.balance > 0)
+            .sort((a, b) => b.balance - a.balance)
+            .map((p) => ({
+              label: p.name,
+              value: p.balance,
+              ref: { type: "person", id: p._id },
+            })),
+          total: debtsOwedToMe,
+          emptyMessage: "لا توجد مبالغ مستحقة لك.",
+        };
+        break;
+      }
+
+      // ── iOweAll (all view) ────────────────────────────────
+      case "iOweAll": {
+        result = {
+          metric,
+          title: "الدائنون",
+          definition: "ما عليك لجميع الأشخاص، بغض النظر عن نوع الحساب.",
+          formula: [{ label: "إجمالي ما عليك", value: debtsIOwe, op: "=" }],
+          items: personsWithBalance
+            .filter((p) => p.balance < 0)
+            .sort((a, b) => a.balance - b.balance)
+            .map((p) => ({
+              label: p.name,
+              value: roundTo2(Math.abs(p.balance)),
+              ref: { type: "person", id: p._id },
+            })),
+          total: debtsIOwe,
+          emptyMessage: "لا توجد مبالغ عليك.",
+        };
+        break;
+      }
+
+      // ── debtsNet (all view) ───────────────────────────────
+      case "debtsNet": {
+        const net = roundTo2(debtsOwedToMe - debtsIOwe);
+        result = {
+          metric,
+          title: "الديون",
+          definition: "صافي الديون: ما يُستحق لك ناقص ما عليك لجميع الأشخاص.",
+          formula: [
+            { label: "المدينون", value: debtsOwedToMe, op: "+" },
+            { label: "الدائنون", value: debtsIOwe, op: "-" },
+            { label: "الصافي", value: net, op: "=" },
+          ],
+          items: [
+            { label: "المدينون", value: debtsOwedToMe, metricKey: "owedToMeAll" },
+            { label: "الدائنون", value: debtsIOwe, metricKey: "iOweAll" },
+          ],
+          total: net,
+        };
+        break;
+      }
+
+      // ── personalExpenses (personal view) ──────────────────
+      case "personalExpenses": {
+        const txs = await Transaction.find({
+          type: "expense",
+          scope: "personal",
+          date: { $gte: monthStart, $lt: monthEnd },
+        })
+          .populate("categoryId", "name")
+          .sort({ date: 1 })
+          .lean();
+
+        const items: BreakdownItem[] = txs.map((tx) => {
+          const cat = typeof tx.categoryId === "object" && tx.categoryId ? (tx.categoryId as { name?: string }).name : undefined;
+          return {
+            label: cat || "مصروف",
+            sublabel: fmtDate(tx.date),
+            value: roundTo2(tx.amount || 0),
+            ref: { type: "transaction", id: String(tx._id) },
+          };
+        });
+        const total = roundTo2(items.reduce((s, i) => s + i.value, 0));
+
+        result = {
+          metric,
+          title: "المصروفات الشخصية",
+          definition: "مصروفاتك الشخصية في الشهر المحدد.",
+          formula: [{ label: "مجموع المصروفات", value: total, op: "=" }],
+          items,
+          total,
+          emptyMessage: "لا توجد مصروفات في هذا الشهر.",
+        };
+        break;
+      }
+
+      // ── personalNet (personal view) ───────────────────────
+      case "personalNet": {
+        const [incomeTxs, expenseTxs] = await Promise.all([
+          Transaction.find({
+            scope: "personal",
+            date: { $gte: monthStart, $lt: monthEnd },
+            $or: [{ type: "income" }, { type: "deposit", categoryId: { $ne: null } }],
+          }).lean(),
+          Transaction.find({
+            type: "expense",
+            scope: "personal",
+            date: { $gte: monthStart, $lt: monthEnd },
+          }).lean(),
+        ]);
+        const incomeTotal = roundTo2(incomeTxs.reduce((s, t) => s + (t.amount || 0), 0));
+        const expensesTotal = roundTo2(expenseTxs.reduce((s, t) => s + (t.amount || 0), 0));
+        const net = roundTo2(incomeTotal - expensesTotal);
+
+        result = {
+          metric,
+          title: "صافي الشهر",
+          definition: "دخلك الشخصي في الشهر المحدد ناقص مصروفاتك الشخصية.",
+          formula: [
+            { label: "الدخل", value: incomeTotal, op: "+" },
+            { label: "المصروفات", value: expensesTotal, op: "-" },
+            { label: "الصافي", value: net, op: "=" },
+          ],
+          items: [
+            { label: "الدخل", value: incomeTotal, metricKey: "income" },
+            { label: "المصروفات", value: expensesTotal, metricKey: "personalExpenses" },
+          ],
+          total: net,
         };
         break;
       }

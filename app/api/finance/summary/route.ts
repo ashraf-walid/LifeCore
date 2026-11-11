@@ -10,7 +10,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/mongodb";
-import { Wallet, FinancePerson, Transaction } from "@/features/finance/models";
+import { Wallet, FinancePerson, Transaction, Category } from "@/features/finance/models";
 import {
   getWalletBalance,
   getPersonBalance,
@@ -19,7 +19,8 @@ import {
   roundTo2,
 } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
-import { resolveMonth } from "@/features/finance/services/cairo-month";
+import { resolveMonth, cairoMonthStartUTC } from "@/features/finance/services/cairo-month";
+import { buildInsights } from "@/features/finance/services/insights";
 
 export async function GET(req: NextRequest) {
   try {
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest) {
     await connectDB();
 
     const { searchParams } = new URL(req.url);
-    const { start: monthStart, end: monthEnd, label: monthLabel } = resolveMonth(searchParams.get("month"));
+    const { year, month, start: monthStart, end: monthEnd, label: monthLabel } = resolveMonth(searchParams.get("month"));
 
     // ── 1. Wallets & Liquidity ──────────────────────────────
     const allWallets = await Wallet.find({ status: "active" }).lean();
@@ -198,7 +199,90 @@ export async function GET(req: NextRequest) {
     const workingCapital = roundTo2(businessInventoryValue + receivables - payables);
     const deployable = roundTo2(liquidity + reserveValue);
 
+    // ── 6. Insights ─────────────────────────────────────────
+    // Two light aggregates only: (a) personal expenses grouped by category over
+    // the current window + the equal-length window one month earlier, and
+    // (b) the last movement date per person. All rules run in a pure function.
+    const nowMs = Date.now();
+    const currentEnd = new Date(Math.min(nowMs, monthEnd.getTime()));
+    const prevMonthStart = cairoMonthStartUTC(
+      month === 1 ? year - 1 : year,
+      month === 1 ? 12 : month - 1
+    );
+    // Same-length window one month earlier (month-to-date vs. month-to-date).
+    const prevWindowEnd = new Date(
+      prevMonthStart.getTime() + (currentEnd.getTime() - monthStart.getTime())
+    );
+
+    const [expenseByCatAgg, lastPersonAgg] = await Promise.all([
+      Transaction.aggregate([
+        {
+          $match: {
+            type: "expense",
+            scope: "personal",
+            date: { $gte: prevMonthStart, $lt: currentEnd },
+          },
+        },
+        {
+          $group: {
+            _id: "$categoryId",
+            cur: { $sum: { $cond: [{ $gte: ["$date", monthStart] }, "$amount", 0] } },
+            prev: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $gte: ["$date", prevMonthStart] },
+                      { $lt: ["$date", prevWindowEnd] },
+                      { $lt: ["$date", monthStart] },
+                    ],
+                  },
+                  "$amount",
+                  0,
+                ],
+              },
+            },
+          },
+        },
+        { $lookup: { from: Category.collection.name, localField: "_id", foreignField: "_id", as: "cat" } },
+      ]),
+      Transaction.aggregate([
+        { $match: { personId: { $ne: null } } },
+        { $group: { _id: "$personId", last: { $max: "$date" } } },
+      ]),
+    ]);
+
+    const expensesPrev = roundTo2(expenseByCatAgg.reduce((s, r) => s + (r.prev || 0), 0));
+
+    let topRisingCategory: string | null = null;
+    let topRise = 0;
+    for (const r of expenseByCatAgg) {
+      const rise = (r.cur || 0) - (r.prev || 0);
+      if (rise > topRise) {
+        topRise = rise;
+        topRisingCategory = r.cat?.[0]?.name ?? null;
+      }
+    }
+
+    const lastByPerson = new Map<string, number | null>(
+      lastPersonAgg.map((r) => [String(r._id), r.last ? new Date(r.last).getTime() : null])
+    );
+
+    const insights = buildInsights({
+      expensesThisMonth,
+      expensesPrevWindow: expensesPrev,
+      topRisingCategory,
+      profitThisMonth,
+      debtsIOwe: roundTo2(debtsIOwe),
+      liquidity: roundTo2(liquidity),
+      owedPersons: personsWithBalance
+        .filter((p) => p.balance > 0)
+        .map((p) => ({ name: p.name, lastActivity: lastByPerson.get(String(p._id)) ?? null })),
+      now: nowMs,
+    });
+
     return NextResponse.json({
+      insights,
       liquidity,
       inventoryValue,
       debtsOwedToMe,

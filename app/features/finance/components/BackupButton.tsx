@@ -12,11 +12,18 @@ function todayLocal() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export default function BackupButton() {
+export default function BackupButton({
+  variant = "icon",
+  onNavigate,
+}: {
+  variant?: "icon" | "menu";
+  onNavigate?: () => void;
+} = {}) {
   const [busy, setBusy] = useState(false);
 
   const handleBackup = async () => {
     if (busy) return;
+    onNavigate?.();
     setBusy(true);
     try {
       const res = await fetch("/api/finance/backup");
@@ -40,6 +47,20 @@ export default function BackupButton() {
       setBusy(false);
     }
   };
+
+  if (variant === "menu") {
+    return (
+      <button
+        type="button"
+        onClick={handleBackup}
+        disabled={busy}
+        className="w-full min-h-[44px] flex items-center gap-2 px-3 text-right text-xs font-bold text-text active:bg-bg disabled:opacity-50"
+      >
+        <span>{busy ? "…" : "💾"}</span>
+        <span>نسخة احتياطية</span>
+      </button>
+    );
+  }
 
   return (
     <button
