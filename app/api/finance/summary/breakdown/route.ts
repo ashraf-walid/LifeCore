@@ -539,8 +539,13 @@ export async function GET(req: NextRequest) {
           items: [
             { label: "المحافظ", value: liquidity, metricKey: "wallets" },
             { label: "الأصول", value: inventoryValue, metricKey: "assetsAll" },
-            { label: "الاحتياطي", value: reserveValue, metricKey: "reserve" },
-            { label: "قابل للضخ", value: roundTo2(liquidity + reserveValue), metricKey: "deployable" },
+            { label: "الاحتياطي", sublabel: "جزء من الأصول", value: reserveValue, metricKey: "reserve" },
+            {
+              label: "قابل للضخ",
+              sublabel: "المحافظ + الاحتياطي",
+              value: roundTo2(liquidity + reserveValue),
+              metricKey: "deployable",
+            },
             { label: "المدينون", value: debtsOwedToMe, metricKey: "owedToMeAll" },
             { label: "الدائنون", value: debtsIOwe, metricKey: "iOweAll" },
           ],

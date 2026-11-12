@@ -213,6 +213,11 @@ export async function GET(req: NextRequest) {
     const prevWindowEnd = new Date(
       prevMonthStart.getTime() + (currentEnd.getTime() - monthStart.getTime())
     );
+    // Whole days of the displayed window that have actually elapsed.
+    const elapsedDays = Math.max(
+      0,
+      Math.floor((currentEnd.getTime() - monthStart.getTime()) / 86_400_000)
+    );
 
     const [expenseByCatAgg, lastPersonAgg] = await Promise.all([
       Transaction.aggregate([
@@ -276,8 +281,10 @@ export async function GET(req: NextRequest) {
       debtsIOwe: roundTo2(debtsIOwe),
       liquidity: roundTo2(liquidity),
       owedPersons: personsWithBalance
-        .filter((p) => p.balance > 0)
+        // Personal accounts are not trade receivables — they never go stale.
+        .filter((p) => p.balance > 0 && p.accountType !== "personal")
         .map((p) => ({ name: p.name, lastActivity: lastByPerson.get(String(p._id)) ?? null })),
+      elapsedDays,
       now: nowMs,
     });
 

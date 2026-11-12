@@ -32,7 +32,7 @@ type AuthStatus = "checking" | "authenticated" | "unauthenticated";
 const TABS: { id: ActiveTab; label: string; icon: string }[] = [
   { id: "transactions", label: "المعاملات", icon: "🧾" },
   { id: "wallets", label: "المحافظ", icon: "💳" },
-  { id: "assets", label: "الأصول", icon: "🪙" },
+  { id: "assets", label: "الأصول", icon: "📦" },
   { id: "debts", label: "الديون", icon: "🤝" },
 ];
 
@@ -213,7 +213,7 @@ export default function FinancePage() {
   const {
     summary, wallets, transactions, products, persons, categories,
     loading, refreshing, invalidate,
-    loadMoreTransactions, txHasMore, txLoadingMore,
+    loadMoreTransactions, txHasMore, txLoadingMore, txLoading,
   } = useFinanceData(authStatus === "authenticated", scope);
 
   const handleDeleteTransaction = useCallback(async (id: string) => {
@@ -344,12 +344,11 @@ export default function FinancePage() {
               <span>💰</span>
               <span className="truncate">المالية</span>
             </h1>
-            <p className="text-[11px] text-text-muted mt-0.5 leading-tight flex items-center gap-1.5">
-              <span>السيولة · الأصول · الديون</span>
-              {refreshing && (
+            {refreshing && (
+              <p className="text-[11px] text-text-muted mt-0.5 leading-tight flex items-center gap-1.5">
                 <span className="text-[10px] text-primary animate-pulse">تحديث...</span>
-              )}
-            </p>
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -372,7 +371,7 @@ export default function FinancePage() {
               {isMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
-                  <div className="absolute right-0 top-full mt-1 z-50 w-44 bg-surface border border-border rounded-2xl shadow-lg overflow-hidden">
+                  <div className="absolute left-0 top-full mt-1 z-50 w-44 bg-surface border border-border rounded-2xl shadow-lg overflow-hidden">
                     <BackupButton variant="menu" onNavigate={() => setIsMenuOpen(false)} />
                     <button
                       type="button"
@@ -437,7 +436,7 @@ export default function FinancePage() {
         <div className="flex items-center justify-between text-xs px-1">
           <span className="text-[11px] font-bold text-text-muted flex items-center gap-1.5">
             <span>{isSensitiveRevealed ? "🔓" : "🔒"}</span>
-            <span>بيانات {isSensitiveRevealed ? "(مكشوفة)" : "(محمية)"}</span>
+            <span>الأرصدة {isSensitiveRevealed ? "(ظاهرة)" : "(مخفية)"}</span>
           </span>
           <button
             type="button"
@@ -510,21 +509,21 @@ export default function FinancePage() {
           </>
         ) : scope === "business" ? (
           <>
-            {/* Profit hero — main = this month's profit */}
-            <div className="w-full bg-surface border border-border rounded-2xl p-4 space-y-3 shadow-xs text-right">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] text-text-muted font-bold">ربح هذا الشهر · تجارة</p>
+            {/* Profit hero — single row, the whole card is tappable */}
+            <TappableMetric metric="profitThisMonth" onOpen={openBreakdown}>
+              <div className="w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-text-muted font-bold">ربح هذا الشهر · تجارة</p>
+                  <p className={`text-3xl font-black mt-0.5 leading-none tracking-tight ${summary.business.profitThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                    }`}>
+                    {money(Math.round(summary.business.profitThisMonth))}
+                  </p>
+                </div>
                 <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-xl shrink-0">
                   📈
                 </div>
               </div>
-              <TappableMetric metric="profitThisMonth" onOpen={openBreakdown}>
-                <p className={`text-3xl font-black leading-none tracking-tight ${summary.business.profitThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
-                  }`}>
-                  {money(Math.round(summary.business.profitThisMonth))}
-                </p>
-              </TappableMetric>
-            </div>
+            </TappableMetric>
 
             {/* Two small chips */}
             <div className="grid grid-cols-2 gap-2">
@@ -543,37 +542,24 @@ export default function FinancePage() {
                 </TappableMetric>
               ))}
             </div>
-
-            {/* Mutual accounts — single row → debts tab */}
-            <button
-              type="button"
-              onClick={() => setActiveTab("debts")}
-              className="w-full min-h-[44px] flex items-center justify-between gap-2 bg-surface border border-border rounded-2xl px-3.5 py-2.5 text-right active:scale-[0.99] transition-transform"
-            >
-              <span className="text-xs font-black flex items-center gap-1.5">
-                <span>🔁</span>
-                <span>حسابات مشتركة ({summary.business.mutualAccounts.length})</span>
-              </span>
-              <span className="text-text-muted text-xs opacity-50">›</span>
-            </button>
           </>
         ) : (
           <>
-            {/* Personal month hero — main */}
-            <div className="w-full bg-surface border border-border rounded-2xl p-4 space-y-3 shadow-xs text-right">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] text-text-muted font-bold">صافي الشهر · شخصي</p>
+            {/* Personal month hero — single row, the whole card is tappable */}
+            <TappableMetric metric="personalNet" onOpen={openBreakdown}>
+              <div className="w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-text-muted font-bold">صافي الشهر · شخصي</p>
+                  <p className={`text-3xl font-black mt-0.5 leading-none tracking-tight ${summary.personal.netThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                    }`}>
+                    {money(Math.round(summary.personal.netThisMonth))}
+                  </p>
+                </div>
                 <div className="w-10 h-10 rounded-2xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-xl shrink-0">
                   🏠
                 </div>
               </div>
-              <TappableMetric metric="personalNet" onOpen={openBreakdown}>
-                <p className={`text-3xl font-black leading-none tracking-tight ${summary.personal.netThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
-                  }`}>
-                  {money(Math.round(summary.personal.netThisMonth))}
-                </p>
-              </TappableMetric>
-            </div>
+            </TappableMetric>
 
             {/* Two small chips */}
             <div className="grid grid-cols-2 gap-2">
@@ -600,7 +586,6 @@ export default function FinancePage() {
           insights={summary?.insights ?? []}
           scope={scope}
           isSensitiveRevealed={isSensitiveRevealed}
-          onUnlock={() => setIsUnlockModalOpen(true)}
           onOpenMetric={openBreakdown}
         />
 
@@ -657,7 +642,7 @@ export default function FinancePage() {
                 {txFilter === "expense" && (
                   <ExpenseTotalCard refreshKey={transactions} onListChange={setExpenseView} scope={scope} />
                 )}
-                {loading || (txFilter === "expense" && expenseView?.loading) ? (
+                {loading || txLoading || (txFilter === "expense" && expenseView?.loading) ? (
                   <div className="py-10 text-center text-text-muted text-xs animate-pulse">
                     جاري تحميل المعاملات...
                   </div>
@@ -684,7 +669,9 @@ export default function FinancePage() {
                       return (
                         <div
                           key={tx._id}
-                          className="bg-surface border border-border rounded-2xl p-3 flex items-center gap-3 shadow-2xs"
+                          role="button"
+                          onClick={() => setEditingTransaction(tx)}
+                          className="bg-surface border border-border rounded-2xl p-3 flex items-center gap-3 shadow-2xs min-h-[44px] active:bg-bg cursor-pointer"
                         >
                           {/* Icon */}
                           <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${cfg.bgColor}`}>
@@ -732,27 +719,22 @@ export default function FinancePage() {
                             </div>
                           </div>
 
-                          {/* Amount + actions */}
+                          {/* Amount + delete */}
                           <div className="flex flex-col items-end gap-1 shrink-0">
                             <p className={`text-sm font-black leading-none ${amountColor}`}>
                               {cfg.sign} {formatMoney(tx.amount)}
                             </p>
-                            <div className="flex items-center gap-0.5">
-                              <button
-                                onClick={() => setEditingTransaction(tx)}
-                                className="text-[10px] text-text-muted hover:text-amber-500 px-1.5 py-0.5 rounded-lg hover:bg-amber-500/10 transition-colors leading-none"
-                                title="تعديل"
-                              >
-                                ✏️
-                              </button>
-                              <button
-                                onClick={() => handleDeleteTransaction(tx._id)}
-                                className="text-[10px] text-text-muted hover:text-rose-500 px-1.5 py-0.5 rounded-lg hover:bg-rose-500/10 transition-colors leading-none"
-                                title="حذف"
-                              >
-                                ✕
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteTransaction(tx._id);
+                              }}
+                              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[10px] text-text-muted hover:text-rose-500 rounded-lg hover:bg-rose-500/10 transition-colors leading-none"
+                              title="حذف"
+                            >
+                              ✕
+                            </button>
                           </div>
                         </div>
                       );

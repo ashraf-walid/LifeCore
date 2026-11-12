@@ -166,6 +166,8 @@ export interface UseFinanceDataReturn {
   txHasMore: boolean;
   /** True while a load-more request is in flight. */
   txLoadingMore: boolean;
+  /** True while the current scope's transaction list is being fetched. */
+  txLoading: boolean;
 }
 
 export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): UseFinanceDataReturn {
@@ -179,6 +181,7 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [txLoadingMore, setTxLoadingMore] = useState(false);
+  const [txLoading, setTxLoading] = useState(false);
 
   const coreLoaded = useRef(false);
   const lastTxScope = useRef<ScopeFilter | null>(null);
@@ -252,6 +255,7 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
   const fetchTx = useCallback(
     async (s: ScopeFilter, background = false) => {
       if (background) beginRefresh();
+      else setTxLoading(true);
 
       try {
         const qs = scopeQuery(s);
@@ -265,6 +269,7 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
         console.error("[useFinanceData] tx fetch error:", err);
       } finally {
         if (background) endRefresh();
+        else setTxLoading(false);
       }
     },
     [applyTx, beginRefresh, endRefresh]
@@ -278,15 +283,17 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     if (coreLoaded.current) return;
     coreLoaded.current = true;
 
-    const cached = readCore();
-    if (cached) {
-      // Serve from cache instantly — no loading state shown.
-      applyCore(cached);
-      setLoading(false);
-      if (Date.now() - cached.ts > BG_REFRESH_MS) fetchCore(true);
-    } else {
-      fetchCore(false);
-    }
+    void (async () => {
+      const cached = readCore();
+      if (cached) {
+        // Serve from cache instantly — no loading state shown.
+        applyCore(cached);
+        setLoading(false);
+        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchCore(true);
+      } else {
+        fetchCore(false);
+      }
+    })();
   }, [enabled, applyCore, fetchCore]);
 
   // ── Load transactions whenever the scope changes ────────────
@@ -295,13 +302,22 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     if (lastTxScope.current === scope) return;
     lastTxScope.current = scope;
 
-    const cached = readTx(scope);
-    if (cached) {
-      applyTx(cached);
-      if (Date.now() - cached.ts > BG_REFRESH_MS) fetchTx(scope, true);
-    } else {
-      fetchTx(scope, false);
-    }
+    void (async () => {
+      const cached = readTx(scope);
+      if (cached) {
+        applyTx(cached);
+        setTxLoading(false);
+        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchTx(scope, true);
+      } else {
+        // Nothing cached for this scope: drop the previous scope's rows right
+        // away so they never appear under the newly selected scope.
+        setTransactions([]);
+        setTxTotal(0);
+        txLenRef.current = 0;
+        txTotalRef.current = 0;
+        fetchTx(scope, false);
+      }
+    })();
   }, [enabled, scope, applyTx, fetchTx]);
 
   // ── loadMoreTransactions: append next page ─────────────────
@@ -332,6 +348,16 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
 
   // ── invalidate: silent re-fetch (keeps lists visible) ──────
   const invalidate = useCallback(async () => {
+    // Data changed, so the cached transaction buckets of the *other* scopes
+    // are stale too — drop them so switching scope refetches instead of
+    // showing pre-mutation rows.
+    try {
+      for (const s of SCOPE_VALUES) {
+        if (s !== scope) sessionStorage.removeItem(txKeyFor(s));
+      }
+    } catch {
+      // storage unavailable — nothing to purge
+    }
     await Promise.all([fetchCore(true), fetchTx(scope, true)]);
   }, [fetchCore, fetchTx, scope]);
 
@@ -350,5 +376,6 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     loadMoreTransactions,
     txHasMore,
     txLoadingMore,
+    txLoading,
   };
 }
