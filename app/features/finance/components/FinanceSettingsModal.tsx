@@ -3,6 +3,7 @@
 
 import { useState, useMemo } from "react";
 import type { ClientCategory } from "../client-types";
+import Portal from "./Portal";
 
 interface FinanceSettingsModalProps {
   isOpen: boolean;
@@ -145,12 +146,13 @@ export default function FinanceSettingsModal({
   };
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-surface border border-border rounded-2xl shadow-2xl p-5 space-y-4 my-6 max-h-[90vh] flex flex-col"
+        className="w-full max-w-xl bg-surface border border-border rounded-2xl shadow-2xl p-5 space-y-4 my-6 max-h-[90dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── Modal Header ── */}
@@ -540,5 +542,6 @@ export default function FinanceSettingsModal({
         </div>
       </div>
     </div>
+    </Portal>
   );
 }

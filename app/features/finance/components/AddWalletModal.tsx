@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { WalletType } from "../client-types";
 import { WALLET_TYPE_CONFIG } from "../utils";
+import Portal from "./Portal";
 
 interface AddWalletModalProps {
   isOpen: boolean;
@@ -73,8 +74,9 @@ export default function AddWalletModal({
   };
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -176,5 +178,6 @@ export default function AddWalletModal({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

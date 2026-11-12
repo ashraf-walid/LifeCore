@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import type { ClientWallet, AccountType } from "../client-types";
+import Portal from "./Portal";
 
 interface AddPersonModalProps {
   isOpen: boolean;
@@ -95,8 +96,9 @@ export default function AddPersonModal({
   };
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       onClick={handleClose}
     >
       <div
@@ -275,5 +277,6 @@ export default function AddPersonModal({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

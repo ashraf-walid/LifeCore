@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { formatMoney, TRANSACTION_TYPE_CONFIG } from "../utils";
+import Portal from "./Portal";
 import type { ClientTransaction, ClientWallet, AccountType } from "../client-types";
 
 interface PersonDetail {
@@ -440,12 +441,12 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
     !["credit_sale", "purchase", "write_off"].includes(type);
 
   return (
-    <>
+    <Portal>
       {/* Backdrop */}
-      <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs" onClick={onClose} />
+      <div className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-xs" onClick={onClose} />
 
       {/* Drawer */}
-      <div className="fixed inset-x-0 bottom-0 z-[60] flex flex-col bg-surface border-t border-border rounded-t-3xl shadow-2xl max-h-[90dvh]">
+      <div className="fixed inset-x-0 bottom-0 z-[100] flex flex-col bg-surface border-t border-border rounded-t-3xl shadow-2xl max-h-[90dvh]">
 
         {/* Drag handle */}
         <div className="flex justify-center pt-3 pb-1 shrink-0">
@@ -1094,6 +1095,6 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
           </>
         )}
       </div>
-    </>
+    </Portal>
   );
 }

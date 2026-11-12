@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { formatMoney, formatNumber, TRANSACTION_TYPE_CONFIG } from "../utils";
+import Portal from "./Portal";
 import type { ClientTransaction, ClientProduct } from "../client-types";
 
 interface ProductDetail extends ClientProduct {
@@ -187,12 +188,15 @@ export default function ProductDrawer({
       : product?.purchasePrice || (product && product.quantity > 0 && totalValue > 0 ? totalValue / product.quantity : 0);
 
   return (
-    <>
+    <Portal>
       {/* Backdrop */}
-      <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs" onClick={onClose} />
+      <div className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-xs" onClick={onClose} />
 
       {/* Drawer */}
-      <div className="fixed inset-x-0 bottom-0 z-[60] flex flex-col bg-surface border-t border-border rounded-t-3xl shadow-2xl max-h-[90dvh]">
+      <div
+        className="fixed inset-x-0 bottom-0 z-[100] flex flex-col bg-surface border-t border-border rounded-t-3xl shadow-2xl max-h-[90dvh]"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
         {/* Drag handle */}
         <div className="flex justify-center pt-3 pb-1 shrink-0">
           <div className="w-10 h-1 rounded-full bg-border" />
@@ -536,6 +540,6 @@ export default function ProductDrawer({
           </>
         )}
       </div>
-    </>
+    </Portal>
   );
 }

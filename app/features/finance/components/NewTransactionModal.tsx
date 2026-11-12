@@ -12,6 +12,7 @@ import {
   Scope,
 } from "../client-types";
 import { TRANSACTION_TYPE_CONFIG } from "../utils";
+import Portal from "./Portal";
 
 interface NewTransactionModalProps {
   isOpen: boolean;
@@ -461,12 +462,13 @@ export default function NewTransactionModal({
   const activeConfig = TRANSACTION_TYPE_CONFIG[type];
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-surface border border-border rounded-2xl shadow-2xl p-5 space-y-4 my-8 max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-lg bg-surface border border-border rounded-2xl shadow-2xl p-5 space-y-4 my-8 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border pb-3">
@@ -1167,5 +1169,6 @@ export default function NewTransactionModal({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

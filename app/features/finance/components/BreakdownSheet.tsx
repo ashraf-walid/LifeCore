@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatMoney } from "../utils";
+import Portal from "./Portal";
 
 type Op = "+" | "-" | "=";
 interface FormulaRow { label: string; value: number; op: Op }
@@ -139,10 +140,11 @@ export default function BreakdownSheet({
   const footerScope = metric ? TX_FOOTER[metric] : undefined;
 
   return (
-    <div className="fixed inset-0 z-50" dir="rtl">
+    <Portal>
+    <div className="fixed inset-0 z-[100]" dir="rtl">
       <div className="absolute inset-0 bg-black/50" onClick={close} />
       <div
-        className="absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col rounded-t-2xl bg-surface text-text shadow-xl"
+        className="absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface text-text shadow-xl"
         style={{
           transform: `translateY(${dragY}px)`,
           transition: dragY ? "none" : "transform 0.2s",
@@ -278,5 +280,6 @@ export default function BreakdownSheet({
         </div>
       </div>
     </div>
+    </Portal>
   );
 }

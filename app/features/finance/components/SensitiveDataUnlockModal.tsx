@@ -2,6 +2,7 @@
 "use client";
 
 import { useState } from "react";
+import Portal from "./Portal";
 
 interface SensitiveDataUnlockModalProps {
   isOpen: boolean;
@@ -57,8 +58,9 @@ export default function SensitiveDataUnlockModal({
   };
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={handleClose}
     >
       <div
@@ -124,5 +126,6 @@ export default function SensitiveDataUnlockModal({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

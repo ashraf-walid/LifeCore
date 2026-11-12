@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { ClientWallet, ProductRole } from "../client-types";
+import Portal from "./Portal";
 
 interface AddProductModalProps {
   isOpen: boolean;
@@ -89,8 +90,9 @@ export default function AddProductModal({
   const parsedQty = parseFloat(initialQuantity) || 0;
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -256,5 +258,6 @@ export default function AddProductModal({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

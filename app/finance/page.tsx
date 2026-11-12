@@ -36,21 +36,35 @@ const TABS: { id: ActiveTab; label: string; icon: string }[] = [
   { id: "debts", label: "الديون", icon: "🤝" },
 ];
 
-const TX_FILTERS = [
+type TxFilterId = "all" | "expense" | "income" | "trading" | "debts" | "transfer";
+
+const TX_FILTERS: { id: TxFilterId; label: string }[] = [
   { id: "all", label: "الكل" },
   { id: "expense", label: "مصروفات" },
-  { id: "categories", label: "التصنيفات 🏷️" },
   { id: "income", label: "مداخيل" },
   { id: "trading", label: "بيع وشراء" },
   { id: "debts", label: "ديون" },
   { id: "transfer", label: "تحويلات" },
 ];
 
+// The three chips always visible; everything else hides behind "المزيد".
+const PRIMARY_BY_SCOPE: Record<ScopeFilter, TxFilterId[]> = {
+  all: ["all", "expense", "income"],
+  personal: ["all", "expense", "income"],
+  business: ["all", "trading", "debts"],
+};
+
 const SCOPE_OPTIONS: { id: ScopeFilter; label: string }[] = [
   { id: "all", label: "الكل" },
   { id: "business", label: "تجارة" },
   { id: "personal", label: "شخصي" },
 ];
+
+// How the expense filter renders: a plain list or a per-category breakdown.
+const EXPENSE_MODES = [
+  { id: "list", label: "قائمة" },
+  { id: "categories", label: "حسب التصنيف" },
+] as const;
 
 // ── Sensitive-numbers unlock session ───────────────────────────────────────
 // The reveal state lives in memory only; a sessionStorage timestamp keeps the
@@ -103,6 +117,8 @@ export default function FinancePage() {
   const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [txFilter, setTxFilter] = useState("all");
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
+  const [expenseMode, setExpenseMode] = useState<"list" | "categories">("list");
   const [scope, setScope] = useState<ScopeFilter>(() => readStoredScope());
   const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<import("@/features/finance/client-types").ClientTransaction | null>(null);
@@ -244,6 +260,13 @@ export default function FinancePage() {
   const filteredTransactions =
     txFilter === "expense" && expenseView ? expenseView.items : localFiltered;
 
+  // Scope's three primary chips + the overflow chip (named after the active
+  // non-primary filter, otherwise "المزيد").
+  const primaryFilterDefs = TX_FILTERS.filter((f) => PRIMARY_BY_SCOPE[scope].includes(f.id));
+  const restFilterDefs = TX_FILTERS.filter((f) => !PRIMARY_BY_SCOPE[scope].includes(f.id));
+  const extraFilter = restFilterDefs.find((f) => f.id === txFilter);
+  const showingCategories = txFilter === "expense" && expenseMode === "categories";
+
   const sortedProducts = useMemo(() => {
     const getVal = (p: (typeof products)[number]) =>
       p.inventoryValue !== undefined && p.inventoryValue !== null && p.inventoryValue > 0
@@ -311,7 +334,7 @@ export default function FinancePage() {
       }
       setBreakdownMetric(metric);
     },
-    [isSensitiveRevealed]
+    [isSensitiveRevealed, setPendingMetric, setBreakdownMetric]
   );
 
   // ── Auth gates ─────────────────────────────────────────────
@@ -615,22 +638,68 @@ export default function FinancePage() {
         {activeTab === "transactions" && (
           <div className="space-y-3">
 
-            {/* Filter strip — horizontal scroll */}
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none -mx-3 px-3">
-              {TX_FILTERS.map((f) => (
+            {/* Filter chips — scope's three + an overflow chip */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {primaryFilterDefs.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setTxFilter(f.id)}
+                    className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-bold transition-all ${txFilter === f.id
+                      ? "bg-primary/10 border-primary text-primary"
+                      : "bg-surface border-border text-text-muted"
+                      }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
                 <button
-                  key={f.id}
-                  onClick={() => setTxFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap border text-xs font-bold shrink-0 transition-all ${txFilter === f.id
+                  onClick={() => setShowMoreFilters((v) => !v)}
+                  className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-bold transition-all ${extraFilter
                     ? "bg-primary/10 border-primary text-primary"
                     : "bg-surface border-border text-text-muted"
                     }`}
                 >
-                  {f.label}
+                  {extraFilter ? extraFilter.label : "المزيد"} ▾
                 </button>
-              ))}
+              </div>
+              {showMoreFilters && (
+                <div className="flex flex-wrap gap-1.5">
+                  {restFilterDefs.map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => {
+                        setTxFilter(f.id);
+                        setShowMoreFilters(false);
+                      }}
+                      className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-bold transition-all ${txFilter === f.id
+                        ? "bg-primary/10 border-primary text-primary"
+                        : "bg-surface border-border text-text-muted"
+                        }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            {txFilter === "categories" ? (
+            {txFilter === "expense" && (
+              <div className="flex gap-1.5">
+                {EXPENSE_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setExpenseMode(m.id)}
+                    className={`flex-1 py-2 min-h-[40px] rounded-xl border text-xs font-bold transition-all ${expenseMode === m.id
+                      ? "bg-primary/10 border-primary text-primary"
+                      : "bg-surface border-border text-text-muted"
+                      }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {showingCategories ? (
               <CategoryExpensesView
                 refreshKey={transactions}
                 onEditTransaction={(tx) => setEditingTransaction(tx)}
@@ -741,8 +810,8 @@ export default function FinancePage() {
                     })}
                   </div>
                 )}
-                {/* ── Load More button ─────────────────────────── */}
-                {txFilter !== "categories" && txFilter !== "expense" && txHasMore && (
+                {/* Load More (both expense views keep their own lists) */}
+                {txFilter !== "expense" && txHasMore && (
                   <div className="pt-2 pb-1 text-center">
                     <button
                       onClick={loadMoreTransactions}
@@ -1051,15 +1120,16 @@ export default function FinancePage() {
           onShowTransactions={(nextScope, m) => {
             setScope(nextScope);
             setActiveTab("transactions");
-            setTxFilter(
+            const nextFilter =
               m === "income"
                 ? "income"
                 : m === "personalExpenses"
                   ? "expense"
                   : m === "netProfit" || m === "profitThisMonth"
                     ? "trading"
-                    : "all"
-            );
+                    : "all";
+            setTxFilter(nextFilter);
+            if (nextFilter === "expense") setExpenseMode("list");
           }}
         />
       </div>
