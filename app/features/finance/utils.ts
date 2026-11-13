@@ -161,3 +161,40 @@ export const WALLET_TYPE_CONFIG: Record<
   bank: { label: "حساب بنكي", icon: "🏦" },
   digital: { label: "محفظة رقمية", icon: "📱" },
 };
+
+// ── Month helpers (Africa/Cairo) ───────────────────────────────────────────
+// Month keys are "YYYY-MM" resolved in Africa/Cairo — the same convention the
+// summary API uses (resolveMonth), so a label on screen and its figures can
+// never disagree.
+
+export const AR_MONTHS = [
+  "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+  "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+];
+
+/** The current month key ("YYYY-MM") in Africa/Cairo. */
+export function cairoCurrentMonthKey(): string {
+  const map: Record<string, string> = {};
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+  });
+  for (const p of dtf.formatToParts(new Date())) {
+    if (p.type !== "literal") map[p.type] = p.value;
+  }
+  return `${map.year}-${map.month}`;
+}
+
+/** Shifts a "YYYY-MM" key by n months (n may be negative). */
+export function shiftMonthKey(key: string, n: number): string {
+  const total = Number(key.slice(0, 4)) * 12 + (Number(key.slice(5, 7)) - 1) + n;
+  const year = Math.floor(total / 12);
+  const month = (total % 12) + 1;
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+/** Arabic "month year" label for a "YYYY-MM" key. */
+export function formatMonthLabel(key: string): string {
+  return `${AR_MONTHS[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`;
+}

@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatMoney } from "../utils";
+import { formatMoney, formatMonthLabel, shiftMonthKey } from "../utils";
 import Portal from "./Portal";
 
 type Op = "+" | "-" | "=";
@@ -28,6 +28,10 @@ interface Props {
   metric: string | null;
   scope: Scope;
   month?: string;
+  /** Today's "YYYY-MM" key — shown as the "current month" anchor. */
+  currentMonthKey?: string;
+  /** Browsing another month is lifted to the page so the hero follows. */
+  onMonthChange?: (month: string | null) => void;
   onClose: () => void;
   onOpenMetric: (metric: string) => void;
   onOpenPerson: (id: string) => void;
@@ -42,8 +46,13 @@ const TX_FOOTER: Record<string, "business" | "personal"> = {
   profitThisMonth: "business",
 };
 
+// Only these metrics are computed over a month window — for everything else a
+// month navigator would be a no-op, so it is not offered.
+const MONTH_SCOPED = new Set(["profitThisMonth", "income", "personalExpenses", "personalNet"]);
+
 export default function BreakdownSheet({
-  metric, scope, month, onClose, onOpenMetric, onOpenPerson, onOpenProduct, onShowTransactions,
+  metric, scope, month, currentMonthKey, onMonthChange,
+  onClose, onOpenMetric, onOpenPerson, onOpenProduct, onShowTransactions,
 }: Props) {
   const [data, setData] = useState<Breakdown | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +61,11 @@ export default function BreakdownSheet({
   const startY = useRef<number | null>(null);
   const poppedRef = useRef(false);
   const isOpen = metric !== null;
+
+  // ── Month browsing (month-scoped metrics only) ────────────
+  const browseMonth =
+    metric && month && onMonthChange && MONTH_SCOPED.has(metric) ? month : null;
+  const atCurrentMonth = !!currentMonthKey && browseMonth === currentMonthKey;
 
   // ── Fetch (lazy, per tapped metric) ───────────────────────
   const load = useCallback(async (m: string, signal?: AbortSignal) => {
@@ -172,6 +186,42 @@ export default function BreakdownSheet({
         </div>
 
         <div className="overflow-y-auto overscroll-contain px-4 pb-4">
+          {/* Month navigator — stays put while the figures reload, so months
+              can be flipped quickly without waiting for each request. */}
+          {browseMonth && (
+            <div className="mb-3 flex items-stretch gap-1 rounded-xl border border-border bg-bg p-1">
+              <button
+                type="button"
+                onClick={() => onMonthChange?.(shiftMonthKey(browseMonth, -1))}
+                aria-label="الشهر السابق"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-lg font-bold text-text-muted active:scale-95"
+              >
+                ›
+              </button>
+              <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-1" aria-live="polite">
+                <span className="truncate text-xs font-bold">{formatMonthLabel(browseMonth)}</span>
+                {!atCurrentMonth && (
+                  <button
+                    type="button"
+                    onClick={() => onMonthChange?.(null)}
+                    className="text-[10px] font-bold text-primary active:opacity-60"
+                  >
+                    ↩ العودة للشهر الحالي
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onMonthChange?.(shiftMonthKey(browseMonth, 1))}
+                disabled={atCurrentMonth}
+                aria-label="الشهر التالي"
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-lg font-bold ${atCurrentMonth ? "text-border" : "text-text-muted active:scale-95"}`}
+              >
+                ‹
+              </button>
+            </div>
+          )}
+
           {loading && (
             <div className="space-y-3 py-4">
               <div className="h-6 w-1/2 animate-pulse rounded bg-border/60" />

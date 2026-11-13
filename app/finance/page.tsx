@@ -8,6 +8,8 @@ import {
   WALLET_TYPE_CONFIG,
   formatMoney,
   formatNumber,
+  cairoCurrentMonthKey,
+  formatMonthLabel,
 } from "@/features/finance/utils";
 import NewTransactionModal from "@/features/finance/components/NewTransactionModal";
 import AddWalletModal from "@/features/finance/components/AddWalletModal";
@@ -103,6 +105,11 @@ function clearUnlockAt() {
   }
 }
 
+// ── Month browsing ─────────────────────────────────────────
+// Month keys are "YYYY-MM" in Africa/Cairo — the same convention the summary
+// API uses (resolveMonth), so the label on screen and the fetched figures can
+// never disagree. The navigator itself lives inside BreakdownSheet, so the
+// main screen stays uncluttered.
 export default function FinancePage() {
   const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
   const [activeTab, setActiveTab] = useState<ActiveTab>("transactions");
@@ -120,6 +127,10 @@ export default function FinancePage() {
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [expenseMode, setExpenseMode] = useState<"list" | "categories">("list");
   const [scope, setScope] = useState<ScopeFilter>(() => readStoredScope());
+  // Browsed month ("YYYY-MM" in Africa/Cairo). `null` = the current month, which
+  // keeps the existing behaviour (and the un-parameterised summary request).
+  const [todayMonth] = useState(() => cairoCurrentMonthKey());
+  const [month, setMonth] = useState<string | null>(null);
   const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<import("@/features/finance/client-types").ClientTransaction | null>(null);
 
@@ -230,7 +241,12 @@ export default function FinancePage() {
     summary, wallets, transactions, products, persons, categories,
     loading, refreshing, invalidate,
     loadMoreTransactions, txHasMore, txLoadingMore, txLoading,
-  } = useFinanceData(authStatus === "authenticated", scope);
+  } = useFinanceData(authStatus === "authenticated", scope, month);
+
+  // The month the navigator shows. Everything month-scoped below (hero captions,
+  // breakdown sheet) reads it, so the label and the figures always agree.
+  const activeMonthKey = month ?? todayMonth;
+  const isCurrentMonth = activeMonthKey === todayMonth;
 
   const handleDeleteTransaction = useCallback(async (id: string) => {
     if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
@@ -536,7 +552,9 @@ export default function FinancePage() {
             <TappableMetric metric="profitThisMonth" onOpen={openBreakdown}>
               <div className="w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right">
                 <div className="min-w-0">
-                  <p className="text-[11px] text-text-muted font-bold">ربح هذا الشهر · تجارة</p>
+                  <p className="text-[11px] text-text-muted font-bold">
+                    {isCurrentMonth ? "ربح هذا الشهر · تجارة" : `ربح ${formatMonthLabel(activeMonthKey)} · تجارة`}
+                  </p>
                   <p className={`text-3xl font-black mt-0.5 leading-none tracking-tight ${summary.business.profitThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                     }`}>
                     {money(Math.round(summary.business.profitThisMonth))}
@@ -572,7 +590,9 @@ export default function FinancePage() {
             <TappableMetric metric="personalNet" onOpen={openBreakdown}>
               <div className="w-full bg-surface border border-border rounded-2xl p-4 flex items-center justify-between shadow-xs text-right">
                 <div className="min-w-0">
-                  <p className="text-[11px] text-text-muted font-bold">صافي الشهر · شخصي</p>
+                  <p className="text-[11px] text-text-muted font-bold">
+                    {isCurrentMonth ? "صافي الشهر · شخصي" : `صافي ${formatMonthLabel(activeMonthKey)} · شخصي`}
+                  </p>
                   <p className={`text-3xl font-black mt-0.5 leading-none tracking-tight ${summary.personal.netThisMonth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                     }`}>
                     {money(Math.round(summary.personal.netThisMonth))}
@@ -1106,7 +1126,9 @@ export default function FinancePage() {
         <BreakdownSheet
           metric={breakdownMetric}
           scope={scope}
-          month={summary?.month}
+          month={activeMonthKey}
+          currentMonthKey={todayMonth}
+          onMonthChange={setMonth}
           onClose={() => setBreakdownMetric(null)}
           onOpenMetric={setBreakdownMetric}
           onOpenPerson={(id) => {

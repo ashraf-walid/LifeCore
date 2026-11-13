@@ -5,9 +5,12 @@
 // Client-side session cache for finance data.
 //
 // Strategy:
-//   - "Core" data (summary / wallets / products / persons / categories) does
-//     NOT depend on the selected scope, so it lives in ONE shared bucket
+//   - "Static" data (wallets / products / persons / categories) depends on
+//     neither the scope nor the month, so it lives in ONE shared bucket
 //     (finance_core_v2) and is fetched once.
+//   - The "summary" DOES depend on the browsed month, so every month keeps its
+//     own bucket (finance_summary_v2_{month}). Browsing months re-reads/fetches
+//     only the summary — no list ever flashes a skeleton.
 //   - Transactions DO depend on the scope, so each scope keeps its own bucket
 //     (finance_tx_v2_{scope}). Switching scope only re-reads/fetches the
 //     transactions — the cards never re-load or flash a skeleton.
@@ -54,7 +57,12 @@ export function scopeQuery(scope: ScopeFilter): string {
 }
 
 // ── Cache config ───────────────────────────────────────────────────────────
+// Static (scope- AND month-independent) data shares a single bucket.
 const CORE_KEY = "finance_core_v2";
+// The month-scoped summary keeps one bucket per browsed month, so changing the
+// month re-fetches only the summary — wallets/products/persons/categories stay
+// cached and every list stays on screen.
+const SUMMARY_KEY_PREFIX = "finance_summary_v2_";
 const TX_KEY_PREFIX = "finance_tx_v2_";
 const LEGACY_KEY_PREFIX = "finance_data_v1";
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes — balance freshness vs. speed
@@ -62,11 +70,15 @@ const BG_REFRESH_MS = 60 * 1000; // silently refresh a cached bucket after 1 min
 
 interface CoreCache {
   ts: number;
-  summary: FinanceSummaryData | null;
   wallets: ClientWallet[];
   products: ClientProduct[];
   persons: ClientFinancePerson[];
   categories: ClientCategory[];
+}
+
+interface SummaryCache {
+  ts: number;
+  summary: FinanceSummaryData;
 }
 
 interface TxCache {
@@ -77,6 +89,11 @@ interface TxCache {
 
 function txKeyFor(scope: ScopeFilter): string {
   return `${TX_KEY_PREFIX}${scope}`;
+}
+
+/** Bucket key for the summary of a given month (null = the current month). */
+function summaryKeyFor(month: string | null): string {
+  return `${SUMMARY_KEY_PREFIX}${month ?? "current"}`;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -126,6 +143,29 @@ function writeTx(scope: ScopeFilter, data: { transactions: ClientTransaction[]; 
   }
 }
 
+function readSummary(key: string): SummaryCache | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed: SummaryCache = JSON.parse(raw);
+    if (Date.now() - parsed.ts > CACHE_TTL_MS) {
+      sessionStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeSummary(key: string, summary: FinanceSummaryData) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), summary }));
+  } catch {
+    // ignore
+  }
+}
+
 /** Removes buckets written by the previous (v1) cache layout. */
 function cleanupLegacy() {
   try {
@@ -138,8 +178,20 @@ function cleanupLegacy() {
 
 export function clearFinanceCache() {
   try {
-    sessionStorage.removeItem(CORE_KEY);
-    for (const s of SCOPE_VALUES) sessionStorage.removeItem(txKeyFor(s));
+    // Purge every bucket: core, one summary bucket per browsed month, and tx.
+    const stale: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (
+        key &&
+        (key.startsWith(CORE_KEY) ||
+          key.startsWith(SUMMARY_KEY_PREFIX) ||
+          key.startsWith(TX_KEY_PREFIX))
+      ) {
+        stale.push(key);
+      }
+    }
+    for (const key of stale) sessionStorage.removeItem(key);
     cleanupLegacy();
   } catch {
     // ignore
@@ -170,7 +222,11 @@ export interface UseFinanceDataReturn {
   txLoading: boolean;
 }
 
-export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): UseFinanceDataReturn {
+export function useFinanceData(
+  enabled: boolean,
+  scope: ScopeFilter = "all",
+  month: string | null = null
+): UseFinanceDataReturn {
   const [summary, setSummary] = useState<FinanceSummaryData | null>(null);
   const [wallets, setWallets] = useState<ClientWallet[]>([]);
   const [products, setProducts] = useState<ClientProduct[]>([]);
@@ -184,6 +240,7 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
   const [txLoading, setTxLoading] = useState(false);
 
   const coreLoaded = useRef(false);
+  const lastSummaryMonth = useRef<string | null | undefined>(undefined);
   const lastTxScope = useRef<ScopeFilter | null>(null);
   const txLenRef = useRef(0);
   const txTotalRef = useRef(0);
@@ -198,16 +255,12 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     if (refreshCount.current === 0) setRefreshing(false);
   }, []);
 
-  const applyCore = useCallback(
-    (data: Omit<CoreCache, "ts">) => {
-      if (data.summary) setSummary(data.summary);
-      if (Array.isArray(data.wallets)) setWallets(data.wallets);
-      if (Array.isArray(data.products)) setProducts(data.products);
-      if (Array.isArray(data.persons)) setPersons(data.persons);
-      if (Array.isArray(data.categories)) setCategories(data.categories);
-    },
-    []
-  );
+  const applyStatic = useCallback((data: Omit<CoreCache, "ts">) => {
+    if (Array.isArray(data.wallets)) setWallets(data.wallets);
+    if (Array.isArray(data.products)) setProducts(data.products);
+    if (Array.isArray(data.persons)) setPersons(data.persons);
+    if (Array.isArray(data.categories)) setCategories(data.categories);
+  }, []);
 
   const applyTx = useCallback((data: { transactions: ClientTransaction[]; total: number }) => {
     setTransactions(data.transactions);
@@ -216,15 +269,14 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     txTotalRef.current = data.total;
   }, []);
 
-  // Core (scope-independent) data — summary / wallets / products / persons / categories.
-  const fetchCore = useCallback(
+  // Static data (scope- and month-independent) — wallets / products / persons / categories.
+  const fetchStatic = useCallback(
     async (background = false) => {
       if (background) beginRefresh();
       else setLoading(true);
 
       try {
-        const [sumRes, walRes, prodRes, perRes, catRes] = await Promise.all([
-          fetch("/api/finance/summary").then((r) => (r.ok ? r.json() : null)),
+        const [walRes, prodRes, perRes, catRes] = await Promise.all([
           fetch("/api/finance/wallets").then((r) => (r.ok ? r.json() : [])),
           fetch("/api/finance/products").then((r) => (r.ok ? r.json() : [])),
           fetch("/api/finance/persons").then((r) => (r.ok ? r.json() : [])),
@@ -232,23 +284,47 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
         ]);
 
         const core: Omit<CoreCache, "ts"> = {
-          summary: sumRes ?? null,
           wallets: Array.isArray(walRes) ? walRes : [],
           products: Array.isArray(prodRes) ? prodRes : [],
           persons: Array.isArray(perRes) ? perRes : [],
           categories: Array.isArray(catRes) ? catRes : [],
         };
 
-        applyCore(core);
+        applyStatic(core);
         writeCore(core);
       } catch (err) {
-        console.error("[useFinanceData] core fetch error:", err);
+        console.error("[useFinanceData] static fetch error:", err);
       } finally {
         setLoading(false);
         if (background) endRefresh();
       }
     },
-    [applyCore, beginRefresh, endRefresh]
+    [applyStatic, beginRefresh, endRefresh]
+  );
+
+  // Month-scoped summary — the only payload that changes when browsing months.
+  // It deliberately never touches `loading` so no other list flashes a skeleton.
+  const fetchSummary = useCallback(
+    async (monthKey: string | null, background = false) => {
+      if (background) beginRefresh();
+
+      try {
+        const url = monthKey
+          ? `/api/finance/summary?month=${encodeURIComponent(monthKey)}`
+          : "/api/finance/summary";
+        const res = await fetch(url);
+        const json = res.ok ? await res.json() : null;
+        if (json) {
+          setSummary(json);
+          writeSummary(summaryKeyFor(monthKey), json);
+        }
+      } catch (err) {
+        console.error("[useFinanceData] summary fetch error:", err);
+      } finally {
+        if (background) endRefresh();
+      }
+    },
+    [beginRefresh, endRefresh]
   );
 
   // Transactions for a single scope.
@@ -275,7 +351,7 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
     [applyTx, beginRefresh, endRefresh]
   );
 
-  // ── Load core data once ─────────────────────────────────────
+  // ── Load static data once ───────────────────────────────────
   useEffect(() => {
     if (!enabled) return;
     cleanupLegacy();
@@ -287,14 +363,38 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
       const cached = readCore();
       if (cached) {
         // Serve from cache instantly — no loading state shown.
-        applyCore(cached);
+        applyStatic(cached);
         setLoading(false);
-        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchCore(true);
+        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchStatic(true);
       } else {
-        fetchCore(false);
+        fetchStatic(false);
       }
     })();
-  }, [enabled, applyCore, fetchCore]);
+  }, [enabled, applyStatic, fetchStatic]);
+
+  // ── Load the summary for the browsed month ──────────────────
+  // The only payload that follows `month`. It never flips `loading`, so the
+  // wallets / products / persons / transactions lists stay exactly as they are.
+  useEffect(() => {
+    if (!enabled) return;
+    if (lastSummaryMonth.current === month) return;
+    // The very first summary has nothing to keep on screen — don't claim a
+    // "refreshing" state before any data has ever been shown.
+    const firstLoad = lastSummaryMonth.current === undefined;
+    lastSummaryMonth.current = month;
+
+    void (async () => {
+      const cached = readSummary(summaryKeyFor(month));
+      if (cached) {
+        setSummary(cached.summary);
+        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchSummary(month, true);
+      } else {
+        // Keep the previous month's figures until the new ones arrive, with the
+        // header "تحديث..." hint — no skeleton flash on month change.
+        fetchSummary(month, !firstLoad);
+      }
+    })();
+  }, [enabled, month, fetchSummary]);
 
   // ── Load transactions whenever the scope changes ────────────
   useEffect(() => {
@@ -348,18 +448,25 @@ export function useFinanceData(enabled: boolean, scope: ScopeFilter = "all"): Us
 
   // ── invalidate: silent re-fetch (keeps lists visible) ──────
   const invalidate = useCallback(async () => {
-    // Data changed, so the cached transaction buckets of the *other* scopes
-    // are stale too — drop them so switching scope refetches instead of
-    // showing pre-mutation rows.
+    // Data changed, so the cached buckets of the *other* scopes / months are
+    // stale too — drop them so switching scope or month refetches instead of
+    // showing pre-mutation rows. The current buckets are re-fetched below.
     try {
+      const keepSummary = summaryKeyFor(month);
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith(SUMMARY_KEY_PREFIX) && key !== keepSummary) {
+          sessionStorage.removeItem(key);
+        }
+      }
       for (const s of SCOPE_VALUES) {
         if (s !== scope) sessionStorage.removeItem(txKeyFor(s));
       }
     } catch {
       // storage unavailable — nothing to purge
     }
-    await Promise.all([fetchCore(true), fetchTx(scope, true)]);
-  }, [fetchCore, fetchTx, scope]);
+    await Promise.all([fetchStatic(true), fetchSummary(month, true), fetchTx(scope, true)]);
+  }, [fetchStatic, fetchSummary, fetchTx, scope, month]);
 
   const txHasMore = transactions.length < txTotal;
 

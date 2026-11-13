@@ -142,27 +142,39 @@ export default function HomePage() {
           )}
         </div>
 
-        {/* Quick Actions */}
+        {/* Quick Actions — every section except the three already in the bottom nav */}
         <div>
           <h2 className="font-semibold mb-2 px-1">⚡ إضافة سريعة</h2>
           <div className="grid grid-cols-3 gap-2">
             <Link
-              href="/finance"
-              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
-            >
-              💰 المالية
-            </Link>
-            <Link
               href="/missions"
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
             >
-              🎯 مهمة
+              🎯 المهام
             </Link>
             <Link
               href="/notes"
               className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
             >
-              📝 ملاحظة
+              📝 الملاحظات
+            </Link>
+            <Link
+              href="/suppliers"
+              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
+            >
+              🚚 الموردون
+            </Link>
+            <Link
+              href="/links"
+              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
+            >
+              🔗 الروابط
+            </Link>
+            <Link
+              href="/settings"
+              className="bg-surface border border-border p-3 rounded-xl text-sm text-center active:scale-95 transition-transform font-bold"
+            >
+              ⚙️ الإعدادات
             </Link>
           </div>
         </div>
