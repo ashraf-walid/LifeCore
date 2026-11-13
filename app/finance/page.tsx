@@ -26,7 +26,7 @@ import CategoryExpensesView from "@/features/finance/components/CategoryExpenses
 import BackupButton from "@/features/finance/components/BackupButton";
 import TappableMetric from "@/features/finance/components/TappableMetric";
 import BreakdownSheet from "@/features/finance/components/BreakdownSheet";
-import InsightsCard from "@/features/finance/components/InsightsCard";
+import InsightsSheet from "@/features/finance/components/InsightsSheet";
 
 type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
@@ -122,6 +122,7 @@ export default function FinancePage() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSensitiveRevealed, setIsSensitiveRevealed] = useState(false);
   const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
+  const [isInsightsOpen, setIsInsightsOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [txFilter, setTxFilter] = useState("all");
   const [showMoreFilters, setShowMoreFilters] = useState(false);
@@ -129,7 +130,9 @@ export default function FinancePage() {
   const [scope, setScope] = useState<ScopeFilter>(() => readStoredScope());
   // Browsed month ("YYYY-MM" in Africa/Cairo). `null` = the current month, which
   // keeps the existing behaviour (and the un-parameterised summary request).
-  const [todayMonth] = useState(() => cairoCurrentMonthKey());
+  // Recomputed on every render so it self-corrects after a month rollover
+  // (midnight at the end of a month) without any timer.
+  const todayMonth = cairoCurrentMonthKey();
   const [month, setMonth] = useState<string | null>(null);
   const [expenseView, setExpenseView] = useState<ExpenseListView | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<import("@/features/finance/client-types").ClientTransaction | null>(null);
@@ -148,6 +151,7 @@ export default function FinancePage() {
   const lockSensitive = useCallback(() => {
     revealedRef.current = false;
     setIsSensitiveRevealed(false);
+    setIsInsightsOpen(false);
     clearUnlockAt();
   }, []);
 
@@ -247,6 +251,14 @@ export default function FinancePage() {
   // breakdown sheet) reads it, so the label and the figures always agree.
   const activeMonthKey = month ?? todayMonth;
   const isCurrentMonth = activeMonthKey === todayMonth;
+
+  // Debt / obligation notes talk about the present state, so they only make
+  // sense for the current month. The sheet is reached through a small 💡
+  // trigger — the observations themselves stay out of the main page flow.
+  const scopeInsights = (summary?.insights ?? []).filter(
+    (i) => scope === "all" || i.scope === scope
+  );
+  const showInsightsTrigger = isCurrentMonth && isSensitiveRevealed && scopeInsights.length > 0;
 
   const handleDeleteTransaction = useCallback(async (id: string) => {
     if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
@@ -477,22 +489,38 @@ export default function FinancePage() {
             <span>{isSensitiveRevealed ? "🔓" : "🔒"}</span>
             <span>الأرصدة {isSensitiveRevealed ? "(ظاهرة)" : "(مخفية)"}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (isSensitiveRevealed) {
-                lockSensitive();
-              } else {
-                setIsUnlockModalOpen(true);
-              }
-            }}
-            className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer ${isSensitiveRevealed
-              ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 hover:bg-amber-500/20"
-              : "bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
-              }`}
-          >
-            <span>{isSensitiveRevealed ? "🔒 قفل وإخفاء" : "🔑 فك القفل"}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {showInsightsTrigger && (
+              <button
+                type="button"
+                onClick={() => setIsInsightsOpen(true)}
+                aria-label="الملاحظات"
+                className="relative text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
+              >
+                <span>💡</span>
+                <span>ملاحظات</span>
+                <span className="min-w-4 h-4 px-1 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] leading-none">
+                  {scopeInsights.length}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (isSensitiveRevealed) {
+                  lockSensitive();
+                } else {
+                  setIsUnlockModalOpen(true);
+                }
+              }}
+              className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer ${isSensitiveRevealed
+                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 hover:bg-amber-500/20"
+                : "bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
+                }`}
+            >
+              <span>{isSensitiveRevealed ? "🔒 قفل وإخفاء" : "🔑 فك القفل"}</span>
+            </button>
+          </div>
         </div>
 
         {/* ── Scope-aware hero + KPI cards ───────────────────── */}
@@ -623,14 +651,6 @@ export default function FinancePage() {
             </div>
           </>
         )}
-
-        {/* ── Insights — scope-filtered observations ─────────── */}
-        <InsightsCard
-          insights={summary?.insights ?? []}
-          scope={scope}
-          isSensitiveRevealed={isSensitiveRevealed}
-          onOpenMetric={openBreakdown}
-        />
 
         {/* ── Tab Bar — icon + short label, no overflow ──────── */}
         <div className="grid grid-cols-4 gap-1 bg-surface border border-border p-1 rounded-2xl">
@@ -1152,6 +1172,15 @@ export default function FinancePage() {
                     : "all";
             setTxFilter(nextFilter);
             if (nextFilter === "expense") setExpenseMode("list");
+          }}
+        />
+        <InsightsSheet
+          insights={scopeInsights}
+          isOpen={isInsightsOpen}
+          onClose={() => setIsInsightsOpen(false)}
+          onOpenMetric={(m) => {
+            setIsInsightsOpen(false);
+            openBreakdown(m);
           }}
         />
       </div>

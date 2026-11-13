@@ -90,7 +90,7 @@ export default function BottomNav() {
     return (
         <nav
             className="fixed inset-x-8 mx-auto max-w-sm rounded-full bg-surface/95 backdrop-blur border border-border shadow-lg p-1.5 flex items-center z-[90]"
-            style={{ bottom: "calc(0.45rem + env(safe-area-inset-bottom))" }}
+            style={{ bottom: "calc(0.25rem + env(safe-area-inset-bottom))" }}
         >
             {PRIMARY.map((item) => {
                 const active = pathname === item.href;

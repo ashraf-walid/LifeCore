@@ -242,6 +242,12 @@ export function useFinanceData(
   const coreLoaded = useRef(false);
   const lastSummaryMonth = useRef<string | null | undefined>(undefined);
   const lastTxScope = useRef<ScopeFilter | null>(null);
+  // The month / scope the user asked for most recently, updated synchronously
+  // *before* each request starts. A response that comes back after the user has
+  // moved on must not overwrite the newer one — it is still cached, just not
+  // rendered.
+  const latestMonthRef = useRef<string | null>(month);
+  const latestScopeRef = useRef<ScopeFilter>(scope);
   const txLenRef = useRef(0);
   const txTotalRef = useRef(0);
   const refreshCount = useRef(0);
@@ -315,8 +321,9 @@ export function useFinanceData(
         const res = await fetch(url);
         const json = res.ok ? await res.json() : null;
         if (json) {
-          setSummary(json);
+          // Cache every response, but only show the month the user is still on.
           writeSummary(summaryKeyFor(monthKey), json);
+          if (monthKey === latestMonthRef.current) setSummary(json);
         }
       } catch (err) {
         console.error("[useFinanceData] summary fetch error:", err);
@@ -339,13 +346,15 @@ export function useFinanceData(
         const json = res.ok ? await res.json() : { transactions: [] };
         const txs: ClientTransaction[] = json.transactions ?? [];
         const total = json.pagination?.total ?? txs.length;
-        applyTx({ transactions: txs, total });
+        // Cache every response, but only render it if this scope is still the
+        // one on screen (the user may have switched while it was in flight).
         writeTx(s, { transactions: txs, total });
+        if (s === latestScopeRef.current) applyTx({ transactions: txs, total });
       } catch (err) {
         console.error("[useFinanceData] tx fetch error:", err);
       } finally {
         if (background) endRefresh();
-        else setTxLoading(false);
+        else if (s === latestScopeRef.current) setTxLoading(false);
       }
     },
     [applyTx, beginRefresh, endRefresh]
@@ -377,6 +386,9 @@ export function useFinanceData(
   // wallets / products / persons / transactions lists stay exactly as they are.
   useEffect(() => {
     if (!enabled) return;
+    // Record the requested month before anything is awaited, so a slower reply
+    // for a previously browsed month can never win the race.
+    latestMonthRef.current = month;
     if (lastSummaryMonth.current === month) return;
     // The very first summary has nothing to keep on screen — don't claim a
     // "refreshing" state before any data has ever been shown.
@@ -399,6 +411,8 @@ export function useFinanceData(
   // ── Load transactions whenever the scope changes ────────────
   useEffect(() => {
     if (!enabled) return;
+    // Same race protection: the requested scope is recorded before the request.
+    latestScopeRef.current = scope;
     if (lastTxScope.current === scope) return;
     lastTxScope.current = scope;
 
@@ -423,18 +437,23 @@ export function useFinanceData(
   // ── loadMoreTransactions: append next page ─────────────────
   const loadMoreTransactions = useCallback(async () => {
     if (txLoadingMore) return;
+    // Snapshot the scope this page belongs to — the list it appends to must be
+    // the same one that is on screen when the response lands.
+    const s = scope;
     setTxLoadingMore(true);
     try {
-      const qs = scopeQuery(scope);
+      const qs = scopeQuery(s);
       const res = await fetch(`/api/finance/transactions?limit=20&skip=${txLenRef.current}${qs ? `&${qs}` : ""}`);
       if (!res.ok) return;
+      // Scope switched while this page was in flight — drop the result.
+      if (s !== latestScopeRef.current) return;
       const json = await res.json();
       const newTxs: ClientTransaction[] = json.transactions ?? [];
       const total = json.pagination?.total ?? txTotalRef.current;
       setTransactions((prev) => {
         const merged = [...prev, ...newTxs];
         txLenRef.current = merged.length;
-        writeTx(scope, { transactions: merged, total });
+        writeTx(s, { transactions: merged, total });
         return merged;
       });
       txTotalRef.current = total;
