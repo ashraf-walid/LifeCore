@@ -22,7 +22,7 @@ interface PasteProductsModalProps {
   /** عند تمريره يُثبَّت المورد (يُستخدم من الدرج) */
   supplierId?: string;
   /** خيارات الموردين للاختيار المباشر (تُستخدم عند غياب supplierId) */
-  suppliers?: Pick<ClientSupplier, "_id" | "name" | "code">[];
+  suppliers?: Pick<ClientSupplier, "_id" | "name" | "code" | "phones">[];
 }
 
 interface SaveResult {
@@ -117,9 +117,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
           const e9 = last9(extractedPhone);
           if (!e9) continue;
           const found = (suppliers ?? []).find((sup) =>
-            (sup as Pick<ClientSupplier, "_id" | "name" | "code"> & { phones?: string[] }).phones?.some?.(
-              (ph) => last9(ph) === e9,
-            ),
+            (sup.phones ?? []).some((ph) => last9(ph) === e9),
           );
           if (found) {
             setSupplierMode("existing");
