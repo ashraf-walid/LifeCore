@@ -1,4 +1,4 @@
-// app/features/suppliers/message-parser.ts
+﻿// app/features/suppliers/message-parser.ts
 // «اللصق الذكي»: يحوّل رسالة مورد مُلصقة (واتساب / تيليجرام / نوت باد) إلى
 // { supplier, items } جاهزة للمراجعة ثم الحفظ.
 // دوال نقية بلا أي تبعيات وقت تشغيل، تُستورد من العميل مباشرة.
@@ -325,7 +325,7 @@ const CATEGORY_RULES: [RegExp, ProductCategory][] = [
   [/طابعة|طابعه|printer|برنتر|laserjet|inkjet|ماكينة\s?تصوير/i, "printer"],
   [/شاشة|شاشه|monitor|مونيتور|سكرين/i, "monitor"],
   [/راوتر|router|سويتش|switch|اكسس\s?بوينت|access\s?point|مودم|modem|شبكات|واي\s?فاي|wifi/i, "networking"],
-  [/كمبيوتر|مكتبي|تجميعة|desktop|workstation|وحدة\s?مركزية/i, "desktop"],
+  [/ديسك\s?توب|ديسكتوب|كمبيوتر|مكتبي|تجميعة|desktop|workstation|وحدة\s?مركزية/i, "desktop"],
   [/هارد|هاردسك|فلاشة|فلاش\s?ميموري|كارت\s?ميموري|\busb\b|memory\s?card|\bssd\b|\bhdd\b|external\s?drive/i, "storage"],
   [/ماوس|كيبورد|لوحة\s?مفاتيح|هيدفون|سماعة|سبيكر|كابل|شاحن|حقيبة|mouse|keyboard|headphone|charger|cable|speaker/i, "accessory"],
 ];
@@ -362,7 +362,7 @@ function extractName(block: string, flat: string): string {
 // ── كلمات نوع المنتج العربية (للحذف من بداية الاسم بعد كشف التصنيف) ──────────
 
 const TYPE_WORD_RE =
-  /^(لابتوب|لاب\s+توب|تابلت|شاشة|ديسك\s+توب|كمبيوتر\s+مكتبي|كمبيوتر|راوتر|طابعة|ماوس|كيبورد|سماعة|ميكروفون|كاميرا|بروجيكتور|اكسسوار)\s+/iu;
+  /^(لابتوب|لاب\s+توب|تابلت|شاشة|ديسكتوب|ديسك\s+توب|كمبيوتر\s+مكتبي|كمبيوتر|راوتر|طابعة|ماوس|كيبورد|سماعة|ميكروفون|كاميرا|بروجيكتور|اكسسوار)\s+/iu;
 
 // ── تقسيم الرسالة إلى كتل ───────────────────────────────────────────────────
 

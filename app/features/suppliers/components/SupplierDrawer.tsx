@@ -8,6 +8,7 @@ import { normalizeQuery, matchesProduct } from "../search";
 import { specsLine, priceAgeDays, ageLabel, STALE_DAYS } from "../product-display";
 import { toCsv, downloadText, safeFilename } from "../csv-export";
 import { telHref, whatsappHref } from "../phone";
+import { buildGroups, diffFields, variantLabel, type ProductRow, type GroupEntry } from "../product-groups";
 import ProductFormModal from "./ProductFormModal";
 import PasteProductsModal from "./PasteProductsModal";
 import ImportHelpModal from "./ImportHelpModal";
@@ -41,14 +42,24 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
   const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
 
+  // حذف كل منتجات المورد دفعة واحدة
+  const [confirmClearProducts, setConfirmClearProducts] = useState(false);
+  const [clearingProducts, setClearingProducts] = useState(false);
+
   // Expand product details
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
+  // Expand group accordion (multi-variant groups)
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 
   // Search/filter within products
   const [productSearch, setProductSearch] = useState("");
 
   // لصق من Excel
   const [isPasteOpen, setIsPasteOpen] = useState(false);
+
+  // قائمة الإجراءات الثانوية (⋯)
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsRef = useRef<HTMLDivElement>(null);
 
   // تحديث السعر السريع داخل الدرج
   const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
@@ -61,6 +72,22 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
   // المعرّف المفتوح حالياً: لتجاهل الردود المتأخرة لمورد لم يعد مفتوحاً
   const activeIdRef = useRef<string | null>(null);
   useEffect(() => { activeIdRef.current = supplierId; }, [supplierId]);
+
+  // إغلاق قائمة الإجراءات عند النقر خارجها أو ضغط Escape
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (actionsRef.current && !actionsRef.current.contains(t)) setActionsOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setActionsOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [actionsOpen]);
 
   // CSV import
   const [importing, setImporting] = useState(false);
@@ -99,8 +126,10 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
       setConfirmDelete(false);
       setDeleteError(null);
       setExpandedProductId(null);
+      setExpandedGroupKey(null);
       setProductSearch("");
       setPriceDraft({});
+      setConfirmClearProducts(false);
     } else {
       setSupplier(null);
     }
@@ -138,6 +167,25 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
       show(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setDeletingProductId(null); setConfirmDeleteProductId(null);
+    }
+  };
+
+  // حذف كل منتجات المورد الحالي دفعة واحدة (مع تأكيد مسبق من الواجهة)
+  const handleClearProducts = async () => {
+    if (!supplier) return;
+    setClearingProducts(true);
+    try {
+      const res = await fetch(`/api/suppliers/${supplier._id}/products`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "فشل حذف المنتجات.");
+      setSupplier((s) => s ? { ...s, products: [], productsCount: 0 } : s);
+      onMutated();
+      show(`تم حذف ${data.deleted ?? 0} منتج.`, "success");
+    } catch (err) {
+      show(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setClearingProducts(false);
+      setConfirmClearProducts(false);
     }
   };
 
@@ -224,6 +272,13 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
 
   const productQuery = normalizeQuery(productSearch);
   const filteredProducts = supplier?.products.filter((p) => matchesProduct(p, productQuery)) ?? [];
+
+  // تجميع المنتجات المُصفَّاة في مجموعات
+  const drawerRows: ProductRow[] = filteredProducts.map((p) => ({
+    p,
+    s: supplier as ClientSupplier,
+  }));
+  const drawerGroups: GroupEntry[] = buildGroups(drawerRows);
 
   return (
     <>
@@ -334,53 +389,43 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                 </div>
 
                 {/* Actions */}
-                <div className="flex flex-wrap gap-2">
+                <div className="flex items-stretch gap-2">
                   <button
-                    onClick={() => { setEditingProduct(null); setIsProductModalOpen(true); }}
-                    className="flex-1 py-2 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center justify-center gap-1.5"
+                    onClick={() => setIsPasteOpen(true)}
+                    title="لصق رسالة مورد وتحليلها إلى منتجات"
+                    className="flex-1 py-2.5 bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center justify-center gap-1.5"
                   >
-                    <span>+</span> إضافة منتج
+                    <span>📋</span> لصق رسالة
                   </button>
-                  <button
-                    onClick={() => importInputRef.current?.click()}
-                    disabled={importing}
-                    title="أعمدة الملف: اسم المنتج، السعر، التصنيف، CPU، RAM، التخزين، الشاشة، GPU، الحالة، متوفر، ملاحظات"
-                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors disabled:opacity-60"
-                  >
-                    {importing ? "..." : "⬆️ استيراد"}
-                  </button>
+                  <div className="relative shrink-0" ref={actionsRef}>
+                    <button
+                      type="button"
+                      onClick={() => setActionsOpen((v) => !v)}
+                      aria-haspopup="menu"
+                      aria-expanded={actionsOpen}
+                      disabled={importing}
+                      title="المزيد"
+                      aria-label="المزيد"
+                      className={`h-full min-h-[40px] w-11 flex items-center justify-center rounded-xl border text-xl leading-none transition-colors disabled:opacity-60 ${actionsOpen ? "border-primary text-primary" : "border-border text-text-muted hover:text-primary hover:border-primary"}`}
+                    >
+                      {importing ? "⏳" : "⋯"}
+                    </button>
+                    <div
+                      role="menu"
+                      className={`absolute left-0 top-full mt-1.5 min-w-[190px] bg-surface border border-border rounded-xl shadow-lg overflow-hidden z-40 origin-top-left transition duration-150 ease-out ${actionsOpen ? "opacity-100 scale-100 pointer-events-auto" : "opacity-0 scale-95 pointer-events-none"}`}
+                    >
+                      <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); setEditingProduct(null); setIsProductModalOpen(true); }} className="w-full text-right px-3 py-3 text-xs font-bold text-primary hover:bg-bg active:bg-bg transition-colors">➕ إضافة منتج</button>
+                      <div className="h-px bg-border" />
+                      <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); importInputRef.current?.click(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">⬆️ استيراد (CSV)</button>
+                      <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); handleDownloadTemplate(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📄 قالب</button>
+                      <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); setIsImportHelpOpen(true); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📖 مساعدة الاستيراد</button>
+                      <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); handleExportSupplierCSV(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📥 تصدير CSV</button>
+                    </div>
+                  </div>
                   <input
                     ref={importInputRef} type="file" accept=".csv,text/csv" className="hidden"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImportFile(f); e.target.value = ""; }}
                   />
-                  <button
-                    onClick={handleDownloadTemplate}
-                    title="تنزيل ملف قالب فارغ بعناوين الأعمدة الصحيحة"
-                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
-                  >
-                    📄 قالب
-                  </button>
-                  <button
-                    onClick={() => setIsImportHelpOpen(true)}
-                    title="دليل أعمدة ملف الاستيراد والقيم المقبولة"
-                    aria-label="مساعدة الاستيراد"
-                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
-                  >
-                    📖
-                  </button>
-                  <button
-                    onClick={() => setIsPasteOpen(true)}
-                    title="لصق صفوف منسوخة من Excel"
-                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
-                  >
-                    📋 لصق
-                  </button>
-                  <button
-                    onClick={handleExportSupplierCSV}
-                    className="shrink-0 py-2 px-3 bg-bg border border-border text-text-muted text-xs font-bold rounded-xl active:scale-95 transition-transform flex items-center gap-1.5 hover:border-primary hover:text-primary transition-colors"
-                  >
-                    📥 CSV
-                  </button>
                 </div>
               </div>
 
@@ -400,9 +445,33 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                   </div>
                 )}
 
-                <h3 className="text-xs font-bold text-text-muted uppercase tracking-wider pt-1">
-                  المنتجات {filteredProducts.length > 0 ? `(${filteredProducts.length})` : ""}
-                </h3>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <h3 className="text-xs font-bold text-text-muted uppercase tracking-wider">
+                    المنتجات {filteredProducts.length > 0 ? `(${filteredProducts.length})` : ""}
+                  </h3>
+                  {supplier.products.length > 0 && !confirmClearProducts && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearProducts(true)}
+                      disabled={clearingProducts}
+                      title="حذف كل منتجات هذا المورد"
+                      className="shrink-0 inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg text-[11px] font-bold text-rose-500 bg-rose-500/10 active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      🗑️ حذف الكل
+                    </button>
+                  )}
+                  {confirmClearProducts && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-rose-500 font-bold hidden min-[400px]:inline">حذف كل المنتجات؟</span>
+                      <button type="button" onClick={() => setConfirmClearProducts(false)} disabled={clearingProducts}
+                        className="shrink-0 min-h-[32px] px-2 rounded-lg text-[11px] font-bold bg-bg border border-border text-text-muted">إلغاء</button>
+                      <button type="button" onClick={handleClearProducts} disabled={clearingProducts}
+                        className="shrink-0 min-h-[32px] px-2 rounded-lg text-[11px] font-bold bg-rose-500 text-white active:scale-95 transition-transform disabled:opacity-60">
+                        {clearingProducts ? "..." : `تأكيد حذف ${supplier.products.length}`}
+                      </button>
+                    </div>
+                  )}
+                </div>
 
                 {filteredProducts.length === 0 && (
                   <div className="text-center py-8">
@@ -413,145 +482,268 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                   </div>
                 )}
 
-                {filteredProducts.map((product) => {
-                  const isExpanded = expandedProductId === product._id;
-                  const isDeleting = deletingProductId === product._id;
-                  const isConfirmingDelete = confirmDeleteProductId === product._id;
+                {drawerGroups.map((group) => {
+                  const isGroupExpanded = expandedGroupKey === group.key;
+
+                  if (group.variants.length === 1) {
+                    const product = group.variants[0].p;
+                    const isExpanded = expandedProductId === product._id;
+                    const isDeleting = deletingProductId === product._id;
+                    const isConfirmingDelete = confirmDeleteProductId === product._id;
+
+                    return (
+                      <div key={group.key} className="bg-bg border border-border rounded-2xl overflow-hidden">
+                        <button
+                          className="w-full text-right p-3 flex items-center gap-3 hover:bg-primary/5 transition-colors"
+                          onClick={() => setExpandedProductId(isExpanded ? null : product._id)}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-text truncate">{product.name}</span>
+                              {product.category && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">
+                                  {CATEGORY_ICONS[product.category]} {CATEGORY_LABELS[product.category]}
+                                </span>
+                              )}
+                              {product.condition && (
+                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${CONDITION_COLORS[product.condition]}`}>
+                                  {CONDITION_LABELS[product.condition]}
+                                </span>
+                              )}
+                              {!product.isAvailable && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">
+                                  غير متوفر
+                                </span>
+                              )}
+                            </div>
+                            {specsLine(product) && <p className="mt-0.5 text-[11px] text-text-muted line-clamp-2">{specsLine(product)}</p>}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-sm font-bold text-primary">{product.price === 0 ? "—" : `${product.price.toLocaleString("ar-EG")} ج.م`}</span>
+                            {(() => {
+                              const d = priceAgeDays(product); if (d === null) return null; const stale = d >= STALE_DAYS;
+                              return <span className={`mt-0.5 block text-[10px] font-bold ${stale ? "text-amber-600" : "text-text-muted"}`}>{stale ? "⚠️ " : ""}{ageLabel(d)}</span>;
+                            })()}
+                            <span className="block text-[10px] text-text-muted mt-0.5">{isExpanded ? "▲" : "▼"}</span>
+                          </div>
+                        </button>
+
+                        {isExpanded && (
+                          <div className="border-t border-border p-3 space-y-2 bg-surface">
+                            {(product.screenSize || product.gpu || product.specs) && (
+                              <div className="grid grid-cols-2 gap-1.5 text-xs">
+                                {product.screenSize && (
+                                  <div className="bg-bg rounded-lg p-2">
+                                    <span className="text-text-muted block">الشاشة</span>
+                                    <span className="font-bold text-text">{product.screenSize}</span>
+                                  </div>
+                                )}
+                                {product.gpu && (
+                                  <div className="bg-bg rounded-lg p-2">
+                                    <span className="text-text-muted block">GPU</span>
+                                    <span className="font-bold text-text">{product.gpu}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {product.specs && (
+                              <p className="text-xs text-text-muted bg-bg rounded-lg p-2">{product.specs}</p>
+                            )}
+                            {product.notes && (
+                              <p className="text-xs text-amber-600 bg-amber-500/10 rounded-lg p-2">💬 {product.notes}</p>
+                            )}
+                            {(product.priceHistory?.length ?? 0) > 1 && (
+                              <div>
+                                <p className="text-[10px] font-bold text-text-muted mb-1">سجل الأسعار:</p>
+                                <div className="space-y-1">
+                                  {[...(product.priceHistory ?? [])].reverse().slice(0, 5).map((entry, i) => (
+                                    <div key={i} className="flex items-center justify-between text-xs text-text-muted">
+                                      <span>{new Date(entry.date).toLocaleDateString("ar-EG")}</span>
+                                      <span className="font-bold text-text">{entry.price.toLocaleString("ar-EG")} ج.م</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            <div className="flex items-center gap-2 pt-1">
+                              <label className="text-[11px] font-bold text-text-muted shrink-0">تحديث السعر:</label>
+                              <input
+                                type="text" inputMode="decimal"
+                                value={priceDraft[product._id] ?? String(product.price)}
+                                onChange={(e) => setPriceDraft((d) => ({ ...d, [product._id]: e.target.value }))}
+                                onKeyDown={(e) => { if (e.key === "Enter") handleQuickPrice(product); }}
+                                className="flex-1 min-w-0 h-11 bg-surface border border-border rounded-lg px-3 text-sm text-text focus:outline-none focus:border-primary"
+                              />
+                              <button
+                                onClick={() => handleQuickPrice(product)}
+                                disabled={priceSavingId === product._id || priceDraft[product._id] === undefined}
+                                className="shrink-0 h-11 px-4 bg-primary text-white text-sm font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-40"
+                              >
+                                {priceSavingId === product._id ? "..." : "تحديث"}
+                              </button>
+                            </div>
+                            <div className="flex gap-2 pt-1">
+                              <button
+                                onClick={() => { setEditingProduct(product); setIsProductModalOpen(true); }}
+                                className="flex-1 py-1.5 bg-primary/10 text-primary text-xs font-bold rounded-lg active:scale-95 transition-transform"
+                              >
+                                ✏️ تعديل
+                              </button>
+                              {isConfirmingDelete ? (
+                                <div className="flex gap-1 flex-1">
+                                  <button onClick={() => setConfirmDeleteProductId(null)} className="flex-1 py-1.5 bg-bg border border-border text-text-muted text-xs font-bold rounded-lg" disabled={isDeleting}>إلغاء</button>
+                                  <button onClick={() => handleDeleteProduct(product._id)} disabled={isDeleting} className="flex-1 py-1.5 bg-rose-500 text-white text-xs font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-60">{isDeleting ? "..." : "تأكيد الحذف"}</button>
+                                </div>
+                              ) : (
+                                <button onClick={() => setConfirmDeleteProductId(product._id)} className="flex-1 py-1.5 bg-rose-500/10 text-rose-500 text-xs font-bold rounded-lg active:scale-95 transition-transform">🗑️ حذف</button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  // ── مجموعة متعددة الخيارات ────────────────────────────────────
+                  const fields = diffFields(group.variants);
+                  const hasMultiplePrices =
+                    new Set(group.variants.map((v) => v.p.price).filter((pr) => pr > 0)).size > 1;
+                  const lowestPrice = group.lowest.p.price;
 
                   return (
-                    <div key={product._id} className="bg-bg border border-border rounded-2xl overflow-hidden">
-                      {/* Product row */}
+                    <div key={group.key} className="bg-bg border border-border rounded-2xl overflow-hidden">
                       <button
                         className="w-full text-right p-3 flex items-center gap-3 hover:bg-primary/5 transition-colors"
-                        onClick={() => setExpandedProductId(isExpanded ? null : product._id)}
+                        onClick={() => setExpandedGroupKey(isGroupExpanded ? null : group.key)}
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-text truncate">{product.name}</span>
-                            {product.category && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">
-                                {CATEGORY_ICONS[product.category]} {CATEGORY_LABELS[product.category]}
-                              </span>
-                            )}
-                            {product.condition && (
-                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${CONDITION_COLORS[product.condition]}`}>
-                                {CONDITION_LABELS[product.condition]}
-                              </span>
-                            )}
-                            {!product.isAvailable && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">
-                                غير متوفر
-                              </span>
-                            )}
+                            <span className="text-sm font-bold text-text truncate">{group.name}</span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-primary bg-primary/10">
+                              {group.variants.length} خيارات
+                            </span>
                           </div>
-                          {specsLine(product) && <p className="mt-0.5 text-[11px] text-text-muted line-clamp-2">{specsLine(product)}</p>}
                         </div>
                         <div className="text-right shrink-0">
-                          <span className="text-sm font-bold text-primary">{product.price.toLocaleString("ar-EG")} ج.م</span>
-                          {(() => {
-                            const d = priceAgeDays(product); if (d === null) return null; const stale = d >= STALE_DAYS;
-                            return <span className={`mt-0.5 block text-[10px] font-bold ${stale ? "text-amber-600" : "text-text-muted"}`}>{stale ? "⚠️ " : ""}{ageLabel(d)}</span>;
-                          })()}
-                          <span className="block text-[10px] text-text-muted mt-0.5">{isExpanded ? "▲" : "▼"}</span>
+                          <span className="text-sm font-bold text-primary">
+                            {lowestPrice === 0 ? "—" : (
+                              <>{hasMultiplePrices && "من "}{lowestPrice.toLocaleString("ar-EG")} ج.م</>
+                            )}
+                          </span>
+                          <span className="block text-[10px] text-text-muted mt-0.5">{isGroupExpanded ? "▲" : "▼"}</span>
                         </div>
                       </button>
 
-                      {/* Expanded details */}
-                      {isExpanded && (
-                        <div className="border-t border-border p-3 space-y-2 bg-surface">
-                          {/* Specs grid */}
-                          {(product.screenSize || product.gpu || product.specs) && (
-                            <div className="grid grid-cols-2 gap-1.5 text-xs">
-                              {product.screenSize && (
-                                <div className="bg-bg rounded-lg p-2">
-                                  <span className="text-text-muted block">الشاشة</span>
-                                  <span className="font-bold text-text">{product.screenSize}</span>
-                                </div>
-                              )}
-                              {product.gpu && (
-                                <div className="bg-bg rounded-lg p-2">
-                                  <span className="text-text-muted block">GPU</span>
-                                  <span className="font-bold text-text">{product.gpu}</span>
-                                </div>
-                              )}
-                            </div>
-                          )}
+                      {isGroupExpanded && (
+                        <div className="border-t border-border divide-y divide-border">
+                          {group.variants.map((row, variantIdx) => {
+                            const product = row.p;
+                            const label = variantLabel(row, variantIdx, fields);
+                            const isExpanded = expandedProductId === product._id;
+                            const isDeleting = deletingProductId === product._id;
+                            const isConfirmingDelete = confirmDeleteProductId === product._id;
 
-                          {product.specs && (
-                            <p className="text-xs text-text-muted bg-bg rounded-lg p-2">{product.specs}</p>
-                          )}
-                          {product.notes && (
-                            <p className="text-xs text-amber-600 bg-amber-500/10 rounded-lg p-2">💬 {product.notes}</p>
-                          )}
-
-                          {/* Price history */}
-                          {(product.priceHistory?.length ?? 0) > 1 && (
-                            <div>
-                              <p className="text-[10px] font-bold text-text-muted mb-1">سجل الأسعار:</p>
-                              <div className="space-y-1">
-                                {[...(product.priceHistory ?? [])].reverse().slice(0, 5).map((entry, i) => (
-                                  <div key={i} className="flex items-center justify-between text-xs text-text-muted">
-                                    <span>{new Date(entry.date).toLocaleDateString("ar-EG")}</span>
-                                    <span className="font-bold text-text">{entry.price.toLocaleString("ar-EG")} ج.م</span>
+                            return (
+                              <div key={product._id} className="pl-4">
+                                <button
+                                  className="w-full text-right p-3 flex items-center gap-3 hover:bg-primary/5 transition-colors"
+                                  onClick={() => setExpandedProductId(isExpanded ? null : product._id)}
+                                >
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-sm font-bold text-text truncate">{label}</span>
+                                      {product.condition && (
+                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${CONDITION_COLORS[product.condition]}`}>
+                                          {CONDITION_LABELS[product.condition]}
+                                        </span>
+                                      )}
+                                      {!product.isAvailable && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">غير متوفر</span>
+                                      )}
+                                    </div>
+                                    {specsLine(product) && <p className="mt-0.5 text-[11px] text-text-muted line-clamp-2">{specsLine(product)}</p>}
                                   </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* تحديث السعر السريع */}
-                          <div className="flex items-center gap-2 pt-1">
-                            <label className="text-[11px] font-bold text-text-muted shrink-0">تحديث السعر:</label>
-                            <input
-                              type="text" inputMode="decimal"
-                              value={priceDraft[product._id] ?? String(product.price)}
-                              onChange={(e) => setPriceDraft((d) => ({ ...d, [product._id]: e.target.value }))}
-                              onKeyDown={(e) => { if (e.key === "Enter") handleQuickPrice(product); }}
-                              className="flex-1 min-w-0 h-11 bg-surface border border-border rounded-lg px-3 text-sm text-text focus:outline-none focus:border-primary"
-                            />
-                            <button
-                              onClick={() => handleQuickPrice(product)}
-                              disabled={priceSavingId === product._id || priceDraft[product._id] === undefined}
-                              className="shrink-0 h-11 px-4 bg-primary text-white text-sm font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-40"
-                            >
-                              {priceSavingId === product._id ? "..." : "تحديث"}
-                            </button>
-                          </div>
-
-                          {/* Actions */}
-                          <div className="flex gap-2 pt-1">
-                            <button
-                              onClick={() => { setEditingProduct(product); setIsProductModalOpen(true); }}
-                              className="flex-1 py-1.5 bg-primary/10 text-primary text-xs font-bold rounded-lg active:scale-95 transition-transform"
-                            >
-                              ✏️ تعديل
-                            </button>
-                            {isConfirmingDelete ? (
-                              <div className="flex gap-1 flex-1">
-                                <button
-                                  onClick={() => setConfirmDeleteProductId(null)}
-                                  className="flex-1 py-1.5 bg-bg border border-border text-text-muted text-xs font-bold rounded-lg"
-                                  disabled={isDeleting}
-                                >
-                                  إلغاء
+                                  <div className="text-right shrink-0">
+                                    <span className="text-sm font-bold text-primary">{product.price === 0 ? "—" : `${product.price.toLocaleString("ar-EG")} ج.م`}</span>
+                                    <span className="block text-[10px] text-text-muted mt-0.5">{isExpanded ? "▲" : "▼"}</span>
+                                  </div>
                                 </button>
-                                <button
-                                  onClick={() => handleDeleteProduct(product._id)}
-                                  disabled={isDeleting}
-                                  className="flex-1 py-1.5 bg-rose-500 text-white text-xs font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-60"
-                                >
-                                  {isDeleting ? "..." : "تأكيد الحذف"}
-                                </button>
+
+                                {isExpanded && (
+                                  <div className="border-t border-border p-3 space-y-2 bg-surface">
+                                    {(product.screenSize || product.gpu || product.specs) && (
+                                      <div className="grid grid-cols-2 gap-1.5 text-xs">
+                                        {product.screenSize && (
+                                          <div className="bg-bg rounded-lg p-2">
+                                            <span className="text-text-muted block">الشاشة</span>
+                                            <span className="font-bold text-text">{product.screenSize}</span>
+                                          </div>
+                                        )}
+                                        {product.gpu && (
+                                          <div className="bg-bg rounded-lg p-2">
+                                            <span className="text-text-muted block">GPU</span>
+                                            <span className="font-bold text-text">{product.gpu}</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                    {product.specs && (
+                                      <p className="text-xs text-text-muted bg-bg rounded-lg p-2">{product.specs}</p>
+                                    )}
+                                    {product.notes && (
+                                      <p className="text-xs text-amber-600 bg-amber-500/10 rounded-lg p-2">💬 {product.notes}</p>
+                                    )}
+                                    {(product.priceHistory?.length ?? 0) > 1 && (
+                                      <div>
+                                        <p className="text-[10px] font-bold text-text-muted mb-1">سجل الأسعار:</p>
+                                        <div className="space-y-1">
+                                          {[...(product.priceHistory ?? [])].reverse().slice(0, 5).map((entry, i) => (
+                                            <div key={i} className="flex items-center justify-between text-xs text-text-muted">
+                                              <span>{new Date(entry.date).toLocaleDateString("ar-EG")}</span>
+                                              <span className="font-bold text-text">{entry.price.toLocaleString("ar-EG")} ج.م</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                    <div className="flex items-center gap-2 pt-1">
+                                      <label className="text-[11px] font-bold text-text-muted shrink-0">تحديث السعر:</label>
+                                      <input
+                                        type="text" inputMode="decimal"
+                                        value={priceDraft[product._id] ?? String(product.price)}
+                                        onChange={(e) => setPriceDraft((d) => ({ ...d, [product._id]: e.target.value }))}
+                                        onKeyDown={(e) => { if (e.key === "Enter") handleQuickPrice(product); }}
+                                        className="flex-1 min-w-0 h-11 bg-surface border border-border rounded-lg px-3 text-sm text-text focus:outline-none focus:border-primary"
+                                      />
+                                      <button
+                                        onClick={() => handleQuickPrice(product)}
+                                        disabled={priceSavingId === product._id || priceDraft[product._id] === undefined}
+                                        className="shrink-0 h-11 px-4 bg-primary text-white text-sm font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-40"
+                                      >
+                                        {priceSavingId === product._id ? "..." : "تحديث"}
+                                      </button>
+                                    </div>
+                                    <div className="flex gap-2 pt-1">
+                                      <button
+                                        onClick={() => { setEditingProduct(product); setIsProductModalOpen(true); }}
+                                        className="flex-1 py-1.5 bg-primary/10 text-primary text-xs font-bold rounded-lg active:scale-95 transition-transform"
+                                      >
+                                        ✏️ تعديل
+                                      </button>
+                                      {isConfirmingDelete ? (
+                                        <div className="flex gap-1 flex-1">
+                                          <button onClick={() => setConfirmDeleteProductId(null)} className="flex-1 py-1.5 bg-bg border border-border text-text-muted text-xs font-bold rounded-lg" disabled={isDeleting}>إلغاء</button>
+                                          <button onClick={() => handleDeleteProduct(product._id)} disabled={isDeleting} className="flex-1 py-1.5 bg-rose-500 text-white text-xs font-bold rounded-lg active:scale-95 transition-transform disabled:opacity-60">{isDeleting ? "..." : "تأكيد الحذف"}</button>
+                                        </div>
+                                      ) : (
+                                        <button onClick={() => setConfirmDeleteProductId(product._id)} className="flex-1 py-1.5 bg-rose-500/10 text-rose-500 text-xs font-bold rounded-lg active:scale-95 transition-transform">🗑️ حذف</button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            ) : (
-                              <button
-                                onClick={() => setConfirmDeleteProductId(product._id)}
-                                className="flex-1 py-1.5 bg-rose-500/10 text-rose-500 text-xs font-bold rounded-lg active:scale-95 transition-transform"
-                              >
-                                🗑️ حذف
-                              </button>
-                            )}
-                          </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

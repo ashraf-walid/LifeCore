@@ -1,15 +1,16 @@
 // app/suppliers/page.tsx
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import AppShell from "@/components/layout/AppShell";
 import LoginModal from "@/features/finance/components/LoginModal";
 import { useSuppliersData } from "@/features/suppliers/hooks/useSuppliersData";
 import SupplierFormModal from "@/features/suppliers/components/SupplierFormModal";
 import SupplierDrawer from "@/features/suppliers/components/SupplierDrawer";
 import ProductFormModal from "@/features/suppliers/components/ProductFormModal";
+import ProductDetailModal from "@/features/suppliers/components/ProductDetailModal";
 import PasteProductsModal from "@/features/suppliers/components/PasteProductsModal";
-import { CATEGORY_ICONS, CATEGORY_LABELS, CONDITION_LABELS, type ClientSupplier, type ClientSupplierProduct } from "@/features/suppliers/client-types";
+import { CATEGORY_ICONS, CATEGORY_LABELS, CONDITION_LABELS, type ClientSupplier, type ClientSupplierProduct, type ProductCategory, type ProductCondition } from "@/features/suppliers/client-types";
 import { normalizeQuery, matchesProduct, matchesSupplierFields } from "@/features/suppliers/search";
 import { parseSuppliersCsv, parsePrice as parseCsvPrice } from "@/features/suppliers/csv-import";
 import { specsLine, priceAgeDays, priceUpdatedAt, ageLabel, STALE_DAYS } from "@/features/suppliers/product-display";
@@ -17,7 +18,8 @@ import { toCsv, downloadText, downloadUrl, safeFilename } from "@/features/suppl
 import { cpuFamilies, matchesCpu } from "@/features/suppliers/cpu";
 import { telHref, whatsappHref } from "@/features/suppliers/phone";
 import { useToast, ToastViewport } from "@/features/suppliers/components/Toast";
-import { useEffect, useRef } from "react";
+import { buildGroups, diffFields } from "@/features/suppliers/product-groups";
+import type { GroupEntry } from "@/features/suppliers/product-groups";
 
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
 type PriceOp = "lt" | "gt";
@@ -39,10 +41,13 @@ export default function SuppliersPage() {
   const [debouncedPrice, setDebouncedPrice] = useState("");
   const [cpuFilter, setCpuFilter] = useState(""); // اسم العائلة مثل "i7"
   const [minGen, setMinGen] = useState(0);
+  const [catFilter, setCatFilter] = useState<ProductCategory[]>([]); // فلتر نوع المنتج
+  const [condFilter, setCondFilter] = useState<ProductCondition[]>([]); // فلتر حالة المنتج
   const [visible, setVisible] = useState(PAGE);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<ClientSupplier | null>(null);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
+  const [detailProduct, setDetailProduct] = useState<{ p: ClientSupplierProduct; s: ClientSupplier; variants?: ClientSupplierProduct[] } | null>(null);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
@@ -58,7 +63,7 @@ export default function SuppliersPage() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/suppliers");
+        const res = await fetch("/api/suppliers/session");
         setAuthStatus(res.status === 401 || res.status === 403 ? "unauthenticated" : "authenticated");
       } catch {
         setAuthStatus("unauthenticated");
@@ -94,7 +99,7 @@ export default function SuppliersPage() {
   }, [search, priceValue]);
 
   // إعادة ضبط عدد البطاقات المعروضة عند تغيّر أي عامل تصفية/بحث
-  useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, view, sortDir]);
+  useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, catFilter, condFilter, view, sortDir]);
 
   const { suppliers, loading, refreshing, invalidate } = useSuppliersData(authStatus === "authenticated");
 
@@ -105,6 +110,22 @@ export default function SuppliersPage() {
       for (const f of cpuFamilies(p.cpu)) counts.set(f, (counts.get(f) ?? 0) + 1);
     return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
   }, [suppliers]);
+
+  // أنواع المنتجات وحالاتها الموجودة فعلاً، مرتّبة بالأكثر عدداً — لبناء شرائح الفلترة
+  const [categoryOptions, conditionOptions] = useMemo(() => {
+    const cats = new Map<ProductCategory, number>();
+    const conds = new Map<ProductCondition, number>();
+    for (const s of suppliers) for (const p of s.products ?? []) {
+      if (p.category) cats.set(p.category, (cats.get(p.category) ?? 0) + 1);
+      if (p.condition) conds.set(p.condition, (conds.get(p.condition) ?? 0) + 1);
+    }
+    const byCount = <K,>(m: Map<K, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]);
+    return [byCount(cats), byCount(conds)] as const;
+  }, [suppliers]);
+
+  /** يفعّل/يلغي قيمة داخل فلتر متعدد القيم. */
+  const toggleIn = <T,>(list: T[], v: T, set: (next: T[]) => void) =>
+    set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   // قيم cpu/ram/storage السابقة لاقتراحها في نموذج المنتج (datalist)
   const specSuggestions = useMemo(() => {
@@ -120,7 +141,9 @@ export default function SuppliersPage() {
     const q = normalizeQuery(debouncedSearch);
     const pv = parsePrice(debouncedPrice);
     const cpuOn = cpuFilter !== "" || minGen > 0;
-    const productFilterOn = pv !== null || cpuOn;
+    const catOn = catFilter.length > 0;
+    const condOn = condFilter.length > 0;
+    const productFilterOn = pv !== null || cpuOn || catOn || condOn;
 
     if (!q && !productFilterOn) return [new Map<string, ClientSupplierProduct[]>(), suppliers] as const;
 
@@ -131,18 +154,32 @@ export default function SuppliersPage() {
         (p) =>
           (!q || matchesProduct(p, q)) &&
           (pv === null || (priceOp === "lt" ? p.price <= pv : p.price >= pv)) &&
-          matchesCpu(p.cpu, cpuFilter, minGen)
+          matchesCpu(p.cpu, cpuFilter, minGen) &&
+          (!catOn || (p.category !== undefined && catFilter.includes(p.category))) &&
+          (!condOn || (p.condition !== undefined && condFilter.includes(p.condition)))
       );
       if (matched.length > 0) map.set(s._id, matched);
       // عند تفعيل فلتر منتجات لا نُظهر موردًا بلا منتجات مطابقة
       if (matched.length > 0 || (!productFilterOn && matchesSupplierFields(s, q))) list.push(s);
     }
     return [map, list] as const;
-  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen]);
+  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, catFilter, condFilter]);
 
   const activePrice = parsePrice(debouncedPrice);
   const cpuActive = cpuFilter !== "" || minGen > 0;
-  const activeFilterCount = (activePrice !== null ? 1 : 0) + (cpuFilter !== "" ? 1 : 0) + (minGen > 0 ? 1 : 0);
+  const activeFilterCount =
+    (activePrice !== null ? 1 : 0) + (cpuFilter !== "" ? 1 : 0) + (minGen > 0 ? 1 : 0) + catFilter.length + condFilter.length;
+
+  /** يمسح كل الفلاتر دفعة واحدة (يبقي البحث كما هو). */
+  const clearFilters = () => {
+    setPriceValue("");
+    setPriceOp("lt");
+    setCpuFilter("");
+    setMinGen(0);
+    setCatFilter([]);
+    setCondFilter([]);
+  };
+
   const matchedCount = useMemo(
     () => filtered.reduce((acc, s) => acc + (matchedMap.get(s._id)?.length ?? 0), 0),
     [filtered, matchedMap]
@@ -157,15 +194,40 @@ export default function SuppliersPage() {
       const supplierHit = q !== "" && normalizeQuery(s.name).includes(q);
       for (const p of s.products ?? []) {
         if (q && !supplierHit && !matchesProduct(p, q)) continue;
-        if (pv !== null && (priceOp === "lt" ? p.price > pv : p.price < pv)) continue;
+        // السعر 0 يعني "غير محدد": لا يدخل في فلتر السعر
+        if (pv !== null && p.price !== 0 && (priceOp === "lt" ? p.price > pv : p.price < pv)) continue;
         if (!matchesCpu(p.cpu, cpuFilter, minGen)) continue;
+        if (catFilter.length > 0 && !(p.category !== undefined && catFilter.includes(p.category))) continue;
+        if (condFilter.length > 0 && !(p.condition !== undefined && condFilter.includes(p.condition))) continue;
         rows.push({ p, s });
       }
     }
     const dir = sortDir === "asc" ? 1 : -1;
-    rows.sort((a, b) => (Number(!a.p.isAvailable) - Number(!b.p.isAvailable)) || (a.p.price - b.p.price) * dir);
+    rows.sort((a, b) => {
+      const avail = Number(!a.p.isAvailable) - Number(!b.p.isAvailable);
+      if (avail) return avail;
+      // السعر 0 (غير محدد) يوضع آخراً دائماً
+      const az = a.p.price === 0, bz = b.p.price === 0;
+      if (az !== bz) return az ? 1 : -1;
+      return (a.p.price - b.p.price) * dir;
+    });
     return rows;
-  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, sortDir]);
+  }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, catFilter, condFilter, sortDir]);
+
+  // مجموعات المنتجات: تجميع productRows حسب الاسم الأساسي ثم ترتيب بالسعر
+  const productGroups = useMemo((): GroupEntry[] => {
+    const groups = buildGroups(productRows);
+    const dir = sortDir === "asc" ? 1 : -1;
+    return groups.slice().sort((a, b) => {
+      const aUnavail = !a.lowest.p.isAvailable;
+      const bUnavail = !b.lowest.p.isAvailable;
+      if (aUnavail !== bUnavail) return aUnavail ? 1 : -1;
+      const az = a.lowest.p.price === 0;
+      const bz = b.lowest.p.price === 0;
+      if (az !== bz) return az ? 1 : -1;
+      return (a.lowest.p.price - b.lowest.p.price) * dir;
+    });
+  }, [productRows, sortDir]);
 
   // ما يُصدَّر عند الضغط على "تصدير النتائج الحالية": ما تراه الآن في أي من العرضين
   const resultPairs = useMemo(
@@ -276,31 +338,31 @@ export default function SuppliersPage() {
             {!loading && (
               <p className="text-xs text-text-muted mt-0.5">
                 {suppliers.length} مورد · {suppliers.reduce((acc, s) => acc + s.productsCount, 0)} منتج
-                {(activePrice !== null || cpuActive) && <span className="text-primary font-bold"> · النتائج: {matchedCount} منتج</span>}
+                {activeFilterCount > 0 && <span className="text-primary font-bold"> · النتائج: {matchedCount} منتج</span>}
                 {refreshing && <span className="mr-2 text-primary animate-pulse">يتحدث...</span>}
               </p>
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {/* إضافة منتج */}
+            {/* لصق رسالة مورد (الأساسي) */}
             <button
               type="button"
-              onClick={() => setIsProductModalOpen(true)}
-              title="إضافة منتج وربطه بمورد"
-              className="flex items-center gap-1.5 px-3 py-2.5 min-h-[44px] bg-bg border border-border text-text text-xs font-bold rounded-xl active:scale-95 transition-colors hover:text-primary hover:border-primary"
-            >
-              <span className="text-base leading-none">📦</span>
-              <span className="hidden min-[380px]:inline">منتج</span>
-            </button>
-            {/* إضافة مورد */}
-            <button
-              onClick={() => { setEditingSupplier(null); setIsFormOpen(true); }}
+              onClick={() => setIsPasteOpen(true)}
+              title="لصق رسالة مورد وتحليلها إلى منتجات"
               className="flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] bg-primary text-white text-xs font-bold rounded-xl active:scale-95 transition-transform"
             >
-              <span className="text-base leading-none">+</span>
-              <span>مورد</span>
+              <span className="text-base leading-none">📋</span>
+              <span>لصق</span>
             </button>
-            {/* قائمة إضافية: استيراد / قالب / لصق / تصدير */}
+            {/* إضافة مورد (ثانوي) */}
+            <button
+              onClick={() => { setEditingSupplier(null); setIsFormOpen(true); }}
+              className="flex items-center gap-1.5 px-3 py-2.5 min-h-[44px] bg-bg border border-border text-text text-xs font-bold rounded-xl active:scale-95 transition-colors hover:text-primary hover:border-primary"
+            >
+              <span className="text-base leading-none">+</span>
+              <span className="hidden min-[380px]:inline">مورد</span>
+            </button>
+            {/* قائمة إضافية: منتج / استيراد / قالب / تصدير */}
             <div className="relative" ref={overflowRef}>
               <button
                 type="button"
@@ -308,7 +370,7 @@ export default function SuppliersPage() {
                 aria-haspopup="menu"
                 aria-expanded={overflowOpen}
                 disabled={importingSuppliers}
-                title="استيراد / قالب / لصق / تصدير"
+                title="منتج / استيراد / قالب / تصدير"
                 className={`flex items-center justify-center w-11 h-11 rounded-xl bg-bg border text-xl leading-none transition-colors disabled:opacity-60 ${overflowOpen
                   ? "border-primary text-primary"
                   : "border-border text-text-muted hover:text-primary hover:border-primary"
@@ -321,11 +383,12 @@ export default function SuppliersPage() {
                 className={`absolute left-0 top-full mt-1.5 min-w-[210px] bg-surface border border-border rounded-xl shadow-lg overflow-hidden z-40 origin-top-left transition duration-150 ease-out ${overflowOpen ? "opacity-100 scale-100 pointer-events-auto" : "opacity-0 scale-95 pointer-events-none"
                   }`}
               >
+                <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); setIsProductModalOpen(true); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📦 إضافة منتج</button>
+                <div className="h-px bg-border" />
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); supplierImportRef.current?.click(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">⬆️ استيراد موردين (CSV)</button>
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); handleDownloadSupplierTemplate(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📄 قالب موردين</button>
                 <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); handleExportSuppliersCsv(); }} className="w-full text-right px-3 py-3 text-xs font-medium text-text hover:bg-bg active:bg-bg transition-colors">📥 تصدير موردين (CSV)</button>
                 <div className="h-px bg-border" />
-                <button type="button" role="menuitem" onClick={() => { setOverflowOpen(false); setIsPasteOpen(true); }} className="w-full text-right px-3 py-3 text-xs font-bold text-primary hover:bg-bg active:bg-bg transition-colors">📋 لصق منتجات من Excel</button>
                 <button type="button" role="menuitem" disabled={resultPairs.length === 0}
                   onClick={() => { setOverflowOpen(false); handleExportResults(); }}
                   className="w-full text-right px-3 py-3 text-xs font-bold text-primary hover:bg-bg active:bg-bg transition-colors disabled:opacity-40">
@@ -373,7 +436,7 @@ export default function SuppliersPage() {
           </div>
           <div className="mt-2 flex items-center gap-2">
             <div className="flex flex-1 rounded-xl bg-bg border border-border p-0.5" role="tablist">
-              {([["suppliers", "🏪 الموردون", filtered.length], ["products", "📦 المنتجات", productRows.length]] as const).map(([key, label, n]) => (
+              {([["suppliers", "🏪 الموردون", filtered.length], ["products", "📦 المنتجات", productGroups.length]] as const).map(([key, label, n]) => (
                 <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
                   className={`flex-1 min-h-[40px] rounded-lg text-xs font-bold transition-colors ${view === key ? "bg-primary text-white" : "text-text-muted"}`}>
                   {label} <span className="opacity-80">({n})</span>
@@ -389,52 +452,111 @@ export default function SuppliersPage() {
           </div>
         </div>
 
-        {/* الفلاتر: السعر + المعالج (قابلة للطي) */}
+        {/* الفلاتر: نوع/حالة المنتج + السعر + المعالج (قابلة للطي) */}
         {showFilters && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center bg-bg border border-border rounded-xl p-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setPriceOp("lt")}
-                title="سعر أقل من أو يساوي"
-                className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors ${priceOp === "lt" ? "bg-primary text-white" : "text-text-muted hover:text-text"}`}
-              >
-                <span className="font-mono">≤</span> أقل من
-              </button>
-              <button
-                type="button"
-                onClick={() => setPriceOp("gt")}
-                title="سعر أعلى من أو يساوي"
-                className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors ${priceOp === "gt" ? "bg-primary text-white" : "text-text-muted hover:text-text"}`}
-              >
-                <span className="font-mono">≥</span> أعلى من
-              </button>
-            </div>
-            <div className="relative flex-1 min-w-[130px]">
-              <input
-                type="text"
-                inputMode="decimal"
-                enterKeyHint="search"
-                value={priceValue}
-                onChange={(e) => setPriceValue(e.target.value)}
-                placeholder="فلترة بالسعر (ج.م)"
-                className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors pl-11"
-              />
-              {priceValue && (
-                <button
-                  onClick={() => setPriceValue("")}
-                  aria-label="مسح فلتر السعر"
-                  className="absolute left-0.5 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-lg text-text-muted text-sm hover:text-text active:bg-bg"
-                >
-                  ✕
+          <div className="bg-surface border border-border rounded-2xl p-3 space-y-3">
+            {/* رأس اللوحة: العنوان + مسح الكل */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-text">الفلاتر</span>
+              {activeFilterCount > 0 && (
+                <button type="button" onClick={clearFilters}
+                  className="text-[11px] font-bold text-primary rounded-lg px-2 py-1 -my-1 active:bg-primary/10 transition-colors">
+                  مسح الكل ({activeFilterCount})
                 </button>
               )}
             </div>
+
+            {/* نوع المنتج */}
+            {categoryOptions.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-text-muted">نوع المنتج</p>
+                <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+                  {categoryOptions.map(([cat, n]) => {
+                    const on = catFilter.includes(cat);
+                    return (
+                      <button key={cat} type="button" aria-pressed={on}
+                        onClick={() => toggleIn(catFilter, cat, setCatFilter)}
+                        className={`shrink-0 min-h-[40px] px-3 rounded-xl border text-xs font-bold transition-colors ${on ? "bg-primary text-white border-primary" : "bg-bg text-text-muted border-border"}`}>
+                        {CATEGORY_ICONS[cat]} {CATEGORY_LABELS[cat]} <span className="opacity-70">({n})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* حالة المنتج */}
+            {conditionOptions.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-text-muted">حالة المنتج</p>
+                <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+                  {conditionOptions.map(([cond, n]) => {
+                    const on = condFilter.includes(cond);
+                    return (
+                      <button key={cond} type="button" aria-pressed={on}
+                        onClick={() => toggleIn(condFilter, cond, setCondFilter)}
+                        className={`shrink-0 min-h-[40px] px-3 rounded-xl border text-xs font-bold transition-colors ${on ? "bg-primary text-white border-primary" : "bg-bg text-text-muted border-border"}`}>
+                        {CONDITION_LABELS[cond]} <span className="opacity-70">({n})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* السعر */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold text-text-muted">السعر (ج.م)</p>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center bg-bg border border-border rounded-xl p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPriceOp("lt")}
+                    title="سعر أقل من أو يساوي"
+                    className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors ${priceOp === "lt" ? "bg-primary text-white" : "text-text-muted hover:text-text"}`}
+                  >
+                    <span className="font-mono">≤</span> أقل من
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPriceOp("gt")}
+                    title="سعر أعلى من أو يساوي"
+                    className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors ${priceOp === "gt" ? "bg-primary text-white" : "text-text-muted hover:text-text"}`}
+                  >
+                    <span className="font-mono">≥</span> أعلى من
+                  </button>
+                </div>
+                <div className="relative flex-1 min-w-[120px]">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    enterKeyHint="search"
+                    value={priceValue}
+                    onChange={(e) => setPriceValue(e.target.value)}
+                    placeholder="اكتب مبلغاً..."
+                    className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors pl-11"
+                  />
+                  {priceValue && (
+                    <button
+                      onClick={() => setPriceValue("")}
+                      aria-label="مسح فلتر السعر"
+                      className="absolute left-0.5 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-lg text-text-muted text-sm hover:text-text active:bg-bg"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* المعالج */}
             {cpuFamilyOptions.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-text-muted">المعالج والجيل</p>
                 <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
                   {cpuFamilyOptions.map(([fam, n]) => (
-                    <button key={fam} type="button" onClick={() => setCpuFilter(cpuFilter === fam ? "" : fam)}
+                    <button key={fam} type="button" aria-pressed={cpuFilter === fam}
+                      onClick={() => setCpuFilter(cpuFilter === fam ? "" : fam)}
                       className={`shrink-0 min-h-[40px] px-3 rounded-xl border text-xs font-bold transition-colors ${cpuFilter === fam ? "bg-primary text-white border-primary" : "bg-bg text-text-muted border-border"}`}>
                       {fam} <span className="opacity-70">({n})</span>
                     </button>
@@ -481,9 +603,17 @@ export default function SuppliersPage() {
             <p className="text-sm text-text-muted">
               لا توجد نتائج مطابقة
               {search && ` لـ "${search}"`}
+              {catFilter.length > 0 && ` (النوع: ${catFilter.map((c) => CATEGORY_LABELS[c]).join("، ")})`}
+              {condFilter.length > 0 && ` (الحالة: ${condFilter.map((c) => CONDITION_LABELS[c]).join("، ")})`}
               {activePrice !== null && ` (سعر ${priceOp === "lt" ? "أقل من أو يساوي" : "أعلى من أو يساوي"} ${activePrice.toLocaleString("ar-EG")})`}
               {cpuActive && ` (معالج: ${[cpuFilter, minGen ? `جيل ${minGen}+` : ""].filter(Boolean).join(" ")})`}
             </p>
+            {activeFilterCount > 0 && (
+              <button type="button" onClick={clearFilters}
+                className="mt-4 px-4 py-2.5 min-h-[44px] bg-primary text-white text-sm font-bold rounded-xl active:scale-95 transition-transform">
+                مسح كل الفلاتر
+              </button>
+            )}
           </div>
         )}
 
@@ -574,7 +704,7 @@ export default function SuppliersPage() {
                               </p>
                               {specs && <p className="text-[12px] text-text-muted truncate">{specs}</p>}
                             </div>
-                            <span className="text-[11px] font-bold text-primary shrink-0">{p.price.toLocaleString("ar-EG")}</span>
+                            <span className="text-[11px] font-bold text-primary shrink-0">{p.price === 0 ? "—" : p.price.toLocaleString("ar-EG")}</span>
                           </div>
                         );
                       })}
@@ -597,55 +727,132 @@ export default function SuppliersPage() {
           </div>
         )}
 
-        {/* Products flat list */}
-        {!loading && view === "products" && productRows.length > 0 && (
+        {/* Products grouped list */}
+        {!loading && view === "products" && productGroups.length > 0 && (
           <div className="space-y-2">
-            {productRows.slice(0, visible).map(({ p, s }) => {
+            {productGroups.slice(0, visible).map((group) => {
+              const p = group.lowest.p;
+              const s = group.lowest.s;
               const days = priceAgeDays(p);
               const stale = days !== null && days >= STALE_DAYS;
-              const specs = specsLine(p);
               const phone = s.phones[0];
+              const fields = diffFields(group.variants);
+              // المواصفات المشتركة = التي لا تختلف بين الخيارات
+              const sharedSpecFields = (["cpu", "ram", "storage", "screenSize", "gpu"] as const).filter(
+                (f) => !(fields as string[]).includes(f)
+              );
+              const sharedSpecsLine = sharedSpecFields
+                .map((f) => p[f] ?? "")
+                .filter(Boolean)
+                .join(" · ");
+              const hasMultiplePrices =
+                new Set(group.variants.map((v) => v.p.price).filter((pr) => pr > 0)).size > 1;
               return (
-                <div key={p._id} role="button" tabIndex={0}
-                  onClick={() => setSelectedSupplierId(s._id)}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedSupplierId(s._id); } }}
-                  className={`w-full text-right bg-bg border rounded-2xl p-3 active:scale-[0.99] transition-all cursor-pointer ${p.isAvailable ? "border-border hover:border-primary/50" : "border-border/60 opacity-70"}`}>
+                <div
+                  key={group.key}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setDetailProduct({
+                      p,
+                      s,
+                      variants: group.variants.map((r) => r.p),
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDetailProduct({ p, s, variants: group.variants.map((r) => r.p) });
+                    }
+                  }}
+                  className={`w-full text-right bg-bg border rounded-2xl p-3 active:scale-[0.99] transition-all cursor-pointer ${
+                    p.isAvailable ? "border-border hover:border-primary/50" : "border-border/60 opacity-70"
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-[13px] font-bold text-text line-clamp-2">{p.category ? `${CATEGORY_ICONS[p.category]} ` : ""}{p.name}</p>
-                      {specs && <p className="text-[12px] text-text-muted line-clamp-2">{specs}</p>}
+                      <p className="text-[13px] font-bold text-text line-clamp-2">
+                        {p.category ? `${CATEGORY_ICONS[p.category]} ` : ""}
+                        {group.name}
+                        {group.variants.length > 1 && (
+                          <span className="mr-1.5 text-[10px] font-bold text-primary bg-primary/10 px-1.5 py-0.5 rounded-md">
+                            {group.variants.length} خيارات
+                          </span>
+                        )}
+                      </p>
+                      {sharedSpecsLine && (
+                        <p className="text-[12px] text-text-muted line-clamp-2">{sharedSpecsLine}</p>
+                      )}
                     </div>
                     <div className="text-left shrink-0">
-                      <span className="block text-base font-bold text-primary">{p.price.toLocaleString("ar-EG")}</span>
-                      <span className="block text-[10px] text-text-muted">ج.م</span>
+                      <span className="block text-base font-bold text-primary">
+                        {p.price === 0 ? (
+                          "—"
+                        ) : (
+                          <>
+                            {hasMultiplePrices && (
+                              <span className="text-[10px] font-normal ml-0.5">من </span>
+                            )}
+                            {p.price.toLocaleString("ar-EG")}
+                          </>
+                        )}
+                      </span>
+                      {p.price !== 0 && (
+                        <span className="block text-[10px] text-text-muted">ج.م</span>
+                      )}
                     </div>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate text-xs text-text-muted">🏪 {s.name}</span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      {!p.isAvailable && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">غير متوفر</span>}
+                      {!p.isAvailable && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-text-muted bg-border">
+                          غير متوفر
+                        </span>
+                      )}
                       {days !== null && (
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${stale ? "text-amber-600 bg-amber-500/10" : "text-text-muted bg-border/60"}`}>
-                          {stale ? "⚠️ " : ""}{ageLabel(days)}
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                            stale ? "text-amber-600 bg-amber-500/10" : "text-text-muted bg-border/60"
+                          }`}
+                        >
+                          {stale ? "⚠️ " : ""}
+                          {ageLabel(days)}
                         </span>
                       )}
                       {phone && (
-                        <a href={telHref(phone)} onClick={(e) => e.stopPropagation()} aria-label={`اتصال بـ ${s.name}`}
-                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-primary/10 text-primary">📞</a>
+                        <a
+                          href={telHref(phone)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`اتصال بـ ${s.name}`}
+                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-primary/10 text-primary"
+                        >
+                          📞
+                        </a>
                       )}
                       {phone && whatsappHref(phone) && (
-                        <a href={whatsappHref(phone)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} aria-label={`واتساب ${s.name}`}
-                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">💬</a>
+                        <a
+                          href={whatsappHref(phone)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`واتساب ${s.name}`}
+                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600"
+                        >
+                          💬
+                        </a>
                       )}
                     </span>
                   </div>
                 </div>
               );
             })}
-            {productRows.length > visible && (
-              <button onClick={() => setVisible((v) => v + PAGE)}
-                className="w-full py-3 text-sm font-bold text-primary bg-bg border border-border rounded-2xl active:scale-[0.99] transition-transform">
-                عرض المزيد ({productRows.length - visible})
+            {productGroups.length > visible && (
+              <button
+                onClick={() => setVisible((v) => v + PAGE)}
+                className="w-full py-3 text-sm font-bold text-primary bg-bg border border-border rounded-2xl active:scale-[0.99] transition-transform"
+              >
+                عرض المزيد ({productGroups.length - visible})
               </button>
             )}
           </div>
@@ -689,6 +896,15 @@ export default function SuppliersPage() {
             setIsFormOpen(true);
           }
         }}
+      />
+
+      {/* Product detail modal (opens from the products tab without opening the supplier) */}
+      <ProductDetailModal
+        isOpen={!!detailProduct}
+        onClose={() => setDetailProduct(null)}
+        product={detailProduct?.p ?? null}
+        supplier={detailProduct?.s ?? null}
+        variants={detailProduct?.variants}
       />
 
       <ToastViewport toasts={toasts} dismiss={dismiss} />

@@ -31,7 +31,10 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
     // ── Bulk import: array of products (upsert by name + specs) ─────────────
     if (Array.isArray(body)) {
-      const results: { created: number; updated: number; errors: string[] } = { created: 0, updated: 0, errors: [] };
+      const results: {
+        created: number; updated: number; errors: string[];
+        priceChanges: { name: string; from: number; to: number }[];
+      } = { created: 0, updated: 0, errors: [], priceChanges: [] };
       const existingDocs = await SupplierProduct.find({ supplierId: id });
       const byKey = new Map(existingDocs.map((d) => [makeProductKey(d), d]));
 
@@ -45,7 +48,10 @@ export async function POST(req: NextRequest, { params }: Ctx) {
           const existing = byKey.get(key);
           if (existing) {
             // تحديث المكرر: نسجّل تغيّر السعر ثم نطبّق الحقول الجديدة
-            if (existing.price !== f.price) existing.priceHistory.push({ price: f.price, date: new Date() });
+            if (existing.price !== f.price) {
+              results.priceChanges.push({ name: existing.name, from: existing.price, to: f.price });
+              existing.priceHistory.push({ price: f.price, date: new Date() });
+            }
             existing.set(f);
             await existing.save();
             results.updated++;
@@ -86,4 +92,19 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     });
     return NextResponse.json(product, { status: 201 });
   } catch (err) { return handleError("POST /api/suppliers/[id]/products error:", err); }
+}
+
+/**
+ * DELETE /api/suppliers/[id]/products
+ * يحذف كل منتجات المورد دفعة واحدة. يعيد { deleted: number }.
+ */
+export async function DELETE(req: NextRequest, { params }: Ctx) {
+  try {
+    requireAdmin(req); await connectDB();
+    const { id } = await params;
+    if (!Types.ObjectId.isValid(id) || !(await Supplier.exists({ _id: id })))
+      return NextResponse.json({ error: "المورد غير موجود." }, { status: 404 });
+    const result = await SupplierProduct.deleteMany({ supplierId: id });
+    return NextResponse.json({ deleted: result.deletedCount ?? 0 });
+  } catch (err) { return handleError("DELETE /api/suppliers/[id]/products error:", err); }
 }

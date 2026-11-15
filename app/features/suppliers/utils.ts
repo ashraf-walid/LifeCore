@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { AuthError, ForbiddenError } from "@/lib/auth";
 import { Supplier } from "./models";
 import { ProductCondition, ProductCategory } from "./types";
+import { normalizeProductFields, type ProductInput } from "./normalize";
+
+export type { ProductInput };
 
 export const makeNameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -58,21 +61,6 @@ export async function nextSupplierCode(): Promise<string> {
   return `SUP-${String(n).padStart(4, "0")}`;
 }
 
-export interface ProductInput {
-  name?: string;
-  category?: ProductCategory;
-  cpu?: string;
-  ram?: string;
-  storage?: string;
-  screenSize?: string;
-  gpu?: string;
-  condition?: ProductCondition;
-  specs?: string;
-  price?: number;
-  isAvailable?: boolean;
-  notes?: string;
-}
-
 const CONDITIONS: readonly string[] = ["new", "imported", "used"];
 const PRODUCT_CATEGORIES: readonly string[] = ["laptop", "desktop", "monitor", "accessory", "tablet", "printer", "networking", "storage", "other"];
 export function pickProductFields(body: Record<string, unknown>): ProductInput {
@@ -89,7 +77,8 @@ export function pickProductFields(body: Record<string, unknown>): ProductInput {
   }
   if (body.isAvailable !== undefined) out.isAvailable = Boolean(body.isAvailable);
   if (body.price !== undefined) out.price = Number(body.price);
-  return out;
+  // توحيد المواصفات في كل مسارات الكتابة (النموذج، CSV، اللصق، PATCH)
+  return normalizeProductFields(out);
 }
 
 export function handleError(label: string, err: unknown) {
