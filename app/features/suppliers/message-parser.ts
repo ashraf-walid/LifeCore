@@ -14,7 +14,8 @@ export type ParseFlag =
   | "noPrice"
   | "shortName"
   | "duplicate"
-  | "priceRange";
+  | "priceRange"
+  | "sameSpecs";
 
 /** نص مختصر لكل علامة لعرضه في واجهة المراجعة. */
 export const FLAG_LABELS: Record<ParseFlag, string> = {
@@ -24,6 +25,7 @@ export const FLAG_LABELS: Record<ParseFlag, string> = {
   shortName: "اسم قصير",
   duplicate: "مكرر",
   priceRange: "نطاق سعر",
+  sameSpecs: "خيارات بمواصفات متطابقة — اطلب من الذكاء الاصطناعي تمييزها",
 };
 
 export interface ParsedRow extends ImportItem {
@@ -414,10 +416,16 @@ function splitBlocks(rawLines: string[], bodyStart: number, useMarkers: boolean)
 // ── تحليل كتلة واحدة إلى صف ─────────────────────────────────────────────────
 
 function parseBlock(block: string): ParsedRow {
-  const flat = block.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
+  // استخراج سطر "ملاحظات: ..." (ما بعد النقطتين حتى نهاية السطر) وإزالته من الكتلة
+  // حتى لا يُعامَل كمواصفة غير معروفة ولا يُلتقطه استخراج السعر/الاسم.
+  const notesMatch = block.match(/^[ \t]*(?:ملاحظات|ملاحظة)\s*[:：]\s*(.+)$/mu);
+  const notes = notesMatch ? notesMatch[1].trim() : undefined;
+  const blockNoNotes = block.replace(/^[ \t]*(?:ملاحظات|ملاحظة)\s*[:：].*$/gmu, "");
+
+  const flat = blockNoNotes.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
   const flags: ParseFlag[] = [];
 
-  let name = extractName(block, flat);
+  let name = extractName(blockNoNotes, flat);
   const pi = extractPriceInfo(flat, name);
   let altPrices: number[] | undefined;
 
@@ -460,12 +468,15 @@ function parseBlock(block: string): ParsedRow {
   const item: ParsedRow = {
     name,
     price,
-    ...extractSpecs(block),
+    ...extractSpecs(blockNoNotes),
     flags,
     // selected = true فقط عند غياب أي علامة
     selected: flags.length === 0,
   };
   if (altPrices && altPrices.length) item.altPrices = altPrices;
+  if (notes) item.notes = notes;
+  // الاحتفاظ بالنص الأصلي لهذا المنتج (الكتلة الخام من رسالة المورد)
+  item.rawText = block.trim();
 
   const condition = detectCondition(flat);
   if (condition) item.condition = condition;
@@ -592,6 +603,33 @@ export function parseSupplierMessage(text: string): ParsedMessage {
     if (row.flags.length > 0) row.selected = false;
 
     items.push(row);
+  }
+
+  // تجميع الصفوف ذات الاسم الأساسي نفسه (النص قبل " — " بحروف صغيرة): إن تعدّدت
+  // وتطابقت قيم (cpu/ram/storage/screenSize/gpu) في كل صفوفها فأضِف لكل منها علامة
+  // sameSpecs واجعلها غير محددة افتراضياً (مواصفات متطابقة بين خيارات — تحتاج تمييزاً).
+  const sameBaseGroups = new Map<string, ParsedRow[]>();
+  for (const row of items) {
+    const base = (row.name.split(/\s+[—–]\s+/)[0] || row.name).replace(/\s+/g, " ").trim().toLowerCase();
+    const g = sameBaseGroups.get(base) ?? [];
+    g.push(row);
+    sameBaseGroups.set(base, g);
+  }
+  for (const g of sameBaseGroups.values()) {
+    if (g.length <= 1) continue;
+    const first = g[0];
+    const specsIdentical = g.every((r) =>
+      (r.cpu ?? "") === (first.cpu ?? "") &&
+      (r.ram ?? "") === (first.ram ?? "") &&
+      (r.storage ?? "") === (first.storage ?? "") &&
+      (r.screenSize ?? "") === (first.screenSize ?? "") &&
+      (r.gpu ?? "") === (first.gpu ?? "")
+    );
+    if (!specsIdentical) continue;
+    for (const r of g) {
+      if (!r.flags.includes("sameSpecs")) r.flags.push("sameSpecs");
+      r.selected = false;
+    }
   }
 
   return { supplier, items };

@@ -65,7 +65,7 @@ const CONDITIONS: readonly string[] = ["new", "imported", "used"];
 const PRODUCT_CATEGORIES: readonly string[] = ["laptop", "desktop", "monitor", "accessory", "tablet", "printer", "networking", "storage", "other"];
 export function pickProductFields(body: Record<string, unknown>): ProductInput {
   const out: ProductInput = {};
-  for (const k of ["name", "cpu", "ram", "storage", "screenSize", "gpu", "specs", "notes"] as const)
+  for (const k of ["name", "cpu", "ram", "storage", "screenSize", "gpu", "specs", "notes", "rawText"] as const)
     if (body[k] !== undefined) out[k] = String(body[k]).trim();
   if (body.category !== undefined) {
     if (body.category === "") out.category = undefined;

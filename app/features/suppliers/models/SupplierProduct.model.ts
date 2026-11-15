@@ -22,6 +22,7 @@ const SupplierProductSchema = new Schema<ISupplierProduct>(
         },
         isAvailable: { type: Boolean, default: true },
         notes: { type: String, trim: true },
+        rawText: { type: String, trim: true },
     },
     { timestamps: true }
 );

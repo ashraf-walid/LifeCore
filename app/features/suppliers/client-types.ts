@@ -183,6 +183,7 @@ export interface ClientSupplierProduct {
   priceHistory?: ClientPriceEntry[];
   isAvailable: boolean;
   notes?: string;
+  rawText?: string;
   createdAt: string;
   updatedAt: string;
 }

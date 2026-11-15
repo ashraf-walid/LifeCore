@@ -42,6 +42,7 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
   const [selectedProduct, setSelectedProduct] = useState<ClientSupplierProduct | null>(null);
   // نتابع المنتج الأساسي لإعادة ضبط الاختيار عند تغيّره (نمط React لضبط الحالة أثناء الرسم بدل effect)
   const [prevProduct, setPrevProduct] = useState<ClientSupplierProduct | null>(product);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -81,6 +82,61 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
   const updatedIso = priceUpdatedAt(p) ?? p.updatedAt;
   const phone = supplier?.phones[0];
 
+  // يبني نصاً مرتّباً ومنظّماً لكل مواصفات المنتج وينسخه إلى الحافظة.
+  const handleCopySpecs = async () => {
+    const lines: string[] = [p.name, ""];
+    const meta: string[] = [];
+    if (p.category) meta.push(`التصنيف: ${CATEGORY_LABELS[p.category]}`);
+    if (p.condition) meta.push(`الحالة: ${CONDITION_LABELS[p.condition]}`);
+    meta.push(`التوفر: ${p.isAvailable ? "متوفر" : "غير متوفر"}`);
+    lines.push(meta.join(" · "), "");
+
+    const specLines: string[] = [];
+    for (const r of SPEC_ROWS) {
+      const val = (p[r.key] ?? "").trim();
+      if (val) {
+        const label = cfg?.[r.key] ?? r.fallback;
+        specLines.push(`• ${label}: ${val}`);
+      }
+    }
+    if (specLines.length) {
+      lines.push("المواصفات:");
+      lines.push(...specLines);
+      lines.push("");
+    }
+
+    if ((p.specs ?? "").trim()) {
+      lines.push("مواصفات إضافية:");
+      lines.push((p.specs as string).trim(), "");
+    }
+    if ((p.notes ?? "").trim()) {
+      lines.push("ملاحظات:");
+      lines.push((p.notes as string).trim(), "");
+    }
+
+    lines.push(p.price === 0 ? "السعر: غير مُحدَّد" : `السعر: ${p.price.toLocaleString("ar-EG")} ج.م`);
+    if (updatedIso) lines.push(`آخر تحديث: ${new Date(updatedIso).toLocaleDateString("ar-EG")}`);
+    if (supplier) {
+      lines.push("");
+      lines.push(`المورد: ${supplier.name}`);
+      if (supplier.phones.length) lines.push(`هاتف: ${supplier.phones.join(" · ")}`);
+    }
+    if ((p.rawText ?? "").trim()) {
+      lines.push("");
+      lines.push("النص الأصلي:");
+      lines.push((p.rawText as string).trim());
+    }
+
+    const text = lines.join("\n").trim();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
     <Portal>
       <div
@@ -113,6 +169,7 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
                 <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4" style={{ minHeight: 44 }}>
                   {variants.map((v, i) => {
                     const label = variantLabel({ p: v, s: supplierStub }, i, fields);
+                    const isInferred = (v.notes ?? "").includes("مستنتج");
                     const isSelected = v._id === p._id;
                     return (
                       <button
@@ -125,7 +182,7 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
                             : "bg-bg text-text-muted border-border"
                         }`}
                       >
-                        <span>{label}</span>
+                        <span>{label}{isInferred ? " ⚠️" : ""}</span>
                         {v.price > 0 && (
                           <span className={`text-[10px] font-normal mt-0.5 ${isSelected ? "text-white/80" : "text-text-muted"}`}>
                             {v.price.toLocaleString("ar-EG")}
@@ -215,6 +272,14 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
               </div>
             )}
 
+            {/* النص الأصلي */}
+            {(p.rawText ?? "").trim() && (
+              <div>
+                <p className="text-xs font-bold text-text-muted mb-2">النص الأصلي</p>
+                <p className="text-sm text-text bg-bg border border-border rounded-2xl px-3 py-3 whitespace-pre-wrap break-words max-h-48 overflow-y-auto" dir="auto">{p.rawText}</p>
+              </div>
+            )}
+
             {/* سجل الأسعار */}
             {(p.priceHistory?.length ?? 0) > 1 && (
               <div>
@@ -253,10 +318,16 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
           </div>
 
           {/* Footer */}
-          <div className="px-4 py-3 border-t border-border shrink-0">
+          <div className="px-4 py-3 border-t border-border shrink-0 flex gap-2">
+            <button
+              onClick={handleCopySpecs}
+              className="flex-1 min-h-[48px] bg-bg border border-border text-text text-sm font-bold rounded-xl active:scale-95 transition-transform flex items-center justify-center gap-1.5"
+            >
+              {copied ? "✓ تم النسخ" : "📋 نسخ المواصفات"}
+            </button>
             <button
               onClick={onClose}
-              className="w-full min-h-[48px] bg-primary text-white text-sm font-bold rounded-xl active:scale-95 transition-transform"
+              className="flex-1 min-h-[48px] bg-primary text-white text-sm font-bold rounded-xl active:scale-95 transition-transform"
             >إغلاق</button>
           </div>
         </div>

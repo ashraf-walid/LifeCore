@@ -16,5 +16,5 @@ export interface ISupplierProduct {
     screenSize?: string; gpu?: string;
     condition?: ProductCondition;
     specs?: string; price: number; priceHistory: IPriceEntry[];
-    isAvailable: boolean; notes?: string; createdAt: Date; updatedAt: Date;
+    isAvailable: boolean; notes?: string; rawText?: string; createdAt: Date; updatedAt: Date;
 }

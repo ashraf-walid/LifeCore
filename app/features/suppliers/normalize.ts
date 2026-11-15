@@ -18,6 +18,7 @@ export interface ProductInput {
   price?: number;
   isAvailable?: boolean;
   notes?: string;
+  rawText?: string;
 }
 
 /** الحد الأقصى لعدد الأمثلة التي يُعيدها التنظيف الجاف. */

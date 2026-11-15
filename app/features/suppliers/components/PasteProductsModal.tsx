@@ -39,6 +39,7 @@ const FLAG_STYLES: Record<ParseFlag, string> = {
   shortName: "text-rose-500 bg-rose-500/10",
   duplicate: "text-purple-600 bg-purple-500/10",
   priceRange: "text-blue-600 bg-blue-500/10",
+  sameSpecs: "text-amber-600 bg-amber-500/10",
 };
 
 const EMPTY: ParsedMessage = { supplier: { phones: [] }, items: [] };
@@ -201,7 +202,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
       const payload = chosen.map((r) => ({
         name: r.name, price: r.price, category: r.category, condition: r.condition,
         cpu: r.cpu, ram: r.ram, storage: r.storage, screenSize: r.screenSize, gpu: r.gpu,
-        specs: r.specs, notes: r.notes, isAvailable: r.isAvailable,
+        specs: r.specs, notes: r.notes, rawText: r.rawText, isAvailable: r.isAvailable,
       }));
 
       const res = await fetch(`/api/suppliers/${targetId}/products`, {
@@ -260,11 +261,11 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
             >✕</button>
           </div>
 
-          {error && (
+          {/* {error && (
             <div className="mx-4 mt-3 flex items-center gap-2 p-2.5 text-xs font-bold text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-xl">
               <span>⚠️</span><span>{error}</span>
             </div>
-          )}
+          )} */}
 
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
@@ -280,7 +281,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
                   <span>{copyToast ? "تم النسخ ✓" : "انسخ أمر الذكاء الاصطناعي"}</span>
                 </button>
                 <p className="text-xs text-text-muted text-center">
-                  ١) انسخ الأمر ٢) الصقه في الذكاء الاصطناعي ثم رسالة المورد ٣) انسخ الناتج ٤) الصقه هنا
+                  ١) انسخ الأمر ٢) الصقه في الذكاء الاصطناعي ثم رسالة المورد ٣) الصقه هنا
                 </p>
                 <button
                   type="button"
@@ -293,8 +294,8 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   rows={9}
-                  dir="auto"
-                  placeholder={"الصق رسالة المورد كما هي من واتساب، مثال:\nليدر تك\n0100xxxxxxx\n◾ Dell Latitude 7490\ni5 8th - 8GB DDR4 - 256GB SSD\nالسعر: 9500"}
+                  dir="rtl"
+                  placeholder={"الصق رسالة المورد بعد تمريرها لل AI"}
                   className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-xs text-text placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
                 />
                 {text.trim() && (

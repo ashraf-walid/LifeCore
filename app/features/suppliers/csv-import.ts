@@ -15,6 +15,7 @@ export interface ImportItem {
   gpu?: string;
   specs?: string;
   notes?: string;
+  rawText?: string;
   isAvailable?: boolean;
 }
 
@@ -36,6 +37,7 @@ const HEADER_ALIASES: Record<keyof ImportItem, string[]> = {
   gpu: ["gpu", "كارت الشاشة", "كرت الشاشة"],
   specs: ["مواصفات", "المواصفات", "specs"],
   notes: ["ملاحظات", "notes", "note"],
+  rawText: ["rawText", "النص الأصلي", "source", "raw"],
   isAvailable: ["متوفر", "التوفر", "available", "isavailable", "availability"],
 };
 
