@@ -428,10 +428,15 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
     if (quantity !== undefined) existing.quantity = Number(quantity);
     if (categoryId) existing.categoryId = new Types.ObjectId(categoryId);
 
-    // Scope: product/category-derived, else caller value (transfers → none).
+    // Scope: product-linked → derived value is authoritative (locked).
+    // Person/category-linked → derived value is only a default: an explicit
+    // body.scope wins, and a PUT that neither provides scope nor changes
+    // the person/category/product link must keep the stored scope (it may
+    // be a deliberate override) instead of forcing the default back.
+    const effProductId = productId ?? existing.productId?.toString() ?? null;
     const scopeResult = await deriveTransactionScope({
       type,
-      productId: productId ?? existing.productId?.toString() ?? null,
+      productId: effProductId,
       categoryId: categoryId ?? existing.categoryId?.toString() ?? null,
       personId: personId ?? existing.personId?.toString() ?? null,
       bodyScope: body.scope,
@@ -439,12 +444,19 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
     if (!scopeResult.ok) {
       return NextResponse.json({ error: scopeResult.error }, { status: 400 });
     }
-    if (scopeResult.derived) {
+    const scopeProvided = body.scope !== undefined;
+    const linkChanged =
+      (productId !== undefined && productId !== (existing.productId?.toString() ?? null)) ||
+      (categoryId !== undefined && categoryId !== (existing.categoryId?.toString() ?? null)) ||
+      (personId !== undefined && personId !== (existing.personId?.toString() ?? null));
+    const isProductLinked = !!effProductId && Types.ObjectId.isValid(effProductId);
+    if (type === "transfer") {
+      existing.set("scope", undefined);
+    } else if (scopeProvided || linkChanged || isProductLinked) {
       if (scopeResult.scope) existing.scope = scopeResult.scope;
       else existing.set("scope", undefined);
-    } else if (body.scope !== undefined) {
-      existing.scope = scopeResult.scope;
     }
+    // else: no scope instruction in this edit → existing.scope stays as-is.
 
     await existing.save();
 
@@ -545,12 +557,26 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     if (!scopeResult.ok) {
       return NextResponse.json({ error: scopeResult.error }, { status: 400 });
     }
+    const categoryChanged =
+      body.categoryId !== undefined &&
+      String(body.categoryId ?? "") !== (existing.categoryId?.toString() ?? "");
+    const isProductLinked = !!existing.productId;
     if (scopeResult.derived) {
-      // Product/category-linked → authoritative derived value (transfers: none).
-      if (scopeResult.scope) allowedFields.scope = scopeResult.scope;
+      // Product-linked → authoritative derived value (locked).
+      // Person/category-linked → the derived value is only a default:
+      // apply it when this request actually changes the category or
+      // explicitly provides a scope. A notes-only PATCH must NEVER revert
+      // a stored scope override back to the default.
+      if (isProductLinked) {
+        if (scopeResult.scope) allowedFields.scope = scopeResult.scope;
+      } else if (categoryChanged || body.scope !== undefined) {
+        if (scopeResult.scope) allowedFields.scope = scopeResult.scope;
+      }
+      // else: leave scope untouched.
     } else if (body.scope !== undefined) {
-      // Free-standing → only override when explicitly provided, so existing
-      // (e.g. backfilled "business") scopes survive unrelated edits.
+      // Caller-chosen scope (explicit override of a person/category
+      // default, or free-standing) → only apply when explicitly provided,
+      // so existing scopes survive unrelated edits.
       allowedFields.scope = scopeResult.scope;
     }
 

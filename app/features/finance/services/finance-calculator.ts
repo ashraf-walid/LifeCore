@@ -21,13 +21,20 @@ export function roundTo2(n: number): number {
 //
 // Rules (in order):
 //   1) transfer                      → no scope (absent)
-//   2) productId present             → reserve ? "personal" : "business"
-//   3) else categoryId present       → category.scope
-//   4) else personId present         → accountType === "trade" ? "business" : "personal"
+//   2) productId present             → reserve ? "personal" : "business"  [LOCKED]
+//   3) else categoryId present       → category.scope                     [default]
+//   4) else personId present         → accountType === "trade" ? "business" : "personal"  [default]
 //   5) else                          → bodyScope ?? "personal"
 //
-// A caller-supplied scope that CONFLICTS with a derived value (cases 2–4)
-// is rejected with an Arabic error. Scope never touches wallet/person balances.
+// Only rule 2 is a lock: a caller-supplied scope that conflicts with the
+// product-derived value is rejected with an Arabic error (the product role
+// is structural — reserve assets are personal by definition). Rules 3–4 are
+// DEFAULTS, not locks: an explicitly supplied bodyScope that differs is
+// accepted and returned with derived:false, so a trade dealing with a
+// "personal"/"mixed" person (or a personal-scope category) can be recorded
+// as business. `derived` therefore means "the returned scope is the
+// authoritative derived value"; derived:false means "caller-chosen".
+// Scope never touches wallet/person balances.
 
 export type DeriveScopeInput = {
   type: string;
@@ -73,28 +80,24 @@ export async function deriveTransactionScope(
     return { ok: true, scope, derived: true };
   }
 
-  // 3) Category-linked → follows the category scope.
+  // 3) Category-linked → category scope is the DEFAULT; an explicitly
+  // supplied bodyScope overrides it (returned with derived:false).
   if (categoryId && Types.ObjectId.isValid(categoryId)) {
     const category = await Category.findById(categoryId).select("scope").lean();
     const scope: Scope = (category?.scope as Scope) ?? "personal";
     if (bodyScope && bodyScope !== scope) {
-      return {
-        ok: false,
-        error: `نطاق المعاملة مستنتج من التصنيف (${SCOPE_LABEL_AR[scope]}) ولا يمكن تعيينه يدوياً بشكل مخالف.`,
-      };
+      return { ok: true, scope: bodyScope, derived: false };
     }
     return { ok: true, scope, derived: true };
   }
 
-  // 4) Person-linked (no product/category) → follows the person account type.
+  // 4) Person-linked (no product/category) → the person account type is the
+  // DEFAULT; an explicitly supplied bodyScope overrides it (derived:false).
   if (personId && Types.ObjectId.isValid(personId)) {
     const person = await FinancePerson.findById(personId).select("accountType").lean();
     const scope: Scope = person?.accountType === "trade" ? "business" : "personal";
     if (bodyScope && bodyScope !== scope) {
-      return {
-        ok: false,
-        error: `نطاق المعاملة مستنتج من نوع حساب الشخص (${SCOPE_LABEL_AR[scope]}) ولا يمكن تعيينه يدوياً بشكل مخالف.`,
-      };
+      return { ok: true, scope: bodyScope, derived: false };
     }
     return { ok: true, scope, derived: true };
   }

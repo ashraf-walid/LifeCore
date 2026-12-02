@@ -416,12 +416,12 @@ export async function GET(req: NextRequest) {
           };
         });
 
-        // Commission (broker) revenue — mirrors /summary: counted in full
-        // as business profit (no COGS), lifetime or month-scoped.
+        // Commission (broker) revenue — mirrors /summary: business-scope
+        // commissions only (no COGS), lifetime or month-scoped.
         const commissionTxs = await Transaction.find(
           monthOnly
-            ? { type: "commission", date: { $gte: monthStart, $lt: monthEnd } }
-            : { type: "commission" }
+            ? { type: "commission", scope: "business", date: { $gte: monthStart, $lt: monthEnd } }
+            : { type: "commission", scope: "business" }
         )
           .sort({ date: 1 })
           .lean();

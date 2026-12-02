@@ -126,17 +126,19 @@ export async function GET(req: NextRequest) {
     profitThisMonth = roundTo2(profitThisMonth);
 
     // Commission (broker) revenue — earned business income with no product
-    // COGS. Counted in full (both wallet-cash and on-person variants, any
-    // scope) toward business profit, exactly like sale profit.
+    // COGS. Only business-scope commissions count toward business profit
+    // (same rule as business expenses below); a commission recorded with
+    // personal scope stays out of trade results.
     const [commissionAllAgg, commissionMonthAgg] = await Promise.all([
       Transaction.aggregate([
-        { $match: { type: "commission" } },
+        { $match: { type: "commission", scope: "business" } },
         { $group: { _id: null, total: { $sum: "$amount" } } },
       ]),
       Transaction.aggregate([
         {
           $match: {
             type: "commission",
+            scope: "business",
             date: { $gte: monthStart, $lt: monthEnd },
           },
         },

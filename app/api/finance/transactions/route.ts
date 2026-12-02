@@ -152,8 +152,11 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Scope Derivation (business vs personal) ───────────────
-    // Product → derived from product.role; else Category → category.scope;
-    // else caller value (default personal). Transfers carry no scope.
+    // Product → locked to product.role. Category/person → their derived
+    // value is the default, but an explicit body.scope overrides it.
+    // Free-standing → caller value (default personal). Transfers: none.
+    // scopeResult.scope is the final value in every case, so it is stored
+    // unconditionally below.
     const scopeResult = await deriveTransactionScope({
       type,
       productId: body.productId,

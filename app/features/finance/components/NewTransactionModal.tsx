@@ -75,7 +75,9 @@ export default function NewTransactionModal({
   const [categoryId, setCategoryId] = useState<string>("");
   const [date, setDate] = useState<string>(todayLocal());
   const [notes, setNotes] = useState<string>("");
-  /** Trade vs personal. Ignored when scope is derived from product/category. */
+  /** Trade vs personal. Preselected to the person/category derived default
+   *  (user may flip it); ignored when a locked scope applies (product role
+   *  or cash commission). */
   const [scope, setScope] = useState<Scope>("personal");
 
   // Down payment state for credit_sale
@@ -112,14 +114,18 @@ export default function NewTransactionModal({
   }, [localCategories, categorySearch]);
 
   /**
-   * Scope derived from the linked asset (product), category, or person account
-   * type — mirrors the server's `deriveTransactionScope`. When non-null, the
-   * segmented control is locked to this value; when null, the user may pick freely.
-   *   product.role === "reserve" → "personal"; otherwise → "business"
-   *   category.scope            → that scope
-   *   person.accountType        → "trade" ? "business" : "personal"
+   * Scope handling — mirrors the server's `deriveTransactionScope`:
+   *   LOCKED (lockedScope): product-linked txs follow the product role
+   *     (reserve → "personal", otherwise → "business"), and a cash
+   *     commission (no person) is locked to "business" (trade by definition).
+   *     The segmented control is disabled and this value is sent.
+   *   DEFAULT (defaultScope): category scope, else person account type
+   *     ("trade" → "business", else "personal"). This only PRESELECTS the
+   *     scope state when the user picks a person/category — the buttons
+   *     stay enabled and the user may flip it for this transaction; the
+   *     flipped `scope` state is what gets sent.
    */
-  const derivedScope: Scope | null = useMemo(() => {
+  const lockedScope: Scope | null = useMemo(() => {
     if (type === "transfer") return null; // transfers never carry a scope
     // Cash commission is inherently trade revenue.
     if (type === "commission" && !personId) return "business";
@@ -127,6 +133,11 @@ export default function NewTransactionModal({
     if (productId && product) {
       return product.role === "reserve" ? "personal" : "business";
     }
+    return null;
+  }, [type, productId, products, personId]);
+
+  const defaultScope: Scope | null = useMemo(() => {
+    if (type === "transfer") return null;
     if (categoryId && selectedCategory) {
       return selectedCategory.scope;
     }
@@ -135,7 +146,41 @@ export default function NewTransactionModal({
       return person.accountType === "trade" ? "business" : "personal";
     }
     return null;
-  }, [type, productId, products, categoryId, selectedCategory, personId, persons]);
+  }, [type, categoryId, selectedCategory, personId, persons]);
+
+  /**
+   * Selection handlers — the ONLY places the scope default is adopted.
+   * Picking a person/category (in create or edit) preselects the scope
+   * state to that link's derived default (category wins over person,
+   * mirroring the server's rule order); the user may flip it afterwards.
+   * Because adoption lives in these event handlers — not in an effect —
+   * opening the modal in edit mode (which uses the raw setters) can never
+   * reset the transaction's stored scope, and no adoption happens when a
+   * product lock governs the transaction.
+   */
+  const handlePersonSelect = (id: string) => {
+    setPersonId(id);
+    if (productId) return; // product lock governs
+    if (categoryId && selectedCategory) {
+      setScope(selectedCategory.scope);
+      return;
+    }
+    const person = persons.find((p) => p._id === id);
+    if (person) setScope(person.accountType === "trade" ? "business" : "personal");
+  };
+
+  const handleCategorySelect = (id: string) => {
+    setCategoryId(id);
+    if (productId) return; // product lock governs
+    const cat = localCategories.find((c) => c._id === id);
+    if (cat) {
+      setScope(cat.scope);
+      return;
+    }
+    // Category cleared → fall back to the person's default, if any.
+    const person = persons.find((p) => p._id === personId);
+    if (person) setScope(person.accountType === "trade" ? "business" : "personal");
+  };
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +204,9 @@ export default function NewTransactionModal({
       );
       setLocalCategories(updated);
       setCategoryId(newCat._id);
+      // Adopt the new category's scope as the default (same as selecting
+      // an existing category), unless a product lock governs.
+      if (!productId) setScope(newCat.scope);
       setNewCategoryName("");
       setShowAddCategory(false);
       setCategorySearch("");
@@ -483,10 +531,11 @@ export default function NewTransactionModal({
       if (categoryId) payload.categoryId = categoryId;
     }
 
-    // Scope: transfers carry none; product/category-derived value wins;
-    // otherwise the user's choice (defaults to personal).
+    // Scope: transfers carry none; a locked scope (product role / cash
+    // commission) wins; otherwise the user's choice — which was preselected
+    // to the person/category derived default and may have been flipped.
     if (type !== "transfer") {
-      payload.scope = derivedScope ?? scope;
+      payload.scope = lockedScope ?? scope;
     }
 
     setLoading(true);
@@ -771,7 +820,7 @@ export default function NewTransactionModal({
                 <select
                   value={personId}
                   onChange={(e) => {
-                    setPersonId(e.target.value);
+                    handlePersonSelect(e.target.value);
                     if (!e.target.value && (type === "purchase" || type === "product_cost")) {
                       setPurchasePaymentMode("full");
                     }
@@ -1007,7 +1056,7 @@ export default function NewTransactionModal({
                               title="إلغاء اختيار التصنيف"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setCategoryId("");
+                                handleCategorySelect("");
                               }}
                               className="w-7 h-7 rounded-lg hover:bg-border/60 text-text-muted hover:text-rose-500 flex items-center justify-center text-xs transition-colors"
                             >
@@ -1054,7 +1103,7 @@ export default function NewTransactionModal({
                             if (e.key === "Enter") {
                               e.preventDefault();
                               if (filteredCategories.length === 1) {
-                                setCategoryId(filteredCategories[0]._id);
+                                handleCategorySelect(filteredCategories[0]._id);
                                 setIsCategoryOpen(false);
                                 setCategorySearch("");
                               } else if (
@@ -1089,7 +1138,7 @@ export default function NewTransactionModal({
                         <button
                           type="button"
                           onClick={() => {
-                            setCategoryId("");
+                            handleCategorySelect("");
                             setIsCategoryOpen(false);
                           }}
                           className={`text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors ${!categoryId
@@ -1138,7 +1187,7 @@ export default function NewTransactionModal({
                                   key={c._id}
                                   type="button"
                                   onClick={() => {
-                                    setCategoryId(c._id);
+                                    handleCategorySelect(c._id);
                                     setIsCategoryOpen(false);
                                     setCategorySearch("");
                                   }}
@@ -1214,8 +1263,8 @@ export default function NewTransactionModal({
               </label>
               <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="نطاق المعاملة">
                 {(["business", "personal"] as const).map((s) => {
-                  const active = (derivedScope ?? scope) === s;
-                  const isLocked = derivedScope !== null;
+                  const active = (lockedScope ?? scope) === s;
+                  const isLocked = lockedScope !== null;
                   return (
                     <button
                       key={s}
@@ -1236,11 +1285,13 @@ export default function NewTransactionModal({
                 })}
               </div>
               <p className="text-[11px] text-text-muted mt-1">
-                {derivedScope !== null
-                  ? `النطاق مستنتج تلقائياً من ${productId ? "الأصل" : categoryId ? "التصنيف" : type === "commission" && !personId ? "نوع المعاملة (عمولة تجارية)" : "نوع حساب الشخص"}: ${derivedScope === "business" ? "تجارة" : "شخصي"}.`
-                  : scope === "business"
-                    ? "تجارة — يدخل في نتائج التجارة ورأس المال العامل."
-                    : "شخصي — لا يدخل في نتائج التجارة أو رأس المال العامل."}
+                {lockedScope !== null
+                  ? `النطاق مستنتج تلقائياً من ${type === "commission" && !personId ? "نوع المعاملة (عمولة تجارية)" : "الأصل"}: ${lockedScope === "business" ? "تجارة" : "شخصي"}.`
+                  : defaultScope !== null
+                    ? `النطاق مستنتج تلقائيًا من ${categoryId ? "التصنيف" : "نوع حساب الشخص"}: ${defaultScope === "business" ? "تجارة" : "شخصي"} — يمكنك تغييره لهذه المعاملة.`
+                    : scope === "business"
+                      ? "تجارة — يدخل في نتائج التجارة ورأس المال العامل."
+                      : "شخصي — لا يدخل في نتائج التجارة أو رأس المال العامل."}
               </p>
             </div>
           )}
