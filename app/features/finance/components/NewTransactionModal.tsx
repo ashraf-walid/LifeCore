@@ -32,6 +32,8 @@ const PRIMARY_TYPES: TransactionType[] = [
   "expense",
   "transfer",
   "purchase",
+  "product_cost",
+  "commission",
   "sale",
   "credit_sale",
   "collection",
@@ -84,8 +86,12 @@ export default function NewTransactionModal({
   );
 
   // Credit purchase state (purchase with supplier/person)
+  // Shared by purchase and product_cost — both settle identically.
   const [purchasePaymentMode, setPurchasePaymentMode] = useState<"full" | "partial" | "credit">("full");
   const [paidAmount, setPaidAmount] = useState<string>("");
+
+  // Commission settlement: cash into a wallet OR receivable on a person
+  const [commissionMode, setCommissionMode] = useState<"wallet" | "person">("wallet");
 
   // Inline category creation & search
   const [showAddCategory, setShowAddCategory] = useState<boolean>(false);
@@ -115,6 +121,8 @@ export default function NewTransactionModal({
    */
   const derivedScope: Scope | null = useMemo(() => {
     if (type === "transfer") return null; // transfers never carry a scope
+    // Cash commission is inherently trade revenue.
+    if (type === "commission" && !personId) return "business";
     const product = products.find((p) => p._id === productId);
     if (productId && product) {
       return product.role === "reserve" ? "personal" : "business";
@@ -214,8 +222,11 @@ export default function NewTransactionModal({
           : (editTransaction.categoryId || "");
         setCategoryId(catId);
 
+        // Commission settlement mode from the stored fields
+        setCommissionMode(pId ? "person" : "wallet");
+
         // Retrieve the payment mode from the stored payAmount (amount = total cost)
-        if (editTransaction.type === "purchase" && pId) {
+        if ((editTransaction.type === "purchase" || editTransaction.type === "product_cost") && pId) {
           const paid = editTransaction.paidAmount;
           if (paid === 0 || (paid === undefined && !wId)) {
             // Fully deferred (or a legacy purchase without a portfolio, accompanied by a supplier)
@@ -254,6 +265,7 @@ export default function NewTransactionModal({
         setDownPayment("");
         setPurchasePaymentMode("full");
         setPaidAmount("");
+        setCommissionMode("wallet");
         setDate(todayLocal());
         setType("expense");
         setScope("personal");
@@ -343,6 +355,60 @@ export default function NewTransactionModal({
         payload.walletId = walletId;
         if (personId) payload.personId = personId;
         payload.paidAmount = numAmount;
+      }
+    } else if (type === "product_cost") {
+      // Extra cost on a product — settles exactly like a purchase, minus quantity
+      if (!productId) {
+        setError("يرجى اختيار المنتج / الأصل.");
+        return;
+      }
+      payload.productId = productId;
+
+      if (personId && purchasePaymentMode === "credit") {
+        // Fully on the person's account — no wallet needed
+        payload.personId = personId;
+        payload.paidAmount = 0;
+      } else if (personId && purchasePaymentMode === "partial") {
+        if (!walletId) {
+          setError("يرجى اختيار المحفظة للدفع الجزئي.");
+          return;
+        }
+        const numPaid = parseFloat(paidAmount);
+        if (isNaN(numPaid) || numPaid <= 0) {
+          setError("يرجى إدخال المبلغ المدفوع.");
+          return;
+        }
+        if (numPaid >= numAmount) {
+          setError("المبلغ المدفوع يجب أن يكون أقل من إجمالي التكلفة. للدفع الكامل اختر \"دفع كامل\".");
+          return;
+        }
+        payload.walletId = walletId;
+        payload.personId = personId;
+        payload.paidAmount = numPaid;
+      } else {
+        // Full payment from wallet
+        if (!walletId) {
+          setError("يرجى اختيار المحفظة التي تم الدفع منها.");
+          return;
+        }
+        payload.walletId = walletId;
+        if (personId) payload.personId = personId;
+        payload.paidAmount = numAmount;
+      }
+    } else if (type === "commission") {
+      // Broker commission — wallet (cash) XOR person (receivable)
+      if (commissionMode === "person") {
+        if (!personId) {
+          setError("يرجى اختيار الشخص المدين بالعمولة.");
+          return;
+        }
+        payload.personId = personId;
+      } else {
+        if (!walletId) {
+          setError("يرجى اختيار محفظة استلام العمولة.");
+          return;
+        }
+        payload.walletId = walletId;
       }
     } else if (type === "sale") {
       if (!walletId) {
@@ -561,14 +627,14 @@ export default function NewTransactionModal({
           </div>
 
           {/* Primary Wallet (For types that touch wallet directly) */}
-          {type !== "credit_sale" && !(type === "purchase" && personId && purchasePaymentMode === "credit") && (
+          {type !== "credit_sale" && !((type === "purchase" || type === "product_cost") && personId && purchasePaymentMode === "credit") && !(type === "commission" && commissionMode === "person") && (
             <div>
               <label className="block text-xs font-bold text-text-muted mb-1">
                 {type === "transfer"
                   ? "من محفظة (المصدر) *"
-                  : type === "deposit" || type === "income" || type === "borrowing" || type === "collection" || type === "sale"
+                  : type === "deposit" || type === "income" || type === "borrowing" || type === "collection" || type === "sale" || type === "commission"
                     ? "إيداع في محفظة *"
-                    : type === "purchase" && personId && purchasePaymentMode === "partial"
+                    : (type === "purchase" || type === "product_cost") && personId && purchasePaymentMode === "partial"
                       ? "محفظة الدفع الجزئي *"
                       : "سحب من محفظة *"}
               </label>
@@ -610,9 +676,9 @@ export default function NewTransactionModal({
             </div>
           )}
 
-          {/* Product & Quantity (Purchase, Sale, Credit Sale) */}
-          {(type === "purchase" || type === "sale" || type === "credit_sale") && (
-            <div className="grid grid-cols-2 gap-3 p-3 bg-primary/5 border border-primary/15 rounded-xl">
+          {/* Product & Quantity (Purchase, Sale, Credit Sale, Product Cost) */}
+          {(type === "purchase" || type === "sale" || type === "credit_sale" || type === "product_cost") && (
+            <div className={`grid ${type === "product_cost" ? "grid-cols-1" : "grid-cols-2"} gap-3 p-3 bg-primary/5 border border-primary/15 rounded-xl`}>
               <div>
                 <label className="block text-xs font-bold text-text-muted mb-1">
                   المنتج / الأصل *
@@ -630,6 +696,7 @@ export default function NewTransactionModal({
                   ))}
                 </select>
               </div>
+              {type !== "product_cost" && (
               <div>
                 <label className="block text-xs font-bold text-text-muted mb-1">
                   الكمية (جرام / عدد) *
@@ -645,32 +712,73 @@ export default function NewTransactionModal({
                   className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs text-text focus:outline-none focus:border-primary transition-colors"
                 />
               </div>
+              )}
             </div>
           )}
 
-          {/* Person Selector (Lending, Borrowing, Collection, Credit Sale, Purchase) */}
+          {/* Commission Settlement Mode */}
+          {type === "commission" && (
+            <div className="p-3 bg-indigo-500/5 border border-indigo-500/20 rounded-xl space-y-3">
+              <label className="block text-xs font-bold text-text mb-1.5">طريقة تسوية العمولة</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCommissionMode("wallet")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${commissionMode === "wallet"
+                    ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
+                >
+                  <span className="block text-sm mb-0.5">💵</span>
+                  نقدي في محفظة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommissionMode("person")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all border ${commissionMode === "person"
+                    ? "border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
+                    : "border-border bg-bg text-text-muted"
+                    }`}
+                >
+                  <span className="block text-sm mb-0.5">📋</span>
+                  آجل على شخص
+                </button>
+              </div>
+              {commissionMode === "person" && (
+                <p className="text-[11px] text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-3 py-2">
+                  ستُسجَّل العمولة كمبلغ مستحق لك عند الشخص، وتُحصَّل لاحقاً بمعاملة تحصيل.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Person Selector (Lending, Borrowing, Collection, Credit Sale, Purchase, Product Cost, Commission-on-person) */}
           {(type === "lending" ||
             type === "borrowing" ||
             type === "collection" ||
             type === "credit_sale" ||
-            type === "purchase") && (
+            type === "purchase" ||
+            type === "product_cost" ||
+            (type === "commission" && commissionMode === "person")) && (
               <div>
                 <label className="block text-xs font-bold text-text-muted mb-1">
                   {type === "credit_sale" ? "العميل المشتري (المدين) *" :
                     type === "purchase" ? "المورد / البائع (اختياري)" :
-                      "الشخص المعني *"}
+                      type === "product_cost" ? "الشخص / جهة التصليح (اختياري)" :
+                        type === "commission" ? "الشخص المدين بالعمولة *" :
+                          "الشخص المعني *"}
                 </label>
                 <select
                   value={personId}
                   onChange={(e) => {
                     setPersonId(e.target.value);
-                    if (!e.target.value && type === "purchase") {
+                    if (!e.target.value && (type === "purchase" || type === "product_cost")) {
                       setPurchasePaymentMode("full");
                     }
                   }}
                   className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-primary transition-colors"
                 >
-                  <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : "اختر الشخص..."}</option>
+                  <option value="">{type === "purchase" ? "بدون مورد (شراء نقدي)" : type === "product_cost" ? "بدون شخص (دفع من محفظة)" : "اختر الشخص..."}</option>
                   {persons.map((p) => (
                     <option key={p._id} value={p._id}>
                       {p.name} {p.phone ? `(${p.phone})` : ""}
@@ -680,8 +788,8 @@ export default function NewTransactionModal({
               </div>
             )}
 
-          {/* Purchase Payment Mode (only when purchase + person selected) */}
-          {type === "purchase" && personId && (
+          {/* Purchase / Product-Cost Payment Mode (only when a person is selected) */}
+          {(type === "purchase" || type === "product_cost") && personId && (
             <div className="p-3 bg-indigo-500/5 border border-indigo-500/20 rounded-xl space-y-3">
               <label className="block text-xs font-bold text-text mb-1.5">طريقة الدفع</label>
               <div className="grid grid-cols-3 gap-1.5">
@@ -1129,7 +1237,7 @@ export default function NewTransactionModal({
               </div>
               <p className="text-[11px] text-text-muted mt-1">
                 {derivedScope !== null
-                  ? `النطاق مستنتج تلقائياً من ${productId ? "الأصل" : categoryId ? "التصنيف" : "نوع حساب الشخص"}: ${derivedScope === "business" ? "تجارة" : "شخصي"}.`
+                  ? `النطاق مستنتج تلقائياً من ${productId ? "الأصل" : categoryId ? "التصنيف" : type === "commission" && !personId ? "نوع المعاملة (عمولة تجارية)" : "نوع حساب الشخص"}: ${derivedScope === "business" ? "تجارة" : "شخصي"}.`
                   : scope === "business"
                     ? "تجارة — يدخل في نتائج التجارة ورأس المال العامل."
                     : "شخصي — لا يدخل في نتائج التجارة أو رأس المال العامل."}

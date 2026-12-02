@@ -76,6 +76,8 @@ export type TransactionType =
   | "expense"
   | "transfer"
   | "purchase"
+  | "product_cost"
+  | "commission"
   | "sale"
   | "credit_sale"
   | "lending"

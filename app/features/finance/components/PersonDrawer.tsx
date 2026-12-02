@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { formatMoney, TRANSACTION_TYPE_CONFIG } from "../utils";
+import { formatMoney, formatNumber, TRANSACTION_TYPE_CONFIG } from "../utils";
 import Portal from "./Portal";
 import type { ClientTransaction, ClientWallet, AccountType } from "../client-types";
 
@@ -33,6 +33,76 @@ interface PersonDrawerProps {
 
 type DrawerTab = "transactions" | "init";
 type BalanceDir = "lending" | "borrowing";
+
+// ── Person-perspective effects ─────────────────────────────────────────────
+// A transaction's effect on THIS person's balance, mirroring
+// getPersonBalance() in finance-calculator.ts (delta to theyOweMe − iOweThem).
+// purchase / product_cost contribute 0: their unpaid part rides on the
+// auto-created linked borrowing row.
+export function personTxDelta(tx: ClientTransaction): number {
+  switch (tx.type) {
+    case "lending":
+    case "credit_sale":
+    case "commission":
+      return tx.amount;
+    case "collection":
+    case "write_off":
+      return -tx.amount;
+    case "sale_return":
+      return -(tx.amount - (tx.refundAmount ?? 0));
+    case "borrowing":
+      return -tx.amount;
+    case "repayment":
+      return tx.amount;
+    default:
+      return 0;
+  }
+}
+
+type PersonEffectKind = "receivable_up" | "receivable_down" | "payable_up" | "payable_down" | "none";
+
+/** Plain-language effect of a tx on this person's account + its color kind. */
+export function personTxEffect(tx: ClientTransaction): { kind: PersonEffectKind; phrase: string } {
+  switch (tx.type) {
+    case "lending":
+    case "credit_sale":
+    case "commission":
+      return { kind: "receivable_up", phrase: "زاد اللي لك عنده" };
+    case "collection":
+      return { kind: "receivable_down", phrase: "قلّ اللي لك عنده — حصّلت منه" };
+    case "write_off":
+      return { kind: "receivable_down", phrase: "قلّ اللي لك عنده — شطبت الدين" };
+    case "sale_return":
+      return { kind: "receivable_down", phrase: "قلّ اللي لك عنده — مرتجع بيع" };
+    case "borrowing":
+      return { kind: "payable_up", phrase: "زاد اللي عليك له" };
+    case "repayment":
+      return { kind: "payable_down", phrase: "قلّ اللي عليك له — سددت له" };
+    case "purchase":
+    case "product_cost":
+      if (tx.paidAmount !== undefined && tx.paidAmount < tx.amount) {
+        return { kind: "none", phrase: "جزء مدفوع والباقي آجل — أثره في حركة الاقتراض المرتبطة" };
+      }
+      return { kind: "none", phrase: "لا أثر مباشر على حسابه" };
+    default:
+      return { kind: "none", phrase: "لا أثر مباشر على حسابه" };
+  }
+}
+
+const PERSON_EFFECT_COLORS: Record<PersonEffectKind, string> = {
+  receivable_up: "text-emerald-500",
+  receivable_down: "text-sky-500",
+  payable_up: "text-rose-500",
+  payable_down: "text-emerald-500",
+  none: "text-text-primary",
+};
+
+/** "رصيده بعد الحركة" wording — same owesMe/iOwe language as the header. */
+function formatBalanceAfter(balance: number): string {
+  if (balance > 0) return `لك ${formatMoney(balance)}`;
+  if (balance < 0) return `عليك ${formatMoney(Math.abs(balance))}`;
+  return "مسوّى";
+}
 
 export default function PersonDrawer({ personId, onClose, onMutated, wallets }: PersonDrawerProps) {
   const [person, setPerson] = useState<PersonDetail | null>(null);
@@ -357,11 +427,22 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
           if (tx.quantity) payload.quantity = tx.quantity;
           if (tx.unitCost !== undefined) payload.unitCost = tx.unitCost;
         }
-        // Wallet
-        if (txEditWalletId) {
-          payload.walletId = txEditWalletId;
-        } else if (origWalletId) {
-          payload.walletId = origWalletId;
+        // Preserve paidAmount for product_cost so its wallet/person split
+        // survives the DELETE+POST edit (without it the server would treat
+        // the whole amount as unpaid and rebuild the full borrowing).
+        // NOTE: purchase edits through this same flow do NOT preserve
+        // paidAmount today — pre-existing behavior, left unchanged.
+        if (tx.type === "product_cost" && tx.paidAmount !== undefined) {
+          payload.paidAmount = tx.paidAmount;
+        }
+        // Wallet — skipped for a commission settled on a person: its POST
+        // validation requires exactly one of walletId / personId.
+        if (!(tx.type === "commission" && tx.personId)) {
+          if (txEditWalletId) {
+            payload.walletId = txEditWalletId;
+          } else if (origWalletId) {
+            payload.walletId = origWalletId;
+          }
         }
         // toWalletId (if transfer)
         if (tx.toWalletId) {
@@ -436,9 +517,21 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const owesMe = bal > 0;
   const iOwe = bal < 0;
 
+  // Running balance after each displayed tx (list is newest-first):
+  // balanceAfter(tx_i) = current balance − sum of deltas of all newer txs.
+  // Computed over the full loaded array, so load-more pages continue the walk.
+  const runningBalances: number[] = [];
+  if (person) {
+    let acc = person.balance;
+    for (const tx of person.transactions) {
+      runningBalances.push(Math.round(acc * 100) / 100);
+      acc -= personTxDelta(tx);
+    }
+  }
+
   // Whether a tx type typically has a wallet field
   const txHasWallet = (type: ClientTransaction["type"]) =>
-    !["credit_sale", "purchase", "write_off"].includes(type);
+    !["credit_sale", "purchase", "product_cost", "write_off"].includes(type);
 
   return (
     <Portal>
@@ -699,14 +792,31 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                       </p>
                     </div>
                   ) : (
-                    person.transactions.map((tx) => {
+                    <>
+                    <p className="text-[10px] text-text-muted px-1 pb-1">
+                      من الأحدث للأقدم — تحت كل حركة رصيد حسابه بعدها.
+                    </p>
+                    {person.transactions.map((tx, idx) => {
                       const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
                       const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
                       const productObj = typeof tx.productId === "object" ? tx.productId : null;
-                      const amountColor =
-                        tx.type === "purchase" ? "text-text-primary" :
-                          cfg.sign === "+" ? "text-emerald-500" :
-                            cfg.sign === "-" ? "text-rose-500" : "text-sky-500";
+                      const effect = personTxEffect(tx);
+                      const amountColor = PERSON_EFFECT_COLORS[effect.kind];
+                      const balanceAfter = runningBalances[idx] ?? person.balance;
+                      const isLinked = Boolean(tx.relatedTransactionId);
+                      const displayLabel =
+                        tx.type === "borrowing" && isLinked
+                          ? tx.notes?.startsWith("دين تكلفة إضافية")
+                            ? "دين تكلفة إضافية"
+                            : tx.notes?.startsWith("دين شراء")
+                              ? "دين شراء آجل"
+                              : cfg.label
+                          : cfg.label;
+                      const unpaidPart =
+                        (tx.type === "purchase" || tx.type === "product_cost") &&
+                        tx.paidAmount !== undefined && tx.paidAmount < tx.amount
+                          ? tx.amount - tx.paidAmount
+                          : null;
                       const isInit = !walletObj && (tx.type === "lending" || tx.type === "borrowing");
                       const isEditingThis = editingTxId === tx._id;
                       const isConfirmingDelete = confirmDeleteTxId === tx._id;
@@ -722,15 +832,26 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                             </div>
                             <div className="flex-1 min-w-0 space-y-0.5">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-bold">{cfg.label}</span>
+                                <span className="text-xs font-bold">{displayLabel}</span>
                                 {isInit && (
                                   <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
                                     تهيئة
                                   </span>
                                 )}
+                                {isLinked && (
+                                  <span className="text-[10px] bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                    مرتبطة تلقائيًا
+                                  </span>
+                                )}
+                                {unpaidPart !== null && (
+                                  <span className="text-[10px] bg-rose-500/10 text-rose-500 border border-rose-500/20 px-1.5 py-0.5 rounded-md font-bold shrink-0">
+                                    باقي آجل: {formatMoney(unpaidPart)}
+                                  </span>
+                                )}
                                 {productObj && (
                                   <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0">
                                     {productObj.name}
+                                    {tx.quantity ? ` ×${formatNumber(tx.quantity)}` : ""}
                                   </span>
                                 )}
                               </div>
@@ -741,19 +862,25 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                                     day: "numeric", month: "short", year: "numeric",
                                   })}
                                 </span>
-                                {tx.notes && <span className="truncate max-w-[120px]">{tx.notes}</span>}
                               </div>
+                              {/* Plain-language effect on THIS person's account */}
+                              <p className={`text-[11px] font-bold leading-relaxed ${PERSON_EFFECT_COLORS[effect.kind]}`}>
+                                {effect.phrase}
+                              </p>
+                              <p className="text-[10px] text-text-muted">
+                                رصيده بعد الحركة: {formatBalanceAfter(balanceAfter)}
+                              </p>
+                              {tx.notes && (
+                                <p className="text-[11px] text-text-muted leading-relaxed break-words">
+                                  {tx.notes}
+                                </p>
+                              )}
                             </div>
 
                             {/* Amount + action buttons */}
                             <div className="flex flex-col items-end gap-1.5 shrink-0">
 
                               <p className={`text-sm font-black leading-none ${amountColor}`}>
-                                {tx.type === "purchase"
-                                  ? "خالص"
-                                  : cfg.sign !== "⚖️" && cfg.sign !== "⇄"
-                                    ? cfg.sign
-                                    : ""}{" "}
                                 {formatMoney(tx.amount)}
                               </p>
 
@@ -913,7 +1040,8 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
                           )}
                         </div>
                       );
-                    })
+                    })}
+                    </>
                   )}
                 </div>
                 {/* ── Load More button ──────────────────────── */}

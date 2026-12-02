@@ -278,8 +278,8 @@ export default function FinancePage() {
   const localFiltered = transactions.filter((t) => {
     if (txFilter === "all") return true;
     if (txFilter === "expense") return t.type === "expense" || t.type === "withdrawal";
-    if (txFilter === "income") return t.type === "deposit" || t.type === "income" || t.type === "sale";
-    if (txFilter === "trading") return t.type === "purchase" || t.type === "sale" || t.type === "credit_sale";
+    if (txFilter === "income") return t.type === "deposit" || t.type === "income" || t.type === "sale" || t.type === "commission";
+    if (txFilter === "trading") return t.type === "purchase" || t.type === "product_cost" || t.type === "sale" || t.type === "credit_sale";
     if (txFilter === "debts") return ["lending", "borrowing", "collection", "credit_sale"].includes(t.type);
     if (txFilter === "transfer") return t.type === "transfer";
     return true;

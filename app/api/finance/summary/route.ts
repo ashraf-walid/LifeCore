@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
     // valued as (amount − replay COGS). Returns are ignored for this figure.
     const productTxs = await Transaction.find({
       productId: { $ne: null },
-      type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
+      type: { $in: ["purchase", "product_cost", "sale", "credit_sale", "sale_return", "purchase_return"] },
     })
       .sort({ date: 1, createdAt: 1 })
       .lean();
@@ -124,6 +124,28 @@ export async function GET(req: NextRequest) {
       }
     }
     profitThisMonth = roundTo2(profitThisMonth);
+
+    // Commission (broker) revenue — earned business income with no product
+    // COGS. Counted in full (both wallet-cash and on-person variants, any
+    // scope) toward business profit, exactly like sale profit.
+    const [commissionAllAgg, commissionMonthAgg] = await Promise.all([
+      Transaction.aggregate([
+        { $match: { type: "commission" } },
+        { $group: { _id: null, total: { $sum: "$amount" } } },
+      ]),
+      Transaction.aggregate([
+        {
+          $match: {
+            type: "commission",
+            date: { $gte: monthStart, $lt: monthEnd },
+          },
+        },
+        { $group: { _id: null, total: { $sum: "$amount" } } },
+      ]),
+    ]);
+    const commissionTotal = roundTo2(commissionAllAgg[0]?.total ?? 0);
+    const commissionThisMonth = roundTo2(commissionMonthAgg[0]?.total ?? 0);
+    profitThisMonth = roundTo2(profitThisMonth + commissionThisMonth);
 
     // Expense / income aggregates scoped by transaction.scope.
     const [bizExpAllAgg, bizExpMonthAgg, persIncomeMonthAgg, persExpenseMonthAgg] = await Promise.all([
@@ -174,7 +196,7 @@ export async function GET(req: NextRequest) {
     const incomeThisMonth = aggTotal(persIncomeMonthAgg);
     const expensesThisMonth = aggTotal(persExpenseMonthAgg);
 
-    const netProfit = roundTo2(realizedProfit - businessExpensesTotal);
+    const netProfit = roundTo2(realizedProfit + commissionTotal - businessExpensesTotal);
     const netProfitThisMonth = roundTo2(profitThisMonth - businessExpensesThisMonth);
     const netThisMonth = roundTo2(incomeThisMonth - expensesThisMonth);
 

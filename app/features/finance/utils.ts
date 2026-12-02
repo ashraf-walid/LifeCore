@@ -79,6 +79,22 @@ export const TRANSACTION_TYPE_CONFIG: Record<
     badgeClass: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20",
     sign: "-",
   },
+  product_cost: {
+    label: "تكلفة إضافية على منتج",
+    icon: "🔧",
+    textColor: "text-amber-500",
+    bgColor: "bg-amber-500/10",
+    badgeClass: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20",
+    sign: "-",
+  },
+  commission: {
+    label: "عمولة بيع",
+    icon: "💵",
+    textColor: "text-green-500",
+    bgColor: "bg-green-500/10",
+    badgeClass: "bg-green-500/15 text-green-600 dark:text-green-400 border border-green-500/20",
+    sign: "+",
+  },
   sale: {
     label: "بيع نقدي",
     icon: "🏷️",

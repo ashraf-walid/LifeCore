@@ -119,7 +119,7 @@ export async function GET(req: NextRequest) {
       FinancePerson.find().lean(),
       Transaction.find({
         productId: { $ne: null },
-        type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
+        type: { $in: ["purchase", "product_cost", "sale", "credit_sale", "sale_return", "purchase_return"] },
       })
         .sort({ date: 1, createdAt: 1 })
         .lean(),
@@ -416,10 +416,29 @@ export async function GET(req: NextRequest) {
           };
         });
 
+        // Commission (broker) revenue — mirrors /summary: counted in full
+        // as business profit (no COGS), lifetime or month-scoped.
+        const commissionTxs = await Transaction.find(
+          monthOnly
+            ? { type: "commission", date: { $gte: monthStart, $lt: monthEnd } }
+            : { type: "commission" }
+        )
+          .sort({ date: 1 })
+          .lean();
+        const commissionRows: BreakdownItem[] = commissionTxs.map((tx) => ({
+          label: "عمولة بيع",
+          sublabel: fmtDate(tx.date),
+          value: roundTo2(tx.amount || 0),
+          ref: { type: "transaction", id: String(tx._id) },
+        }));
+        const commissionTotal = roundTo2(
+          commissionTxs.reduce((s, t) => s + (t.amount || 0), 0)
+        );
+
         const expensesTotal = roundTo2(
           (monthOnly ? bizExpMonth : bizExpAll).reduce((s, t) => s + (t.amount || 0), 0)
         );
-        const profitBase = monthOnly ? roundTo2(monthProfit) : realizedProfit;
+        const profitBase = roundTo2((monthOnly ? roundTo2(monthProfit) : realizedProfit) + commissionTotal);
         const total = roundTo2(profitBase - expensesTotal);
 
         result = {
@@ -428,11 +447,11 @@ export async function GET(req: NextRequest) {
           definition:
             "ربح الصفقات المباعة (سعر البيع − متوسط التكلفة) ناقص مصروفات التجارة.",
           formula: [
-            { label: monthOnly ? "أرباح مبيعات الشهر" : "أرباح المبيعات", value: profitBase, op: "+" },
+            { label: monthOnly ? "أرباح مبيعات وعمولات الشهر" : "أرباح المبيعات والعمولات", value: profitBase, op: "+" },
             { label: "مصروفات التجارة", value: expensesTotal, op: "-" },
             { label: monthOnly ? "ربح الشهر" : "صافي الربح", value: total, op: "=" },
           ],
-          items: [...sales, ...expenseRows],
+          items: [...sales, ...commissionRows, ...expenseRows],
           total,
           emptyMessage: "لا توجد مبيعات أو مصروفات في هذه الفترة.",
         };

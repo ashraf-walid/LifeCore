@@ -141,6 +141,8 @@ export type TransactionType =
   | "credit_sale"      // بيع آجل — credit/installment sale: product -, person debt +, wallet unchanged
   | "sale_return"      // مرتجع بيع — customer returns goods: wallet - (refund), product +, COGS reversed
   | "purchase_return"  // مرتجع شراء — return goods to vendor: wallet + (refund), product -
+  | "product_cost"     // تكلفة إضافية على منتج — extra cost capitalized into a product (e.g. repair): quantity unchanged, moving average cost rises; settled from wallet and/or on a person's account (unpaid part auto-creates a linked borrowing, like a credit purchase)
+  | "commission"       // عمولة بيع — broker commission for selling someone else's goods: no product/stock; cash into a wallet OR receivable on a person (they owe you, settled by collection)
 
   // ─── Person (Debtor/Creditor) Transactions ───
   | "lending"          // إقراض — lend money to someone: wallet -, person debt + (they owe you)

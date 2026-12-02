@@ -173,6 +173,7 @@ export async function deriveTransactionScope(
  * Perpetual Moving Average (المتوسط المرجح المتحرك)
  * Chronologically replays transactions (ordered by date ASC, createdAt ASC):
  * - purchase: adds quantity and total cost; updates moving averageCost.
+ * - product_cost: adds total cost only (no quantity) — raises moving averageCost.
  * - sale / credit_sale: derives COGS based on moving averageCost at the moment of sale;
  *   deducts COGS from totalCost and quantity; locks in realized profit.
  *   STORES computed unitCost in salesCOGS map (NOT read from DB).
@@ -221,6 +222,14 @@ export function replayProductTransactions(
         quantity = 0;
         totalCost = 0;
         averageCost = 0;
+      }
+    } else if (tx.type === "product_cost") {
+      // Extra cost capitalized into the product (e.g. repair after a fault):
+      // total cost rises, quantity unchanged → moving average cost rises,
+      // so later sales compute COGS from the higher average.
+      totalCost += a;
+      if (quantity > EPS) {
+        averageCost = totalCost / quantity;
       }
     } else if (tx.type === "sale" || tx.type === "credit_sale") {
       // Compute unitCost NOW from current averageCost (not from DB!)
@@ -328,7 +337,7 @@ export async function getProductStockAndCost(
     Product.findById(oid).session(options.session || null).select("purchasePrice").lean(),
     Transaction.find({
       productId: oid,
-      type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
+      type: { $in: ["purchase", "product_cost", "sale", "credit_sale", "sale_return", "purchase_return"] },
     })
       .session(options.session || null)
       .sort({ date: 1, createdAt: 1 })
@@ -363,7 +372,11 @@ export async function getProductStock(productId: Types.ObjectId | string): Promi
  * (Note: credit_sale does not touch wallet balance)
  */
 export function walletCashAmount(tx: { type: string; amount: number; paidAmount?: number }) {
-  return tx.type === "purchase" ? (tx.paidAmount ?? tx.amount) : tx.amount;
+  // purchase & product_cost: the wallet only pays the settled (paid) part;
+  // any unpaid remainder rides on a linked borrowing against a person.
+  return tx.type === "purchase" || tx.type === "product_cost"
+    ? (tx.paidAmount ?? tx.amount)
+    : tx.amount;
 }
 
 export async function getWalletBalance(
@@ -375,7 +388,7 @@ export async function getWalletBalance(
   // Fetch all transactions that affect this wallet
   const transactions = await Transaction.find({
     $or: [
-      { walletId: oid, type: { $in: ["income", "deposit", "borrowing", "collection", "sale", "purchase_return", "withdrawal", "expense", "lending", "purchase", "repayment", "transfer", "sale_return"] } },
+      { walletId: oid, type: { $in: ["income", "commission", "deposit", "borrowing", "collection", "sale", "purchase_return", "withdrawal", "expense", "lending", "purchase", "product_cost", "repayment", "transfer", "sale_return"] } },
       { toWalletId: oid, type: "transfer" },
     ],
   })
@@ -383,8 +396,8 @@ export async function getWalletBalance(
     .lean();
 
   let balance = 0;
-  const INFLOW_TYPES = new Set(["income", "deposit", "borrowing", "collection", "sale", "purchase_return"]);
-  const OUTFLOW_TYPES = new Set(["withdrawal", "expense", "lending", "purchase", "repayment"]);
+  const INFLOW_TYPES = new Set(["income", "commission", "deposit", "borrowing", "collection", "sale", "purchase_return"]);
+  const OUTFLOW_TYPES = new Set(["withdrawal", "expense", "lending", "purchase", "product_cost", "repayment"]);
 
   for (const tx of transactions) {
     const isTransferIn = tx.type === "transfer" && tx.toWalletId?.toString() === oid.toString();
@@ -413,7 +426,9 @@ export async function getWalletBalance(
  * Compute net balance for a financial contact (person):
  *
  * Positive (+) = person owes YOU money (يدين لك):
- *   Sources: lending (أقرضته), credit_sale (بعت له بالآجل)
+ *   Sources: lending (أقرضته), credit_sale (بعت له بالآجل), commission (عمولة مستحقة عند شخص)
+ *   Note: purchase / product_cost contribute 0 here — their unpaid part is
+ *   carried by the auto-created linked borrowing transaction.
  *   Reduced by: collection (تحصّلت منه), write_off (شطبت دينه)
  *   Also reduced by: sale_return debt reduction (إرجاع بضاعة آجلة)
  *
@@ -435,7 +450,7 @@ export async function getPersonBalance(
   // Fetch all transactions affecting this person
   const transactions = await Transaction.find({
     personId: oid,
-    type: { $in: ["lending", "credit_sale", "collection", "write_off", "sale_return", "borrowing", "repayment"] },
+    type: { $in: ["lending", "credit_sale", "commission", "collection", "write_off", "sale_return", "borrowing", "repayment"] },
   })
     .session(options.session || null)
     .lean();
@@ -444,7 +459,7 @@ export async function getPersonBalance(
   let iOweThem = 0;
 
   for (const tx of transactions) {
-    if (tx.type === "lending" || tx.type === "credit_sale") {
+    if (tx.type === "lending" || tx.type === "credit_sale" || tx.type === "commission") {
       // They owe me (debt increases)
       theyOweMe += tx.amount;
     } else if (tx.type === "collection" || tx.type === "write_off") {
@@ -479,7 +494,7 @@ export async function getAllProductsWithStock(
     Product.find().session(options.session || null).sort({ name: 1 }).lean(),
     Transaction.find({
       productId: { $ne: null },
-      type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
+      type: { $in: ["purchase", "product_cost", "sale", "credit_sale", "sale_return", "purchase_return"] },
     })
       .session(options.session || null)
       .sort({ date: 1, createdAt: 1 })
@@ -557,7 +572,7 @@ export async function checkProductTemporalIntegrity(
 
   const dbTxs = await Transaction.find({
     productId: oid,
-    type: { $in: ["purchase", "sale", "credit_sale", "sale_return", "purchase_return"] },
+    type: { $in: ["purchase", "product_cost", "sale", "credit_sale", "sale_return", "purchase_return"] },
   })
     .session(options.session || null)
     .sort({ date: 1, createdAt: 1 })
@@ -602,9 +617,9 @@ export async function checkProductTemporalIntegrity(
         const t = tx.type;
         const isXferIn = t === "transfer" && !!tx.toWalletId;
         const isXferOut = t === "transfer" && !!tx.walletId && !tx.toWalletId;
-        if (t === "income" || t === "deposit" || t === "borrowing" || t === "collection" ||
+        if (t === "income" || t === "commission" || t === "deposit" || t === "borrowing" || t === "collection" ||
           t === "sale" || t === "purchase_return" || isXferIn) return 0;
-        if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" ||
+        if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" || t === "product_cost" ||
           t === "repayment" || t === "sale_return" || isXferOut) return 2;
         return 1;
       };
@@ -665,7 +680,7 @@ export async function checkWalletTemporalIntegrity(
     $or: [
       {
         walletId: oid,
-        type: { $in: ["income", "deposit", "borrowing", "collection", "sale", "purchase_return", "withdrawal", "expense", "lending", "purchase", "repayment", "transfer", "sale_return"] },
+        type: { $in: ["income", "commission", "deposit", "borrowing", "collection", "sale", "purchase_return", "withdrawal", "expense", "lending", "purchase", "product_cost", "repayment", "transfer", "sale_return"] },
       },
       { toWalletId: oid, type: "transfer" },
     ],
@@ -700,9 +715,9 @@ export async function checkWalletTemporalIntegrity(
         const t = tx.type;
         const isXferIn = t === "transfer" && !!tx.toWalletId;
         const isXferOut = t === "transfer" && !!tx.walletId && !tx.toWalletId;
-        if (t === "income" || t === "deposit" || t === "borrowing" || t === "collection" ||
+        if (t === "income" || t === "commission" || t === "deposit" || t === "borrowing" || t === "collection" ||
           t === "sale" || t === "purchase_return" || isXferIn) return 0;
-        if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" ||
+        if (t === "withdrawal" || t === "expense" || t === "lending" || t === "purchase" || t === "product_cost" ||
           t === "repayment" || t === "sale_return" || isXferOut) return 2;
         return 1;
       };
@@ -723,13 +738,13 @@ export async function checkWalletTemporalIntegrity(
   // deposit: external money (gifts, found) → INFLOW
   // purchase_return: vendor refunds money → INFLOW
   // sale_return: uses refundAmount field (actual cash refunded to customer) → OUTFLOW
-  const INFLOW_TYPES = new Set(["income", "deposit", "borrowing", "collection", "sale", "purchase_return"]);
-  const OUTFLOW_TYPES = new Set(["withdrawal", "expense", "lending", "purchase", "repayment"]);
+  const INFLOW_TYPES = new Set(["income", "commission", "deposit", "borrowing", "collection", "sale", "purchase_return"]);
+  const OUTFLOW_TYPES = new Set(["withdrawal", "expense", "lending", "purchase", "product_cost", "repayment"]);
   const TYPE_NAMES_AR: Record<string, string> = {
     income: "مدخل", deposit: "إيداع خارجي", borrowing: "اقتراض",
     collection: "تحصيل", sale: "بيع نقدي", purchase_return: "مرتجع شراء",
     withdrawal: "سحب نهائي", expense: "مصروف", lending: "إقراض",
-    purchase: "شراء أصل", repayment: "سداد قرض",
+    purchase: "شراء أصل", product_cost: "تكلفة إضافية على منتج", commission: "عمولة بيع", repayment: "سداد قرض",
     transfer: "تحويل محافظ", sale_return: "مرتجع بيع",
   };
 
@@ -842,7 +857,7 @@ export async function checkPersonTemporalIntegrity(
   // Fetch all transactions affecting this person's "they owe me" balance
   const dbTxs = await Transaction.find({
     personId: oid,
-    type: { $in: ["lending", "credit_sale", "collection", "write_off", "borrowing", "repayment", "sale_return"] },
+    type: { $in: ["lending", "credit_sale", "commission", "collection", "write_off", "borrowing", "repayment", "sale_return"] },
   })
     .session(options.session || null)
     .sort({ date: 1, createdAt: 1 })
@@ -871,7 +886,7 @@ export async function checkPersonTemporalIntegrity(
 
       const flowGroup = (tx: TxRow | (typeof txs)[number]) => {
         const t = tx.type;
-        if (t === "lending" || t === "credit_sale" || t === "borrowing") return 0;
+        if (t === "lending" || t === "credit_sale" || t === "commission" || t === "borrowing") return 0;
         if (t === "collection" || t === "write_off" || t === "repayment") return 2;
         return 1;
       };
@@ -895,7 +910,7 @@ export async function checkPersonTemporalIntegrity(
     const amt = tx.amount;
 
     // They owe me (debt increases)
-    if (tx.type === "lending" || tx.type === "credit_sale") {
+    if (tx.type === "lending" || tx.type === "credit_sale" || tx.type === "commission") {
       theyOweMe += amt;
     }
     // They owe me (debt decreases)
@@ -1173,6 +1188,9 @@ const TYPE_NAMES_AR: Record<string, string> = {
   purchase_return: "مرتجع شراء",
   collection: "تحصيل",
   repayment: "سداد",
+  borrowing: "اقتراض",
+  product_cost: "تكلفة إضافية على منتج",
+  commission: "عمولة بيع",
 };
 
 // ─────────────────────────────────────────────

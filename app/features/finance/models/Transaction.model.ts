@@ -34,6 +34,8 @@ const TransactionSchema = new Schema<ITransaction>(
         "repayment",       // سداد دين — debt payment made
         "sale_return",     // مرتجع بيع — customer return
         "purchase_return", // مرتجع شراء — supplier return
+        "product_cost",    // تكلفة إضافية على منتج — extra cost (e.g. repair) capitalized into product cost, no quantity change
+        "commission",      // عمولة بيع — broker commission: wallet inflow OR receivable on a person
         "write_off",       // شطب دين معدوم — bad debt write-off
       ],
       required: [true, "Transaction type is required"],

@@ -57,6 +57,24 @@ function validateBody(body: Record<string, unknown>): string | null {
       if (paidAmount && amount && Number(paidAmount) > Number(amount)) return "المبلغ المدفوع لا يمكن أن يتجاوز إجمالي مبلغ الشراء.";
       break;
 
+    case "product_cost":
+      // Extra cost on a product (e.g. repair) — settled exactly like a purchase:
+      // from a wallet, fully on a person, or part wallet / part person.
+      if (!productId) return "التكلفة الإضافية تحتاج إلى تحديد المنتج (productId).";
+      if (quantity) return "التكلفة الإضافية على منتج لا تحتوي على كمية.";
+      if (!walletId && !personId) return "التكلفة الإضافية تحتاج إلى محفظة (walletId) أو تحديد شخص (personId) للتسجيل الآجل.";
+      if (paidAmount && Number(paidAmount) > 0 && !walletId) return "عند الدفع الجزئي يجب تحديد المحفظة (walletId).";
+      if (paidAmount && amount && Number(paidAmount) > Number(amount)) return "المبلغ المدفوع لا يمكن أن يتجاوز إجمالي التكلفة الإضافية.";
+      break;
+
+    case "commission":
+      // Broker commission — exactly one settlement target: a wallet (cash)
+      // OR a person (receivable on their account). Never both, never neither.
+      if (!amount || Number(amount) <= 0) return "العمولة تحتاج إلى مبلغ أكبر من الصفر.";
+      if (walletId && personId) return "العمولة تُسوّى إما في محفظة أو على حساب شخص، وليس الاثنين معاً.";
+      if (!walletId && !personId) return "العمولة تحتاج إلى محفظة (walletId) للاستلام النقدي أو شخص (personId) للتسجيل الآجل.";
+      break;
+
     case "sale":
       if (!walletId) return "البيع النقدي يحتاج إلى محفظة استلام (walletId).";
       if (!productId) return "البيع يحتاج إلى تحديد المنتج (productId).";
@@ -248,6 +266,7 @@ export async function POST(req: NextRequest) {
     if (
       (type === "credit_sale" || type === "lending" || type === "collection" ||
         type === "write_off" || type === "borrowing" || type === "repayment" ||
+        type === "commission" ||
         (type === "sale_return" && body.personId)) &&
       body.personId
     ) {
@@ -289,7 +308,7 @@ export async function POST(req: NextRequest) {
     // sale_return: only check if walletId is present (cash return).
     // For sale_return: pass refundAmount (the actual cash outflow) to the injector,
     // since that's what determines the wallet impact (different from amount = goods value).
-    const WALLET_DEBIT_TYPES: TransactionType[] = ["withdrawal", "expense", "lending", "purchase", "repayment"];
+    const WALLET_DEBIT_TYPES: TransactionType[] = ["withdrawal", "expense", "lending", "purchase", "product_cost", "repayment"];
     const shouldCheckWallet =
       WALLET_DEBIT_TYPES.includes(type as TransactionType) ||
       (type === "sale_return" && body.walletId);
@@ -314,7 +333,7 @@ export async function POST(req: NextRequest) {
         walletId: new Types.ObjectId(body.walletId),
       };
 
-      if (type === "purchase" && rawPaidAmount !== undefined) {
+      if ((type === "purchase" || type === "product_cost") && rawPaidAmount !== undefined) {
         injectRow.paidAmount = Number(rawPaidAmount);
       }
       if (type === "sale_return" && body.refundAmount !== undefined) {
@@ -387,8 +406,11 @@ export async function POST(req: NextRequest) {
     }
     if (body.productId && Types.ObjectId.isValid(body.productId)) {
       txPayload.productId = new Types.ObjectId(body.productId);
-      // Round quantity to 3 decimal places (supports gold grams and similar fractional units)
-      txPayload.quantity = Math.round(Number(quantity) * 1000) / 1000;
+      // Round quantity to 3 decimal places (supports gold grams and similar fractional units).
+      // Only when a quantity was actually sent — product_cost carries none.
+      if (quantity !== undefined && quantity !== null) {
+        txPayload.quantity = Math.round(Number(quantity) * 1000) / 1000;
+      }
       if (body.unitCost !== undefined) txPayload.unitCost = Number(body.unitCost);
     }
     if (body.categoryId && Types.ObjectId.isValid(body.categoryId)) {
@@ -413,11 +435,12 @@ export async function POST(req: NextRequest) {
     const { transaction, downPaymentTransaction, borrowingTransaction } = await withTransactionSafe(async (session) => {
       const sessionOpt = session ? { session } : {};
 
-      // ── Credit Purchase: adjust amount to paidAmount if partial payment ──
-      // For credit purchases with personId, the main purchase transaction amount
-      // equals paidAmount (wallet outflow). The unpaid portion creates a borrowing.
+      // ── Credit Purchase / Product Cost: adjust amount to paidAmount if partial payment ──
+      // For credit purchases (and product_cost, which settles identically) with
+      // personId, the main transaction amount stays the total; the wallet outflow
+      // is paidAmount (see walletCashAmount). The unpaid portion creates a borrowing.
       const purchasePaidNum = rawPaidAmount ? Number(rawPaidAmount) : 0;
-      const isPurchaseWithPerson = type === "purchase" && body.personId && Types.ObjectId.isValid(body.personId);
+      const isPurchaseWithPerson = (type === "purchase" || type === "product_cost") && body.personId && Types.ObjectId.isValid(body.personId);
       const purchaseUnpaid = isPurchaseWithPerson
         ? Number(body.amount) - purchasePaidNum
         : 0;
@@ -472,13 +495,15 @@ export async function POST(req: NextRequest) {
 
         // Create borrowing: money borrowed from supplier (person) → your liability
         // Note: walletId is omitted because this is merchandise credit, not a cash loan into the wallet
+        const borrowNotesPrefix = type === "product_cost" ? "دين تكلفة إضافية" : "دين شراء";
+        const borrowNotesFallback = type === "product_cost" ? "تكلفة إضافية آجلة" : "شراء آجل";
         const borrowPayload: Record<string, unknown> = {
           type: "borrowing",
           amount: purchaseUnpaid,
           personId: new Types.ObjectId(body.personId),
           relatedTransactionId: tx._id,
           date: txDate,
-          notes: `دين شراء - ${body.notes ? body.notes.trim() : "شراء آجل"}`,
+          notes: `${borrowNotesPrefix} - ${body.notes ? body.notes.trim() : borrowNotesFallback}`,
         };
         if (scopeResult.scope) borrowPayload.scope = scopeResult.scope;
 

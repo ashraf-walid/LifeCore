@@ -261,6 +261,133 @@ export async function PUT(req: NextRequest, { params }: RouteContext) {
       return NextResponse.json(updated);
     }
 
+    // ── Product Cost Type Handling (mirrors Purchase, minus quantity) ──
+    // Settlement is identical to a purchase: wallet pays paidAmount, the
+    // unpaid remainder is a linked borrowing against the person. Quantity
+    // never changes, so no product temporal check is needed.
+    if (type === "product_cost") {
+      const prodId = productId || existing.productId?.toString();
+
+      if (!prodId) {
+        return NextResponse.json({ error: "التكلفة الإضافية تحتاج إلى تحديد المنتج." }, { status: 400 });
+      }
+
+      // Check payment & person debt (same rules as purchase)
+      const targetPersonId = personId || existing.personId?.toString();
+      const purchasePaidNum = rawPaidAmount !== undefined
+        ? Number(rawPaidAmount)
+        : (walletId ? numAmount : 0);
+      const isCostWithPerson = Boolean(targetPersonId && Types.ObjectId.isValid(targetPersonId));
+      const costUnpaid = isCostWithPerson
+        ? Math.max(0, numAmount - purchasePaidNum)
+        : 0;
+
+      const targetWalletId = purchasePaidNum > 0 ? (walletId || existing.walletId?.toString()) : null;
+      if (purchasePaidNum > 0 && !targetWalletId) {
+        return NextResponse.json({ error: "يرجى اختيار المحفظة للدفع." }, { status: 400 });
+      }
+
+      if (purchasePaidNum < 0 || purchasePaidNum > numAmount) {
+        return NextResponse.json({ error: "المبلغ المدفوع يجب أن يكون بين 0 وإجمالي التكلفة الإضافية." }, { status: 400 });
+      }
+
+      if (targetWalletId) {
+        const walletErr = await checkWalletTemporalIntegrity(targetWalletId, {
+          exclude: existing._id,
+          inject: {
+            type: "product_cost",
+            date: txDate,
+            amount: purchasePaidNum,
+            walletId: new Types.ObjectId(targetWalletId),
+          },
+        });
+        if (walletErr) {
+          return NextResponse.json({ error: walletErr }, { status: 422 });
+        }
+      }
+
+      // Update existing transaction
+      existing.type = "product_cost";
+      existing.amount = numAmount;
+      if (isCostWithPerson && costUnpaid > 0) existing.paidAmount = purchasePaidNum;
+      else existing.set("paidAmount", undefined);
+      existing.date = txDate;
+      existing.notes = notes?.trim() || undefined;
+      existing.productId = new Types.ObjectId(prodId);
+      existing.set("quantity", undefined);
+      if (categoryId && Types.ObjectId.isValid(categoryId)) {
+        existing.categoryId = new Types.ObjectId(categoryId);
+      } else {
+        existing.set("categoryId", undefined);
+      }
+      if (targetPersonId) {
+        existing.personId = new Types.ObjectId(targetPersonId);
+      } else {
+        existing.set("personId", undefined);
+      }
+      if (isCostWithPerson && purchasePaidNum === 0) {
+        // Fully on the person's account — no wallet outflow
+        existing.set("walletId", undefined);
+      } else if (targetWalletId && purchasePaidNum > 0) {
+        existing.walletId = new Types.ObjectId(targetWalletId);
+      } else {
+        existing.set("walletId", undefined);
+      }
+
+      // Scope: product-linked → derived from product.role.
+      const costScope = await deriveTransactionScope({
+        type: "product_cost",
+        productId: prodId,
+        categoryId: null,
+        personId: targetPersonId,
+        bodyScope: body.scope,
+      });
+      if (!costScope.ok) {
+        return NextResponse.json({ error: costScope.error }, { status: 400 });
+      }
+      if (costScope.scope) existing.scope = costScope.scope;
+
+      await existing.save();
+
+      // Manage linked borrowing transaction for the unpaid part
+      const linkedBorrowing = await Transaction.findOne({
+        relatedTransactionId: existing._id,
+        type: "borrowing",
+      });
+
+      if (isCostWithPerson && costUnpaid > 0) {
+        if (linkedBorrowing) {
+          linkedBorrowing.amount = costUnpaid;
+          linkedBorrowing.personId = new Types.ObjectId(targetPersonId);
+          linkedBorrowing.date = txDate;
+          linkedBorrowing.notes = `دين تكلفة إضافية (تعديل) - ${notes ? notes.trim() : "تكلفة إضافية آجلة"}`;
+          linkedBorrowing.set("walletId", undefined);
+          await linkedBorrowing.save();
+        } else {
+          await Transaction.create({
+            type: "borrowing",
+            amount: costUnpaid,
+            personId: new Types.ObjectId(targetPersonId),
+            relatedTransactionId: existing._id,
+            date: txDate,
+            notes: `دين تكلفة إضافية (تعديل) - ${notes ? notes.trim() : "تكلفة إضافية آجلة"}`,
+          });
+        }
+      } else if (linkedBorrowing) {
+        await Transaction.deleteOne({ _id: linkedBorrowing._id });
+      }
+
+      const updatedCost = await Transaction.findById(existing._id)
+        .populate("walletId", "name type")
+        .populate("toWalletId", "name type")
+        .populate("personId", "name phone")
+        .populate("productId", "name purchasePrice")
+        .populate("categoryId", "name")
+        .lean();
+
+      return NextResponse.json(updatedCost);
+    }
+
     // ── Generic fallback for other transaction types ──
     if (existing.productId) {
       const prodErr = await checkProductTemporalIntegrity(existing.productId, {
