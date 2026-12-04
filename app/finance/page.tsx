@@ -38,6 +38,19 @@ const TABS: { id: ActiveTab; label: string; icon: string }[] = [
   { id: "debts", label: "الديون", icon: "🤝" },
 ];
 
+/** One row of GET /api/finance/dues — an installment needing attention. */
+interface DueItem {
+  personId: string;
+  name: string;
+  planAmount: number;
+  state: "overdue" | "ok";
+  overdueAmount: number;
+  monthsBehind: number;
+  nextDue: string | null;
+  balance: number;
+  daysUntilDue?: number;
+}
+
 type TxFilterId = "all" | "expense" | "income" | "trading" | "debts" | "transfer";
 
 const TX_FILTERS: { id: TxFilterId; label: string }[] = [
@@ -246,6 +259,29 @@ export default function FinancePage() {
     loading, refreshing, invalidate,
     loadMoreTransactions, txHasMore, txLoadingMore, txLoading,
   } = useFinanceData(authStatus === "authenticated", scope, month);
+
+  // ── Installment dues (overdue + due within 3 days) ─────────
+  // Fetched from /api/finance/dues whenever the persons list reloads — which
+  // is exactly what invalidate() triggers after every mutation — so the
+  // section always reflects the latest collections and payments.
+  const [dues, setDues] = useState<DueItem[]>([]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    void (async () => {
+      try {
+        const res = await fetch("/api/finance/dues");
+        if (!res.ok) {
+          setDues([]);
+          return;
+        }
+        const data = await res.json();
+        setDues(Array.isArray(data?.dues) ? data.dues : []);
+      } catch {
+        // silent — the section simply stays hidden
+      }
+    })();
+  }, [authStatus, persons]);
 
   // The month the navigator shows. Everything month-scoped below (hero captions,
   // breakdown sheet) reads it, so the label and the figures always agree.
@@ -650,6 +686,70 @@ export default function FinancePage() {
               ))}
             </div>
           </>
+        )}
+
+        {/* ── Dues: overdue + upcoming installments ─────────── */}
+        {dues.length > 0 && (
+          <div className="space-y-2">
+            <h3 className="text-sm font-bold flex items-center gap-1.5">
+              <span>🔔</span>
+              <span>مستحقات قريبة ومتأخرات</span>
+              <span className="min-w-5 h-5 px-1.5 flex items-center justify-center rounded-full bg-rose-500 text-white text-[10px] leading-none">
+                {dues.length}
+              </span>
+            </h3>
+            <div className="space-y-2">
+              {dues.map((d) => {
+                const isOverdue = d.state === "overdue";
+                const dueLabel = d.nextDue
+                  ? new Date(d.nextDue).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })
+                  : "";
+                const whenLabel =
+                  d.daysUntilDue === 0
+                    ? "اليوم"
+                    : d.daysUntilDue === 1
+                      ? "بكرة"
+                      : d.daysUntilDue === 2
+                        ? "بعد يومين"
+                        : `بعد ${d.daysUntilDue} أيام`;
+                return (
+                  <button
+                    key={d.personId}
+                    type="button"
+                    onClick={() => setSelectedPersonId(d.personId)}
+                    className={`w-full bg-surface border p-3.5 rounded-2xl flex items-center gap-3 shadow-2xs active:scale-[0.98] transition-transform text-right cursor-pointer ${isOverdue ? "border-rose-500/30" : "border-amber-500/30"
+                      }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${isOverdue
+                        ? "bg-rose-500/10 border border-rose-500/20 text-rose-500"
+                        : "bg-amber-500/10 border border-amber-500/20 text-amber-500"
+                        }`}
+                    >
+                      {isOverdue ? "⚠️" : "⏰"}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h4 className="text-sm font-bold truncate">{d.name}</h4>
+                      <p className={`text-[11px] mt-0.5 ${isOverdue ? "text-rose-500 font-bold" : "text-amber-600 dark:text-amber-400 font-bold"}`}>
+                        {isOverdue
+                          ? `قسط متأخر ${formatMoney(d.overdueAmount)} — متأخر ${d.monthsBehind} ${d.monthsBehind === 1 ? "شهر" : "أشهر"}`
+                          : `قسط ${formatMoney(d.planAmount)} مستحق ${dueLabel} (${whenLabel})`}
+                      </p>
+                    </div>
+                    <div className="text-left shrink-0 flex items-center gap-2">
+                      <div>
+                        <p className="text-[10px] text-text-muted font-bold leading-none mb-0.5">يدين لك</p>
+                        <p className="text-sm font-black leading-none text-emerald-500">
+                          {formatMoney(d.balance)}
+                        </p>
+                      </div>
+                      <span className="text-text-muted text-xs opacity-50">›</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         )}
 
         {/* ── Tab Bar — icon + short label, no overflow ──────── */}

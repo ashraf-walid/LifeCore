@@ -6,12 +6,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { supabase, getOrCreateClientId } from "./supabase";
+import { formatMoney } from "@/features/finance/utils";
+import { buildInstallmentReminderSpecs } from "@/features/finance/services/dues";
 
 interface ScheduledReminderUpsert {
   id: string; // generated uniquely per reminder target and trigger day
   client_id: string;
   target_id: string;
-  type: "birthday" | "event" | "mission";
+  type: "birthday" | "event" | "mission" | "installment";
   title: string;
   body: string;
   notify_at: string; // ISO timestamp
@@ -247,8 +249,74 @@ export async function syncRemindersToSupabase(): Promise<void> {
     console.warn("syncRemindersToSupabase: mission processing failed", err);
   }
 
+  // ── D. Process Finance Installments ──
+  // Finance data is server-side (MongoDB); the persons endpoint already
+  // returns balance + installmentStatus, so no installment math happens here.
+  // If finance is locked/unreachable the fetch fails and we skip silently —
+  // and, importantly, we do NOT prune existing installment rows in that case.
+  let financeSyncOk = false;
+  const generatedInstallmentIds = new Set<string>();
+  try {
+    const res = await fetch("/api/finance/persons");
+    if (res.ok) {
+      const persons = await res.json();
+      if (Array.isArray(persons)) {
+        financeSyncOk = true;
+        for (const person of persons) {
+          const specs = buildInstallmentReminderSpecs(person, formatMoney, new Date());
+          for (const spec of specs) {
+            generatedInstallmentIds.add(spec.id);
+            remindersToUpsert.push({
+              id: spec.id,
+              client_id: clientId,
+              target_id: spec.targetId,
+              type: "installment",
+              title: spec.title,
+              body: spec.body,
+              notify_at: spec.notifyAt,
+              url: "/finance",
+            });
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("syncRemindersToSupabase: installment processing failed", err);
+  }
+
+  // Prune unsent installment rows that were not regenerated this run
+  // (plan settled, removed, or its due/overdue state changed). Scoped to
+  // type "installment" only — other reminder types are untouched — and only
+  // when the finance fetch succeeded, so a locked finance section can never
+  // wipe valid reminders.
+  const pruneInstallmentReminders = async (): Promise<void> => {
+    if (!financeSyncOk) return;
+    try {
+      const { data: cloudInstallments, error } = await supabase
+        .from("scheduled_reminders")
+        .select("id")
+        .eq("client_id", clientId)
+        .eq("type", "installment")
+        .eq("is_sent", false);
+      if (error || !cloudInstallments) return;
+      const staleIds = cloudInstallments
+        .map((r) => r.id)
+        .filter((id) => !generatedInstallmentIds.has(id));
+      if (staleIds.length > 0) {
+        await supabase.from("scheduled_reminders").delete().in("id", staleIds);
+      }
+    } catch (err) {
+      console.warn("syncRemindersToSupabase: installment prune failed", err);
+    }
+  };
+
   // 3. Write reminders to Supabase
-  if (remindersToUpsert.length === 0) return;
+  if (remindersToUpsert.length === 0) {
+    // Nothing to upsert — still prune stale installment rows (e.g. every
+    // plan was settled) when the finance fetch succeeded.
+    await pruneInstallmentReminders();
+    return;
+  }
 
   try {
     // Break upsert into chunks to avoid large requests
@@ -292,6 +360,9 @@ export async function syncRemindersToSupabase(): Promise<void> {
     if (idsToDelete.length > 0) {
       await supabase.from("scheduled_reminders").delete().in("id", idsToDelete);
     }
+
+    // Prune stale installment reminders (settled/changed plans)
+    await pruneInstallmentReminders();
 
   } catch (err) {
     console.warn("syncRemindersToSupabase database sync failure:", err);
