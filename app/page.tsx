@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import AppShell from "@/components/layout/AppShell";
 import { usePeopleStore } from "@/features/people/store/people.store";
 import { useSettingsStore } from "@/features/settings/store/settings.store";
@@ -13,6 +13,34 @@ export default function HomePage() {
   const { settings, loadSettings } = useSettingsStore();
   const { upcomingEvents, loadUpcomingEvents } = usePeopleEventsStore();
   const { missions, loadMissions } = useMissionsStore();
+
+  // Installment dues summary for the home strip — the full list lives
+  // in the finance page; here only "is there anything needing me?".
+  const [dues, setDues] = useState<
+    { personId: string; state: "overdue" | "ok"; balance: number }[]
+  >([]);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/finance/dues");
+        if (!res.ok) return;
+        const data = await res.json();
+        setDues(Array.isArray(data?.dues) ? data.dues : []);
+      } catch {
+        // silent — the strip simply stays hidden
+      }
+    })();
+  }, []);
+  const overdueDues = dues.filter((d) => d.state === "overdue").length;
+  const duesTotal = dues.reduce((sum, d) => sum + (d.balance || 0), 0);
+
+  // The single oldest unfinished mission (1+ days old), if any.
+  const [nowMs] = useState(() => Date.now());
+  const staleMission = missions
+    .filter((m) => !m.completedAt)
+    .map((m) => ({ ...m, daysOld: Math.floor((nowMs - m.createdAt) / 86400000) }))
+    .filter((m) => m.daysOld >= 1)
+    .sort((a, b) => b.daysOld - a.daysOld)[0];
 
   useEffect(() => {
     loadPeople();
@@ -130,93 +158,42 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Today Card */}
-        <div className="bg-surface border border-border p-4 rounded-2xl">
-          <h2 className="font-semibold mb-2">📅 اليوم</h2>
-          {upcomingBirthdays.some((p) => p.daysUntil === 0) ? (
-            <p className="text-sm text-primary font-medium">
-              يوجد أعياد ميلاد اليوم! 🎉
+        {/* Dues strip — only when an installment needs attention */}
+        {dues.length > 0 && (
+          <Link
+            href="/finance"
+            className="flex items-center justify-between bg-rose-500/5 border border-rose-400/30 p-4 rounded-2xl active:scale-[0.98] transition-transform"
+          >
+            <div className="flex items-center gap-3">
+              <span className="text-lg">🔔</span>
+              <div>
+                <p className="text-sm font-bold">مستحقات قريبة ومتأخرات</p>
+                <p className="text-[11px] text-text-muted">
+                  {overdueDues > 0 ? `${overdueDues} متأخر · ` : ""}
+                  {dues.length} قسط يحتاج متابعة
+                </p>
+              </div>
+            </div>
+            <p className="text-sm font-black text-emerald-500">
+              {Math.round(duesTotal).toLocaleString("ar-EG")} ج.م
             </p>
-          ) : (
-            <p className="text-sm text-text-muted">لا توجد تذكيرات حالياً</p>
-          )}
-        </div>
+          </Link>
+        )}
 
-        {/* Quick Actions — every section except the three already in the bottom nav */}
-        <div>
-          <h2 className="font-semibold mb-2 px-1">⚡ إضافة سريعة</h2>
-          <div className="grid grid-cols-3 gap-1.5">
-            <Link
-              href="/missions"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
-            >
-              🎯 المهام
-            </Link>
-            <Link
-              href="/notes"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
-            >
-              📝 الملاحظات
-            </Link>
-            <Link
-              href="/suppliers"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
-            >
-              🚚 الموردون
-            </Link>
-            <Link
-              href="/links"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
-            >
-              🔗 الروابط
-            </Link>
-            <Link
-              href="/settings"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
-            >
-              ⚙️ الإعدادات
-            </Link>
-          </div>
-        </div>
-
-        {/* Insights */}
-        <div className="bg-surface border border-border p-4 rounded-2xl">
-          <h2 className="font-semibold mb-2">💡 تلميحات ذكية</h2>
-          {(() => {
-            // Find an uncompleted mission older than 3 days
-            const now = Date.now();
-            const oldMissions = missions
-              .filter((m) => !m.completedAt)
-              .map((m) => ({
-                ...m,
-                daysOld: Math.floor((now - m.createdAt) / (1000 * 60 * 60 * 24)),
-              }))
-              .filter((m) => m.daysOld >= 1)
-              .sort((a, b) => b.daysOld - a.daysOld); // oldest first
-
-            const oldest = oldMissions[0];
-
-            if (oldest) {
-              return (
-                <div className="space-y-2">
-                  <p className="text-sm text-text-muted leading-relaxed">
-                    لقد قمت بإنشاء مهمة <strong className="text-text">"{oldest.title}"</strong> منذ{" "}
-                    <span className="text-primary font-bold">{oldest.daysOld} أيام</span> ولم تنجزها بعد.
-                  </p>
-                  <Link href="/missions" className="inline-block mt-1 text-xs font-bold text-primary bg-primary/10 px-3 py-1.5 rounded-lg active:scale-95 transition-transform">
-                    إدارة المهام ←
-                  </Link>
-                </div>
-              );
-            }
-
-            return (
-              <p className="text-sm text-text-muted">
-                ليس لديك مهام متأخرة! استمر في تنظيم يومك 🚀
-              </p>
-            );
-          })()}
-        </div>
+        {/* One stale-mission line — only when there is one */}
+        {staleMission && (
+          <Link
+            href="/missions"
+            className="flex items-center justify-between bg-surface border border-border p-3.5 rounded-2xl active:scale-[0.98] transition-transform"
+          >
+            <p className="text-sm text-text-muted">
+              🎯 مهمة لم تُنجز منذ{" "}
+              <span className="text-primary font-bold">{staleMission.daysOld} أيام</span>
+              : <strong className="text-text">{staleMission.title}</strong>
+            </p>
+            <span className="text-text-muted text-xs opacity-50">›</span>
+          </Link>
+        )}
       </div>
     </AppShell>
   );

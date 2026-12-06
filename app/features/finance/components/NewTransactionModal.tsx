@@ -25,6 +25,8 @@ interface NewTransactionModalProps {
   onRefreshData?: () => void;
   /** When provided, the modal opens in edit mode pre-filled with this transaction */
   editTransaction?: ClientTransaction;
+  /** Edit-mode only: delete this transaction (returns true when deleted). */
+  onDeleteTransaction?: (id: string) => Promise<boolean>;
 }
 
 const PRIMARY_TYPES: TransactionType[] = [
@@ -55,6 +57,7 @@ function todayLocal(): string {
 export default function NewTransactionModal({
   isOpen,
   onClose,
+  onDeleteTransaction,
   onSuccess,
   wallets,
   persons,
@@ -1324,6 +1327,19 @@ export default function NewTransactionModal({
                 إلغاء
               </button>
             </div>
+            {isEditMode && editTransaction && onDeleteTransaction && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={async () => {
+                  const deleted = await onDeleteTransaction(editTransaction._id);
+                  if (deleted) onClose();
+                }}
+                className="w-full py-2.5 px-4 text-rose-500 font-bold text-sm rounded-xl active:scale-98 transition-transform disabled:opacity-50"
+              >
+                🗑 حذف هذه المعاملة
+              </button>
+            )}
           </div>
         </form>
       </div>

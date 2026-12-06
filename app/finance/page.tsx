@@ -138,7 +138,6 @@ export default function FinancePage() {
   const [isInsightsOpen, setIsInsightsOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [txFilter, setTxFilter] = useState("all");
-  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [expenseMode, setExpenseMode] = useState<"list" | "categories">("list");
   const [scope, setScope] = useState<ScopeFilter>(() => readStoredScope());
   // Browsed month ("YYYY-MM" in Africa/Cairo). `null` = the current month, which
@@ -296,18 +295,20 @@ export default function FinancePage() {
   );
   const showInsightsTrigger = isCurrentMonth && isSensitiveRevealed && scopeInsights.length > 0;
 
-  const handleDeleteTransaction = useCallback(async (id: string) => {
-    if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return;
+  const handleDeleteTransaction = useCallback(async (id: string): Promise<boolean> => {
+    if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return false;
     try {
       const res = await fetch(`/api/finance/transactions/${id}`, { method: "DELETE" });
       if (res.ok) {
         await invalidate();
-      } else {
-        const data = await res.json();
-        alert(data.error || "فشل حذف المعاملة.");
+        return true;
       }
+      const data = await res.json();
+      alert(data.error || "فشل حذف المعاملة.");
+      return false;
     } catch {
       alert("حدث خطأ أثناء الحذف.");
+      return false;
     }
   }, [invalidate]);
 
@@ -327,8 +328,6 @@ export default function FinancePage() {
   // Scope's three primary chips + the overflow chip (named after the active
   // non-primary filter, otherwise "المزيد").
   const primaryFilterDefs = TX_FILTERS.filter((f) => PRIMARY_BY_SCOPE[scope].includes(f.id));
-  const restFilterDefs = TX_FILTERS.filter((f) => !PRIMARY_BY_SCOPE[scope].includes(f.id));
-  const extraFilter = restFilterDefs.find((f) => f.id === txFilter);
   const showingCategories = txFilter === "expense" && expenseMode === "categories";
 
   const sortedProducts = useMemo(() => {
@@ -445,6 +444,21 @@ export default function FinancePage() {
               <span className="text-sm leading-none">+</span>
               <span>جديدة</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isSensitiveRevealed) {
+                  lockSensitive();
+                } else {
+                  setIsUnlockModalOpen(true);
+                }
+              }}
+              aria-label={isSensitiveRevealed ? "قفل وإخفاء الأرصدة" : "فك قفل الأرصدة"}
+              title={isSensitiveRevealed ? "قفل وإخفاء الأرصدة" : "فك قفل الأرصدة"}
+              className="w-11 h-11 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-lg"
+            >
+              {isSensitiveRevealed ? "🔓" : "🔒"}
+            </button>
             <div className="relative">
               <button
                 type="button"
@@ -459,6 +473,22 @@ export default function FinancePage() {
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
                   <div className="absolute left-0 top-full mt-1 z-50 w-44 bg-surface border border-border rounded-2xl shadow-lg overflow-hidden">
+                    {showInsightsTrigger && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          setIsInsightsOpen(true);
+                        }}
+                        className="w-full min-h-[44px] flex items-center gap-2 px-3 text-right text-xs font-bold text-text border-b border-border active:bg-bg"
+                      >
+                        <span>💡</span>
+                        <span>ملاحظات</span>
+                        <span className="min-w-4 h-4 px-1 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] leading-none">
+                          {scopeInsights.length}
+                        </span>
+                      </button>
+                    )}
                     <BackupButton variant="menu" onNavigate={() => setIsMenuOpen(false)} />
                     <button
                       type="button"
@@ -519,46 +549,6 @@ export default function FinancePage() {
           </div>
         </div>
 
-        {/* Sensitive metrics control header */}
-        <div className="flex items-center justify-between text-xs px-1">
-          <span className="text-[11px] font-bold text-text-muted flex items-center gap-1.5">
-            <span>{isSensitiveRevealed ? "🔓" : "🔒"}</span>
-            <span>الأرصدة {isSensitiveRevealed ? "(ظاهرة)" : "(مخفية)"}</span>
-          </span>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {showInsightsTrigger && (
-              <button
-                type="button"
-                onClick={() => setIsInsightsOpen(true)}
-                aria-label="الملاحظات"
-                className="relative text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
-              >
-                <span>💡</span>
-                <span>ملاحظات</span>
-                <span className="min-w-4 h-4 px-1 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] leading-none">
-                  {scopeInsights.length}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (isSensitiveRevealed) {
-                  lockSensitive();
-                } else {
-                  setIsUnlockModalOpen(true);
-                }
-              }}
-              className={`text-[10px] font-bold px-2.5 py-1 rounded-xl transition-all active:scale-95 flex items-center gap-1 cursor-pointer ${isSensitiveRevealed
-                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 hover:bg-amber-500/20"
-                : "bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
-                }`}
-            >
-              <span>{isSensitiveRevealed ? "🔒 قفل وإخفاء" : "🔑 فك القفل"}</span>
-            </button>
-          </div>
-        </div>
-
         {/* ── Scope-aware hero + KPI cards ───────────────────── */}
         {!summary ? (
           <div className="space-y-3">
@@ -592,22 +582,14 @@ export default function FinancePage() {
               </div>
             </TappableMetric>
 
-            {/* Two small chips */}
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { label: "صافي ما أملك", icon: "💎", color: "text-emerald-500", val: summary.netWorth, metric: "netWorth" },
-                { label: "الديون", icon: "🤝", color: "text-violet-500", val: summary.debtsOwedToMe - summary.debtsIOwe, metric: "debtsNet" },
-              ].map(({ label, icon, color, val, metric }) => (
-                <TappableMetric key={label} metric={metric} onOpen={openBreakdown}>
-                  <div className="bg-surface border border-border rounded-2xl px-3 py-2 flex flex-col gap-1 text-right shadow-2xs">
-                    <span className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
-                      <span className="shrink-0">{icon}</span>
-                      <span className="truncate">{label}</span>
-                    </span>
-                    <span className="text-xs font-black text-text leading-none">{money(Math.round(val))}</span>
-                  </div>
-                </TappableMetric>
-              ))}
+            {/* One slim summary line — details behind a tap */}
+            <div className="flex items-center gap-4 px-1 text-[11px] font-bold text-text-muted">
+              <TappableMetric metric="netWorth" onOpen={openBreakdown}>
+                <span>💎 صافي ما أملك: <span className="text-text font-black">{money(Math.round(summary.netWorth))}</span></span>
+              </TappableMetric>
+              <TappableMetric metric="debtsNet" onOpen={openBreakdown}>
+                <span>🤝 الديون: <span className="text-text font-black">{money(Math.round(summary.debtsOwedToMe - summary.debtsIOwe))}</span></span>
+              </TappableMetric>
             </div>
           </>
         ) : scope === "business" ? (
@@ -630,22 +612,14 @@ export default function FinancePage() {
               </div>
             </TappableMetric>
 
-            {/* Two small chips */}
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { label: "المخزون", icon: "📦", color: "text-amber-500", val: summary.business.inventoryValue, metric: "inventory" },
-                { label: "لي عند الناس", icon: "📥", color: "text-emerald-500", val: summary.business.receivables, metric: "receivables" },
-              ].map(({ label, icon, color, val, metric }) => (
-                <TappableMetric key={label} metric={metric} onOpen={openBreakdown}>
-                  <div className="bg-surface border border-border rounded-2xl px-3 py-2 flex flex-col gap-1 text-right shadow-2xs">
-                    <span className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
-                      <span className="shrink-0">{icon}</span>
-                      <span className="truncate">{label}</span>
-                    </span>
-                    <span className="text-xs font-black text-text leading-none">{money(Math.round(val))}</span>
-                  </div>
-                </TappableMetric>
-              ))}
+            {/* One slim summary line — details behind a tap */}
+            <div className="flex items-center gap-4 px-1 text-[11px] font-bold text-text-muted">
+              <TappableMetric metric="inventory" onOpen={openBreakdown}>
+                <span>📦 المخزون: <span className="text-text font-black">{money(Math.round(summary.business.inventoryValue))}</span></span>
+              </TappableMetric>
+              <TappableMetric metric="receivables" onOpen={openBreakdown}>
+                <span>📥 لي عند الناس: <span className="text-text font-black">{money(Math.round(summary.business.receivables))}</span></span>
+              </TappableMetric>
             </div>
           </>
         ) : (
@@ -668,22 +642,14 @@ export default function FinancePage() {
               </div>
             </TappableMetric>
 
-            {/* Two small chips */}
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { label: "الدخل", icon: "💰", color: "text-emerald-500", val: summary.personal.incomeThisMonth, metric: "income" },
-                { label: "المصروفات", icon: "🧾", color: "text-rose-500", val: summary.personal.expensesThisMonth, metric: "personalExpenses" },
-              ].map(({ label, icon, color, val, metric }) => (
-                <TappableMetric key={label} metric={metric} onOpen={openBreakdown}>
-                  <div className="bg-surface border border-border rounded-2xl px-3 py-2 flex flex-col gap-1 text-right shadow-2xs">
-                    <span className={`flex items-center gap-1 text-[10px] font-bold ${color}`}>
-                      <span className="shrink-0">{icon}</span>
-                      <span className="truncate">{label}</span>
-                    </span>
-                    <span className="text-xs font-black text-text leading-none">{money(Math.round(val))}</span>
-                  </div>
-                </TappableMetric>
-              ))}
+            {/* One slim summary line — details behind a tap */}
+            <div className="flex items-center gap-4 px-1 text-[11px] font-bold text-text-muted">
+              <TappableMetric metric="income" onOpen={openBreakdown}>
+                <span>💰 الدخل: <span className="text-text font-black">{money(Math.round(summary.personal.incomeThisMonth))}</span></span>
+              </TappableMetric>
+              <TappableMetric metric="personalExpenses" onOpen={openBreakdown}>
+                <span>🧾 المصروفات: <span className="text-text font-black">{money(Math.round(summary.personal.expensesThisMonth))}</span></span>
+              </TappableMetric>
             </div>
           </>
         )}
@@ -778,7 +744,7 @@ export default function FinancePage() {
         {activeTab === "transactions" && (
           <div className="space-y-3">
 
-            {/* Filter chips — scope's three + an overflow chip */}
+            {/* Filter chips — the scope's primary three only */}
             <div className="space-y-1.5">
               <div className="flex flex-wrap gap-1.5">
                 {primaryFilterDefs.map((f) => (
@@ -793,35 +759,7 @@ export default function FinancePage() {
                     {f.label}
                   </button>
                 ))}
-                <button
-                  onClick={() => setShowMoreFilters((v) => !v)}
-                  className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-bold transition-all ${extraFilter
-                    ? "bg-primary/10 border-primary text-primary"
-                    : "bg-surface border-border text-text-muted"
-                    }`}
-                >
-                  {extraFilter ? extraFilter.label : "المزيد"} ▾
-                </button>
               </div>
-              {showMoreFilters && (
-                <div className="flex flex-wrap gap-1.5">
-                  {restFilterDefs.map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => {
-                        setTxFilter(f.id);
-                        setShowMoreFilters(false);
-                      }}
-                      className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-bold transition-all ${txFilter === f.id
-                        ? "bg-primary/10 border-primary text-primary"
-                        : "bg-surface border-border text-text-muted"
-                        }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
             {txFilter === "expense" && (
               <div className="flex gap-1.5">
@@ -865,7 +803,6 @@ export default function FinancePage() {
                   <div className="space-y-2">
                     {filteredTransactions.map((tx) => {
                       const cfg = TRANSACTION_TYPE_CONFIG[tx.type];
-                      const walletObj = typeof tx.walletId === "object" ? tx.walletId : null;
                       const personObj = typeof tx.personId === "object" ? tx.personId : null;
                       const productObj = typeof tx.productId === "object" ? tx.productId : null;
                       const catObj = typeof tx.categoryId === "object" ? tx.categoryId : null;
@@ -889,36 +826,27 @@ export default function FinancePage() {
 
                           {/* Body — takes remaining space, clips gracefully */}
                           <div className="flex-1 min-w-0 space-y-0.5">
-                            {/* Row 1: type label + tags */}
+                            {/* Row 1: type label + ONE tag (person, else
+                                product, else category — the rest lives in
+                                the edit/details view) */}
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-xs font-bold shrink-0">{cfg.label}</span>
-                              {tx.scope && (
-                                <span className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold shrink-0 ${tx.scope === "business"
-                                  ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
-                                  : "bg-violet-500/10 text-violet-600 dark:text-violet-400"
-                                  }`}>
-                                  {tx.scope === "business" ? "تجارة" : "شخصي"}
-                                </span>
-                              )}
-                              {catObj && (
-                                <span className="text-[10px] bg-bg px-1.5 py-0.5 rounded-md text-text-muted border border-border shrink-0">
-                                  {catObj.name}
-                                </span>
-                              )}
-                              {productObj && (
-                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[90px] truncate">
-                                  {productObj.name}{tx.quantity ? ` ×${tx.quantity}` : ""}
-                                </span>
-                              )}
-                              {personObj && (
+                              {personObj ? (
                                 <span className="text-[10px] bg-violet-500/10 text-violet-600 dark:text-violet-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[80px] truncate">
                                   👤 {personObj.name}
                                 </span>
-                              )}
+                              ) : productObj ? (
+                                <span className="text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-md font-bold shrink-0 max-w-[90px] truncate">
+                                  {productObj.name}{tx.quantity ? ` ×${tx.quantity}` : ""}
+                                </span>
+                              ) : catObj ? (
+                                <span className="text-[10px] bg-bg px-1.5 py-0.5 rounded-md text-text-muted border border-border shrink-0">
+                                  {catObj.name}
+                                </span>
+                              ) : null}
                             </div>
-                            {/* Row 2: meta */}
+                            {/* Row 2: date + note only */}
                             <div className="flex items-center gap-1.5 text-[10px] text-text-muted flex-wrap leading-tight">
-                              {walletObj && <span className="truncate max-w-[70px]">💳 {walletObj.name}</span>}
                               <span>
                                 {new Date(tx.date).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
                               </span>
@@ -928,22 +856,11 @@ export default function FinancePage() {
                             </div>
                           </div>
 
-                          {/* Amount + delete */}
+                          {/* Amount (deleting lives in the edit view now) */}
                           <div className="flex flex-col items-end gap-1 shrink-0">
                             <p className={`text-sm font-black leading-none ${amountColor}`}>
                               {cfg.sign} {formatMoney(tx.amount)}
                             </p>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteTransaction(tx._id);
-                              }}
-                              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[10px] text-text-muted hover:text-rose-500 rounded-lg hover:bg-rose-500/10 transition-colors leading-none"
-                              title="حذف"
-                            >
-                              ✕
-                            </button>
                           </div>
                         </div>
                       );
@@ -1192,6 +1109,7 @@ export default function FinancePage() {
           products={products}
           categories={categories}
           editTransaction={editingTransaction ?? undefined}
+          onDeleteTransaction={handleDeleteTransaction}
         />
         <AddWalletModal
           isOpen={isWalletModalOpen}
