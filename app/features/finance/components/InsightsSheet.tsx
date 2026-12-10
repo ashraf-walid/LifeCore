@@ -2,9 +2,10 @@
 
 // app/features/finance/components/InsightsSheet.tsx
 // Bottom sheet holding the server-built observations for the active scope.
-// They live here — behind a small 💡 trigger — instead of sitting in the main
-// page flow, so the overview stays uncluttered. The page passes the list
-// already filtered by scope; nothing is rendered while the numbers are locked.
+// They live here — behind a small 💡 header trigger — instead of sitting in
+// the main page flow, so the overview stays uncluttered. The page passes the
+// list already filtered by scope. Texts carry no amounts, so the sheet is
+// reachable without unlocking the sensitive figures.
 
 import { useEffect, useRef } from "react";
 import type { ClientInsight } from "@/features/finance/client-types";

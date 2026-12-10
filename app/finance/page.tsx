@@ -288,12 +288,14 @@ export default function FinancePage() {
   const isCurrentMonth = activeMonthKey === todayMonth;
 
   // Debt / obligation notes talk about the present state, so they only make
-  // sense for the current month. The sheet is reached through a small 💡
-  // trigger — the observations themselves stay out of the main page flow.
+  // sense for the current month. Insight texts carry percentages, days and
+  // names only — never amounts — so the 💡 trigger needs no sensitive
+  // reveal; it sits in the header, one tap away, and only when there is
+  // something to say.
   const scopeInsights = (summary?.insights ?? []).filter(
     (i) => scope === "all" || i.scope === scope
   );
-  const showInsightsTrigger = isCurrentMonth && isSensitiveRevealed && scopeInsights.length > 0;
+  const showInsightsTrigger = isCurrentMonth && scopeInsights.length > 0;
 
   const handleDeleteTransaction = useCallback(async (id: string): Promise<boolean> => {
     if (!confirm("هل أنت متأكد من حذف هذه المعاملة؟")) return false;
@@ -444,6 +446,20 @@ export default function FinancePage() {
               <span className="text-sm leading-none">+</span>
               <span>جديدة</span>
             </button>
+            {showInsightsTrigger && (
+              <button
+                type="button"
+                onClick={() => setIsInsightsOpen(true)}
+                aria-label="ملاحظات مالية"
+                title="ملاحظات مالية"
+                className="relative w-11 h-11 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-lg"
+              >
+                💡
+                <span className="absolute -top-1 -left-1 min-w-4 h-4 px-1 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] font-bold leading-none">
+                  {scopeInsights.length}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -473,22 +489,6 @@ export default function FinancePage() {
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
                   <div className="absolute left-0 top-full mt-1 z-50 w-44 bg-surface border border-border rounded-2xl shadow-lg overflow-hidden">
-                    {showInsightsTrigger && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsMenuOpen(false);
-                          setIsInsightsOpen(true);
-                        }}
-                        className="w-full min-h-[44px] flex items-center gap-2 px-3 text-right text-xs font-bold text-text border-b border-border active:bg-bg"
-                      >
-                        <span>💡</span>
-                        <span>ملاحظات</span>
-                        <span className="min-w-4 h-4 px-1 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] leading-none">
-                          {scopeInsights.length}
-                        </span>
-                      </button>
-                    )}
                     <BackupButton variant="menu" onNavigate={() => setIsMenuOpen(false)} />
                     <button
                       type="button"

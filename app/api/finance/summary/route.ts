@@ -297,6 +297,45 @@ export async function GET(req: NextRequest) {
       lastPersonAgg.map((r) => [String(r._id), r.last ? new Date(r.last).getTime() : null])
     );
 
+    // Largest personal-expense category this window (share of the total).
+    let topCategory: { name: string; share: number } | null = null;
+    if (expensesThisMonth > 0) {
+      for (const r of expenseByCatAgg) {
+        const cur = r.cur || 0;
+        const name = r.cat?.[0]?.name;
+        if (!name || cur <= 0) continue;
+        const share = cur / expensesThisMonth;
+        if (!topCategory || share > topCategory.share) topCategory = { name, share };
+      }
+    }
+
+    // Trading products still in stock: days since their earliest purchase.
+    const stockProducts = tradingProducts
+      .filter((p) => p.quantity > 0)
+      .map((p) => {
+        const list = txByProduct.get(p._id.toString()) ?? [];
+        const firstPurchase = list.find((tx) => tx.type === "purchase");
+        const daysInStock = firstPurchase
+          ? Math.max(0, Math.floor((nowMs - new Date(firstPurchase.date).getTime()) / 86_400_000))
+          : 0;
+        return { name: p.name, daysInStock };
+      });
+
+    // Trade/mixed debtors with no installment plan — reminders cannot fire.
+    const planByPerson = new Map(
+      (allPersons as Array<{ _id: unknown; installment?: { amount?: number } }>).map(
+        (p) => [String(p._id), Boolean(p.installment?.amount)]
+      )
+    );
+    const owedWithoutPlan = personsWithBalance
+      .filter(
+        (p) =>
+          p.balance > 0 &&
+          p.accountType !== "personal" &&
+          !planByPerson.get(String(p._id))
+      )
+      .map((p) => p.name);
+
     const insights = buildInsights({
       expensesThisMonth,
       expensesPrevWindow: expensesPrev,
@@ -308,6 +347,10 @@ export async function GET(req: NextRequest) {
         // Personal accounts are not trade receivables — they never go stale.
         .filter((p) => p.balance > 0 && p.accountType !== "personal")
         .map((p) => ({ name: p.name, lastActivity: lastByPerson.get(String(p._id)) ?? null })),
+      incomeThisMonth,
+      topCategory,
+      stockProducts,
+      owedWithoutPlan,
       elapsedDays,
       now: nowMs,
     });
