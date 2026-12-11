@@ -2,24 +2,26 @@
 
 // app/features/finance/hooks/useFinanceData.ts
 //
-// Client-side session cache for finance data.
+// Client-side persistent cache for finance data.
 //
 // Strategy:
-//   - "Static" data (wallets / products / persons / categories) depends on
-//     neither the scope nor the month, so it lives in ONE shared bucket
-//     (finance_core_v2) and is fetched once.
-//   - The "summary" DOES depend on the browsed month, so every month keeps its
-//     own bucket (finance_summary_v2_{month}). Browsing months re-reads/fetches
-//     only the summary — no list ever flashes a skeleton.
-//   - Transactions DO depend on the scope, so each scope keeps its own bucket
-//     (finance_tx_v2_{scope}). Switching scope only re-reads/fetches the
-//     transactions — the cards never re-load or flash a skeleton.
-//   - After any mutation (add/delete transaction, wallet, product, person):
-//     caller invokes `invalidate()` which silently re-fetches (refreshing=true)
-//     WITHOUT flipping `loading`, so lists stay visible instead of reverting
-//     to a loading state.
-//   - Cache is session-scoped (sessionStorage): closing the tab or opening a
-//     new tab starts fresh. No stale data leaks across sessions.
+//   - Buckets live in localStorage, so they survive closing the app — the
+//     finance page renders instantly from cache on every open, with no
+//     skeleton and no network wait.
+//   - Freshness is version-gated, not time-gated: on open the client asks
+//     GET /api/finance/version (~100 bytes) whether anything changed since
+//     the cached stamp. Unchanged → zero data downloads. Changed (or a new
+//     Cairo day, since insights/dues are date-sensitive) → one background
+//     refetch while the cached figures stay on screen.
+//   - "Static" data (wallets / products / persons / categories) lives in ONE
+//     shared bucket (finance_core_v3). The month-scoped summary keeps one
+//     bucket per month (finance_summary_v3_{month}); transactions keep one
+//     per scope (finance_tx_v3_{scope}). Switching month/scope re-reads the
+//     matching bucket — no list ever flashes a skeleton.
+//   - After any mutation the caller invokes `invalidate()`, which silently
+//     re-fetches and re-stamps the version, WITHOUT flipping `loading`.
+//   - Logout purges every bucket (clearFinanceCache). The figures themselves
+//     stay behind the sensitive-numbers lock in the UI.
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import type {
@@ -58,15 +60,61 @@ export function scopeQuery(scope: ScopeFilter): string {
 
 // ── Cache config ───────────────────────────────────────────────────────────
 // Static (scope- AND month-independent) data shares a single bucket.
-const CORE_KEY = "finance_core_v2";
+const CORE_KEY = "finance_core_v3";
 // The month-scoped summary keeps one bucket per browsed month, so changing the
-// month re-fetches only the summary — wallets/products/persons/categories stay
+// month re-reads only the summary — wallets/products/persons/categories stay
 // cached and every list stays on screen.
-const SUMMARY_KEY_PREFIX = "finance_summary_v2_";
-const TX_KEY_PREFIX = "finance_tx_v2_";
-const LEGACY_KEY_PREFIX = "finance_data_v1";
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes — balance freshness vs. speed
-const BG_REFRESH_MS = 60 * 1000; // silently refresh a cached bucket after 1 minute
+const SUMMARY_KEY_PREFIX = "finance_summary_v3_";
+const TX_KEY_PREFIX = "finance_tx_v3_";
+/** Stamp of the dataset the buckets were fetched from (+ Cairo fetch date). */
+const VERSION_KEY = "finance_version_v3";
+/** Dues cache (see hooks/useDues.ts) — purged together with the buckets. */
+export const DUES_KEY = "finance_dues_v3";
+const LEGACY_SESSION_PREFIXES = ["finance_core_v2", "finance_summary_v2_", "finance_tx_v2_", "finance_data_v1"];
+
+/** Today's calendar date in Cairo as YYYY-MM-DD (insights/dues are date-sensitive). */
+export function cairoToday(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+interface VersionStamp {
+  version: string;
+  date: string;
+}
+
+export function readVersionStamp(): VersionStamp | null {
+  try {
+    const raw = localStorage.getItem(VERSION_KEY);
+    return raw ? (JSON.parse(raw) as VersionStamp) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeVersionStamp(version: string) {
+  try {
+    localStorage.setItem(VERSION_KEY, JSON.stringify({ version, date: cairoToday() }));
+  } catch {
+    // ignore
+  }
+}
+
+/** Fetches the server's current finance version stamp (null when unreachable). */
+export async function fetchFinanceVersion(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/finance/version");
+    if (!res.ok) return null;
+    const json = await res.json();
+    return typeof json?.version === "string" ? json.version : null;
+  } catch {
+    return null;
+  }
+}
 
 interface CoreCache {
   ts: number;
@@ -93,84 +141,50 @@ function txKeyFor(scope: ScopeFilter): string {
 
 /** Bucket key for the summary of a given month (null = the current month). */
 function summaryKeyFor(month: string | null): string {
-  return `${SUMMARY_KEY_PREFIX}${month ?? "current"}`;
+  // "current" is pinned to the Cairo year-month so a month rollover never
+  // serves last month's summary as this month's.
+  return `${SUMMARY_KEY_PREFIX}${month ?? `current-${cairoToday().slice(0, 7)}`}`;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
-function readCore(): CoreCache | null {
+// Buckets never expire by time: the version stamp decides freshness, and a
+// stale bucket on screen beats a skeleton while revalidation runs.
+function readBucket<T>(key: string): T | null {
   try {
-    const raw = sessionStorage.getItem(CORE_KEY);
-    if (!raw) return null;
-    const parsed: CoreCache = JSON.parse(raw);
-    if (Date.now() - parsed.ts > CACHE_TTL_MS) {
-      sessionStorage.removeItem(CORE_KEY);
-      return null;
-    }
-    return parsed;
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
   } catch {
     return null;
   }
 }
 
-function writeCore(data: Omit<CoreCache, "ts">) {
+function writeBucket(key: string, data: unknown) {
   try {
-    sessionStorage.setItem(CORE_KEY, JSON.stringify({ ...data, ts: Date.now() }));
+    localStorage.setItem(key, JSON.stringify(data));
   } catch {
-    // sessionStorage full or unavailable — fail silently, data still in state
+    // localStorage full or unavailable — fail silently, data still in state
   }
 }
 
-function readTx(scope: ScopeFilter): TxCache | null {
-  try {
-    const raw = sessionStorage.getItem(txKeyFor(scope));
-    if (!raw) return null;
-    const parsed: TxCache = JSON.parse(raw);
-    if (Date.now() - parsed.ts > CACHE_TTL_MS) {
-      sessionStorage.removeItem(txKeyFor(scope));
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
+const readCore = () => readBucket<CoreCache>(CORE_KEY);
+const writeCore = (data: Omit<CoreCache, "ts">) =>
+  writeBucket(CORE_KEY, { ...data, ts: Date.now() });
+const readTx = (scope: ScopeFilter) => readBucket<TxCache>(txKeyFor(scope));
+const writeTx = (scope: ScopeFilter, data: { transactions: ClientTransaction[]; total: number }) =>
+  writeBucket(txKeyFor(scope), { ...data, ts: Date.now() });
+const readSummary = (key: string) => readBucket<SummaryCache>(key);
+const writeSummary = (key: string, summary: FinanceSummaryData) =>
+  writeBucket(key, { ts: Date.now(), summary });
 
-function writeTx(scope: ScopeFilter, data: { transactions: ClientTransaction[]; total: number }) {
-  try {
-    sessionStorage.setItem(txKeyFor(scope), JSON.stringify({ ...data, ts: Date.now() }));
-  } catch {
-    // ignore
-  }
-}
-
-function readSummary(key: string): SummaryCache | null {
-  try {
-    const raw = sessionStorage.getItem(key);
-    if (!raw) return null;
-    const parsed: SummaryCache = JSON.parse(raw);
-    if (Date.now() - parsed.ts > CACHE_TTL_MS) {
-      sessionStorage.removeItem(key);
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function writeSummary(key: string, summary: FinanceSummaryData) {
-  try {
-    sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), summary }));
-  } catch {
-    // ignore
-  }
-}
-
-/** Removes buckets written by the previous (v1) cache layout. */
+/** Removes buckets written by previous cache layouts (session-scoped v1/v2). */
 function cleanupLegacy() {
   try {
-    for (const s of SCOPE_VALUES) sessionStorage.removeItem(`${LEGACY_KEY_PREFIX}_${s}`);
-    sessionStorage.removeItem(LEGACY_KEY_PREFIX);
+    const stale: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && LEGACY_SESSION_PREFIXES.some((p) => key.startsWith(p))) stale.push(key);
+    }
+    for (const key of stale) sessionStorage.removeItem(key);
   } catch {
     // ignore
   }
@@ -178,20 +192,22 @@ function cleanupLegacy() {
 
 export function clearFinanceCache() {
   try {
-    // Purge every bucket: core, one summary bucket per browsed month, and tx.
+    // Purge every bucket: core, summary per month, tx per scope, dues, stamp.
     const stale: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const key = sessionStorage.key(i);
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
       if (
         key &&
         (key.startsWith(CORE_KEY) ||
           key.startsWith(SUMMARY_KEY_PREFIX) ||
-          key.startsWith(TX_KEY_PREFIX))
+          key.startsWith(TX_KEY_PREFIX) ||
+          key === VERSION_KEY ||
+          key === DUES_KEY)
       ) {
         stale.push(key);
       }
     }
-    for (const key of stale) sessionStorage.removeItem(key);
+    for (const key of stale) localStorage.removeItem(key);
     cleanupLegacy();
   } catch {
     // ignore
@@ -371,15 +387,47 @@ export function useFinanceData(
     void (async () => {
       const cached = readCore();
       if (cached) {
-        // Serve from cache instantly — no loading state shown.
+        // Serve from cache instantly — no loading state shown. Freshness is
+        // the revalidation effect's job (version stamp), not a timer.
         applyStatic(cached);
         setLoading(false);
-        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchStatic(true);
       } else {
         fetchStatic(false);
       }
     })();
   }, [enabled, applyStatic, fetchStatic]);
+
+  // ── Version-gated revalidation ──────────────────────────────
+  // Once per mount: ask the server (~100 bytes) whether the dataset changed
+  // since the cached stamp. Unchanged + same Cairo day → no data downloads
+  // at all. Changed / new day / no stamp → one background refetch of the
+  // visible buckets while cached figures stay on screen.
+  const revalidated = useRef(false);
+  useEffect(() => {
+    if (!enabled || revalidated.current) return;
+    revalidated.current = true;
+
+    void (async () => {
+      const stamp = readVersionStamp();
+      const version = await fetchFinanceVersion();
+      if (!version) return; // offline/unreachable — keep serving cache
+      if (stamp && stamp.version === version && stamp.date === cairoToday()) {
+        return; // nothing changed — zero downloads
+      }
+      if (!readCore()) {
+        // First-ever load: bucket effects are already foreground-fetching;
+        // stamp only once a core bucket exists so a failed first fetch
+        // cannot mark an empty cache as fresh.
+        return;
+      }
+      await Promise.all([
+        fetchStatic(true),
+        fetchSummary(latestMonthRef.current, true),
+        fetchTx(latestScopeRef.current, true),
+      ]);
+      writeVersionStamp(version);
+    })();
+  }, [enabled, fetchStatic, fetchSummary, fetchTx]);
 
   // ── Load the summary for the browsed month ──────────────────
   // The only payload that follows `month`. It never flips `loading`, so the
@@ -399,7 +447,6 @@ export function useFinanceData(
       const cached = readSummary(summaryKeyFor(month));
       if (cached) {
         setSummary(cached.summary);
-        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchSummary(month, true);
       } else {
         // Keep the previous month's figures until the new ones arrive, with the
         // header "تحديث..." hint — no skeleton flash on month change.
@@ -421,7 +468,6 @@ export function useFinanceData(
       if (cached) {
         applyTx(cached);
         setTxLoading(false);
-        if (Date.now() - cached.ts > BG_REFRESH_MS) fetchTx(scope, true);
       } else {
         // Nothing cached for this scope: drop the previous scope's rows right
         // away so they never appear under the newly selected scope.
@@ -472,19 +518,32 @@ export function useFinanceData(
     // showing pre-mutation rows. The current buckets are re-fetched below.
     try {
       const keepSummary = summaryKeyFor(month);
-      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
-        const key = sessionStorage.key(i);
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i);
         if (key && key.startsWith(SUMMARY_KEY_PREFIX) && key !== keepSummary) {
-          sessionStorage.removeItem(key);
+          localStorage.removeItem(key);
         }
       }
       for (const s of SCOPE_VALUES) {
-        if (s !== scope) sessionStorage.removeItem(txKeyFor(s));
+        if (s !== scope) localStorage.removeItem(txKeyFor(s));
       }
     } catch {
       // storage unavailable — nothing to purge
     }
     await Promise.all([fetchStatic(true), fetchSummary(month, true), fetchTx(scope, true)]);
+    // Re-stamp so the next open knows the cache already includes this
+    // mutation; if the stamp cannot be fetched, drop it so the next open
+    // revalidates instead of trusting a possibly-stale cache.
+    const version = await fetchFinanceVersion();
+    if (version) {
+      writeVersionStamp(version);
+    } else {
+      try {
+        localStorage.removeItem(VERSION_KEY);
+      } catch {
+        // ignore
+      }
+    }
   }, [fetchStatic, fetchSummary, fetchTx, scope, month]);
 
   const txHasMore = transactions.length < txTotal;

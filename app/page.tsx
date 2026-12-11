@@ -6,6 +6,8 @@ import { usePeopleStore } from "@/features/people/store/people.store";
 import { useSettingsStore } from "@/features/settings/store/settings.store";
 import { usePeopleEventsStore } from "@/features/people/store/people-events.store";
 import { useMissionsStore } from "@/features/missions/store/missions.store";
+import { useDues } from "@/features/finance/hooks/useDues";
+import SearchSheet from "@/components/SearchSheet";
 import Link from "next/link";
 
 export default function HomePage() {
@@ -16,21 +18,9 @@ export default function HomePage() {
 
   // Installment dues summary for the home strip — the full list lives
   // in the finance page; here only "is there anything needing me?".
-  const [dues, setDues] = useState<
-    { personId: string; state: "overdue" | "ok"; balance: number }[]
-  >([]);
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/finance/dues");
-        if (!res.ok) return;
-        const data = await res.json();
-        setDues(Array.isArray(data?.dues) ? data.dues : []);
-      } catch {
-        // silent — the strip simply stays hidden
-      }
-    })();
-  }, []);
+  // Persistent version-gated cache: instant, refetched only on change.
+  const dues = useDues(true);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const overdueDues = dues.filter((d) => d.state === "overdue").length;
   const duesTotal = dues.reduce((sum, d) => sum + (d.balance || 0), 0);
 
@@ -66,17 +56,29 @@ export default function HomePage() {
     <AppShell>
       <div className="p-4 space-y-4 max-w-lg mx-auto">
         {/* Header */}
-        <div className="pt-1">
-          <h1 className="text-xl font-bold">مرحبًا 👋</h1>
-          <p className="text-sm text-text-muted">
-            {new Date().toLocaleDateString("ar-EG", {
-              weekday: "long",
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-            })}
-          </p>
+        <div className="pt-1 flex items-start justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold">مرحبًا 👋</h1>
+            <p className="text-sm text-text-muted">
+              {new Date().toLocaleDateString("ar-EG", {
+                weekday: "long",
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+              })}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsSearchOpen(true)}
+            aria-label="بحث"
+            title="بحث"
+            className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-lg"
+          >
+            🔍
+          </button>
         </div>
+        <SearchSheet isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
 
         {/* Upcoming Person Events */}
         {upcomingEvents.length > 0 && (

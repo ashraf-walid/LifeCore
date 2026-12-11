@@ -36,6 +36,21 @@ async function handleCron() {
 
     const nowStr = new Date().toISOString();
 
+    // 0. Generate installment reminders server-side from MongoDB, so they
+    //    exist even if the app has not been opened recently. Isolated: a
+    //    generation failure must never block sending already-queued rows.
+    //    Dynamic import keeps a missing MONGODB_URI from breaking this route.
+    let installmentSync: unknown = null;
+    try {
+      const { syncInstallmentReminders } = await import(
+        "@/features/finance/services/installment-reminder-sync"
+      );
+      installmentSync = await syncInstallmentReminders(supabaseAdmin);
+    } catch (err) {
+      console.warn("Installment reminder generation failed (continuing to send):", err);
+      installmentSync = { error: err instanceof Error ? err.message : String(err) };
+    }
+
     // 1. Fetch pending reminders whose trigger time has passed
     const { data: reminders, error: reminderErr } = await supabaseAdmin
       .from("scheduled_reminders")
@@ -48,7 +63,7 @@ async function handleCron() {
     }
 
     if (!reminders || reminders.length === 0) {
-      return NextResponse.json({ success: true, message: "No notifications due." });
+      return NextResponse.json({ success: true, message: "No notifications due.", installmentSync });
     }
 
     // 2. Group reminders by client_id to fetch subscriptions efficiently
@@ -143,6 +158,7 @@ async function handleCron() {
       failed: failedReminderIds.length,
       failedIds: failedReminderIds,
       errors: sendErrors,
+      installmentSync,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

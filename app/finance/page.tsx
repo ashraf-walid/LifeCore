@@ -21,12 +21,14 @@ import FinanceSettingsModal from "@/features/finance/components/FinanceSettingsM
 import SensitiveDataUnlockModal from "@/features/finance/components/SensitiveDataUnlockModal";
 import LoginModal from "@/features/finance/components/LoginModal";
 import { useFinanceData, clearFinanceCache, readStoredScope, SCOPE_STORAGE_KEY, type ScopeFilter } from "@/features/finance/hooks/useFinanceData";
+import { useDues } from "@/features/finance/hooks/useDues";
 import ExpenseTotalCard, { type ExpenseListView } from "@/features/finance/components/ExpenseTotalCard";
 import CategoryExpensesView from "@/features/finance/components/CategoryExpensesView";
 import BackupButton from "@/features/finance/components/BackupButton";
 import TappableMetric from "@/features/finance/components/TappableMetric";
 import BreakdownSheet from "@/features/finance/components/BreakdownSheet";
 import InsightsSheet from "@/features/finance/components/InsightsSheet";
+import SearchSheet from "@/components/SearchSheet";
 
 type ActiveTab = "transactions" | "wallets" | "assets" | "debts";
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
@@ -39,17 +41,7 @@ const TABS: { id: ActiveTab; label: string; icon: string }[] = [
 ];
 
 /** One row of GET /api/finance/dues — an installment needing attention. */
-interface DueItem {
-  personId: string;
-  name: string;
-  planAmount: number;
-  state: "overdue" | "ok";
-  overdueAmount: number;
-  monthsBehind: number;
-  nextDue: string | null;
-  balance: number;
-  daysUntilDue?: number;
-}
+type DueItem = import("@/features/finance/services/dues").DueItem;
 
 type TxFilterId = "all" | "expense" | "income" | "trading" | "debts" | "transfer";
 
@@ -136,6 +128,7 @@ export default function FinancePage() {
   const [isSensitiveRevealed, setIsSensitiveRevealed] = useState(false);
   const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
   const [isInsightsOpen, setIsInsightsOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [txFilter, setTxFilter] = useState("all");
   const [expenseMode, setExpenseMode] = useState<"list" | "categories">("list");
@@ -260,27 +253,10 @@ export default function FinancePage() {
   } = useFinanceData(authStatus === "authenticated", scope, month);
 
   // ── Installment dues (overdue + due within 3 days) ─────────
-  // Fetched from /api/finance/dues whenever the persons list reloads — which
-  // is exactly what invalidate() triggers after every mutation — so the
-  // section always reflects the latest collections and payments.
-  const [dues, setDues] = useState<DueItem[]>([]);
-
-  useEffect(() => {
-    if (authStatus !== "authenticated") return;
-    void (async () => {
-      try {
-        const res = await fetch("/api/finance/dues");
-        if (!res.ok) {
-          setDues([]);
-          return;
-        }
-        const data = await res.json();
-        setDues(Array.isArray(data?.dues) ? data.dues : []);
-      } catch {
-        // silent — the section simply stays hidden
-      }
-    })();
-  }, [authStatus, persons]);
+  // Persistent version-gated cache (useDues): instant from localStorage,
+  // refetched only when the dataset version moves. `persons` as refresh key
+  // re-runs the check after every mutation-driven reload.
+  const dues: DueItem[] = useDues(authStatus === "authenticated", persons);
 
   // The month the navigator shows. Everything month-scoped below (hero captions,
   // breakdown sheet) reads it, so the label and the figures always agree.
@@ -445,6 +421,15 @@ export default function FinancePage() {
             >
               <span className="text-sm leading-none">+</span>
               <span>جديدة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsSearchOpen(true)}
+              aria-label="بحث"
+              title="بحث"
+              className="w-11 h-11 flex items-center justify-center rounded-xl bg-surface border border-border text-text-muted hover:text-primary hover:border-primary/40 active:scale-95 transition-all text-lg"
+            >
+              🔍
             </button>
             {showInsightsTrigger && (
               <button
@@ -1200,6 +1185,12 @@ export default function FinancePage() {
             setIsInsightsOpen(false);
             openBreakdown(m);
           }}
+        />
+        <SearchSheet
+          isOpen={isSearchOpen}
+          onClose={() => setIsSearchOpen(false)}
+          onOpenTransaction={(tx) => setEditingTransaction(tx)}
+          onOpenPerson={(id) => setSelectedPersonId(id)}
         />
       </div>
     </AppShell>
