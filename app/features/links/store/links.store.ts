@@ -14,6 +14,7 @@ interface LinksState {
     description?: string,
   ) => Promise<void>;
   removeLink: (id: string) => Promise<void>;
+  markOpened: (id: string) => Promise<void>;
 }
 
 export const useLinksStore = create<LinksState>((set) => ({
@@ -35,6 +36,13 @@ export const useLinksStore = create<LinksState>((set) => ({
     await repo.deleteLink(id);
     set((state) => ({
       links: state.links.filter((l) => l.id !== id),
+    }));
+  },
+
+  markOpened: async (id) => {
+    const now = await repo.markLinkOpened(id);
+    set((state) => ({
+      links: state.links.map((l) => (l.id === id ? { ...l, lastOpenedAt: now } : l)),
     }));
   },
 }));

@@ -12,7 +12,13 @@ import { useEffect, useRef, useState } from "react";
 import { formatMoney } from "@/features/finance/utils";
 import type { ClientTransaction } from "@/features/finance/client-types";
 import type { ScopeFilter } from "@/features/finance/hooks/useFinanceData";
-import { scopeQuery } from "@/features/finance/hooks/useFinanceData";
+import {
+  fetchFinanceVersion,
+  isCachedViewFresh,
+  readCachedView,
+  scopeQuery,
+  writeCachedView,
+} from "@/features/finance/hooks/useFinanceData";
 
 type Mode = "day" | "month";
 
@@ -117,10 +123,26 @@ export default function ExpenseTotalCard({ refreshKey, onListChange, scope = "al
     if (!range) return;
 
     const ctrl = new AbortController();
-    setLoading(true);
     setFailed(false);
-    cbRef.current?.({ items: [], loading: true });
+    // Persistent, version-gated cache per period+scope: returning to this
+    // card renders the total and its list instantly, with no download
+    // while the dataset is unchanged.
+    const cacheKey = `expenses_${mode}_${value}_${scope}`;
+    const cached = readCachedView<{ summary: ExpenseSummary; items: ClientTransaction[] }>(cacheKey);
+    if (cached?.data) {
+      setData(cached.data.summary);
+      setLoading(false);
+      cbRef.current?.({ items: cached.data.items, loading: false });
+    } else {
+      setLoading(true);
+      cbRef.current?.({ items: [], loading: true });
+    }
 
+    void (async () => {
+    const version = await fetchFinanceVersion();
+    if (ctrl.signal.aborted) return;
+    if (isCachedViewFresh(cached, version)) return; // unchanged — no download
+    if (!version && cached?.data) return; // offline — cached view stays
     const summaryReq = fetch(
       `/api/finance/expenses/summary?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}${scope === "all" ? "" : `&scope=${scope}`
       }`,
@@ -139,16 +161,20 @@ export default function ExpenseTotalCard({ refreshKey, onListChange, scope = "al
         );
         setData(summary);
         cbRef.current?.({ items: merged, loading: false });
+        writeCachedView(cacheKey, { summary, items: merged }, version);
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
         console.error("[ExpenseTotalCard]", err);
-        setFailed(true);
-        cbRef.current?.(null); // fall back to the page's own list
+        if (!cached?.data) {
+          setFailed(true);
+          cbRef.current?.(null); // fall back to the page's own list
+        }
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setLoading(false);
       });
+    })();
 
     return () => ctrl.abort();
   }, [mode, value, refreshKey, scope]);

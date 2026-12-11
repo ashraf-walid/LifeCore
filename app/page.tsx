@@ -24,6 +24,34 @@ export default function HomePage() {
   const overdueDues = dues.filter((d) => d.state === "overdue").length;
   const duesTotal = dues.reduce((sum, d) => sum + (d.balance || 0), 0);
 
+  // Ongoing (unfinished) missions — shown as a red badge on the المهام tile.
+  const pendingMissionsCount = missions.filter((m) => !m.completedAt).length;
+
+  // Links-page badge: appears when the page has not been opened for
+  // 20 hours (last visit in IndexedDB); opening it resets the clock.
+  const [showLinksBadge, setShowLinksBadge] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const { getLinksPageLastOpenedAt, LINKS_PAGE_BADGE_AFTER_MS } =
+          await import("@/features/links/db/links.repo");
+        const last = await getLinksPageLastOpenedAt();
+        if (!cancelled) {
+          setShowLinksBadge(last === null || Date.now() - last >= LINKS_PAGE_BADGE_AFTER_MS);
+        }
+      } catch {
+        // silent — no badge
+      }
+    };
+    void check();
+    const timer = window.setInterval(check, 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   // The single oldest unfinished mission (1+ days old), if any.
   const [nowMs] = useState(() => Date.now());
   const staleMission = missions
@@ -166,9 +194,18 @@ export default function HomePage() {
           <div className="grid grid-cols-3 gap-1.5">
             <Link
               href="/missions"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
+              className="relative bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
             >
               🎯 المهام
+              {pendingMissionsCount > 0 && (
+                <span
+                  className="absolute -top-1.5 flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-[11px] font-black shadow-sm"
+                  style={{ insetInlineEnd: "-6px" }}
+                  aria-label={`${pendingMissionsCount} مهمة مستمرة`}
+                >
+                  {pendingMissionsCount > 99 ? "99+" : pendingMissionsCount}
+                </span>
+              )}
             </Link>
             <Link
               href="/notes"
@@ -184,9 +221,18 @@ export default function HomePage() {
             </Link>
             <Link
               href="/links"
-              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
+              className="relative bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
             >
               🔗 الروابط
+              {showLinksBadge && (
+                <span
+                  className="absolute -top-1.5 flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white text-[11px] font-black shadow-sm"
+                  style={{ insetInlineEnd: "-6px" }}
+                  aria-label="لم تُفتح صفحة الروابط منذ 20 ساعة"
+                >
+                  !
+                </span>
+              )}
             </Link>
             <Link
               href="/settings"

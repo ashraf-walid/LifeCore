@@ -5,6 +5,11 @@ import { useState, useEffect, useCallback } from "react";
 import { formatMoney, formatNumber, TRANSACTION_TYPE_CONFIG } from "../utils";
 import Portal from "./Portal";
 import type { ClientTransaction, ClientProduct } from "../client-types";
+import {
+  PRODUCT_KEY_PREFIX,
+  fetchFinanceVersion,
+  readVersionStamp,
+} from "../hooks/useFinanceData";
 
 interface ProductDetail extends ClientProduct {
   transactions: ClientTransaction[];
@@ -49,24 +54,58 @@ export default function ProductDrawer({
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
   const [txDeleteErrors, setTxDeleteErrors] = useState<Record<string, string>>({});
 
-  const refreshProduct = useCallback(async () => {
+  const applyProduct = useCallback((data: ProductDetail) => {
+    setProduct(data);
+    setEditName(data.name || "");
+    setEditPrice(String(data.purchasePrice ?? 0));
+    setEditNotes(data.notes || "");
+  }, []);
+
+  // Persistent, version-gated cache (same pattern as PersonDrawer):
+  // instant render from localStorage, refetch only when data changed.
+  const refreshProduct = useCallback(async (force = false) => {
     if (!productId) return;
-    setFetching(true);
     setFetchError(null);
+
+    let cached: { version: string | null; data: ProductDetail } | null = null;
+    if (!force) {
+      try {
+        const raw = localStorage.getItem(`${PRODUCT_KEY_PREFIX}${productId}`);
+        cached = raw ? JSON.parse(raw) : null;
+      } catch {
+        cached = null;
+      }
+      if (cached?.data) {
+        applyProduct(cached.data);
+        setFetching(false);
+        const version = await fetchFinanceVersion();
+        if (!version || cached.version === version) return;
+      }
+    }
+
+    if (!cached?.data) setFetching(true);
     try {
       const res = await fetch(`/api/finance/products/${productId}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل تحميل بيانات الأصل.");
-      setProduct(data);
-      setEditName(data.name || "");
-      setEditPrice(String(data.purchasePrice ?? 0));
-      setEditNotes(data.notes || "");
+      applyProduct(data);
+      const version = (await fetchFinanceVersion()) ?? readVersionStamp()?.version ?? null;
+      try {
+        localStorage.setItem(
+          `${PRODUCT_KEY_PREFIX}${productId}`,
+          JSON.stringify({ version, data })
+        );
+      } catch {
+        // ignore
+      }
     } catch (err) {
-      setFetchError(err instanceof Error ? err.message : String(err));
+      if (!cached?.data) {
+        setFetchError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setFetching(false);
     }
-  }, [productId]);
+  }, [productId, applyProduct]);
 
   // Load next page of transactions and append
   const loadMoreProductTxs = useCallback(async () => {
@@ -162,7 +201,7 @@ export default function ProductDrawer({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل حذف المعاملة.");
       setConfirmDeleteTxId(null);
-      await refreshProduct();
+      await refreshProduct(true);
       onMutated();
     } catch (err) {
       setTxDeleteErrors((prev) => ({

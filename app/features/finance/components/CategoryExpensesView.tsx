@@ -7,6 +7,12 @@
 import { useEffect, useState } from "react";
 import { formatMoney } from "@/features/finance/utils";
 import type { ClientTransaction } from "@/features/finance/client-types";
+import {
+  fetchFinanceVersion,
+  isCachedViewFresh,
+  readCachedView,
+  writeCachedView,
+} from "@/features/finance/hooks/useFinanceData";
 
 type DateMode = "day" | "month" | "year" | "all";
 
@@ -111,8 +117,22 @@ export default function CategoryExpensesView({
 
   // Fetch summary from API
   const fetchSummary = async () => {
-    setLoading(true);
     setError(null);
+    // Persistent, version-gated cache per period: reopening this view (or
+    // returning to a period already seen) renders instantly with no
+    // download while the dataset is unchanged.
+    const cacheKey = `categories_${mode}_${currentValue || "all"}`;
+    const cached = readCachedView<CategorySummaryData>(cacheKey);
+    if (cached?.data) {
+      setData(cached.data);
+      setLoading(false);
+    } else {
+      setLoading(true);
+      setData(null);
+    }
+    const version = await fetchFinanceVersion();
+    if (isCachedViewFresh(cached, version)) return;
+    if (!version && cached?.data) return; // offline — cached view stays
     try {
       const range = getDateRange(mode, currentValue);
       let url = "/api/finance/categories/summary";
@@ -126,9 +146,10 @@ export default function CategoryExpensesView({
       }
       const json: CategorySummaryData = await res.json();
       setData(json);
+      writeCachedView(cacheKey, json, version);
     } catch (err) {
       console.error("[CategoryExpensesView]", err);
-      setError(err instanceof Error ? err.message : String(err));
+      if (!cached?.data) setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }

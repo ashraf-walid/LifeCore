@@ -4,7 +4,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import AppShell from "@/components/layout/AppShell";
 import LoginModal from "@/features/finance/components/LoginModal";
-import { useSuppliersData } from "@/features/suppliers/hooks/useSuppliersData";
+import { useSuppliersData, clearSuppliersCache } from "@/features/suppliers/hooks/useSuppliersData";
 import SupplierFormModal from "@/features/suppliers/components/SupplierFormModal";
 import SupplierDrawer from "@/features/suppliers/components/SupplierDrawer";
 import ProductFormModal from "@/features/suppliers/components/ProductFormModal";
@@ -22,6 +22,14 @@ import { buildGroups, diffFields } from "@/features/suppliers/product-groups";
 import type { GroupEntry } from "@/features/suppliers/product-groups";
 
 type AuthStatus = "checking" | "authenticated" | "unauthenticated";
+
+// Session verified once per app session (same pattern as the finance page):
+// page switches remount this page but must not re-verify or flash
+// «جاري التحقق...». The module mirror survives remounts within the app
+// session; the sessionStorage flag covers a full reload while the app
+// stays open, and doubles as the offline fallback.
+const AUTH_FLAG_KEY = "suppliers_authed_v1";
+let sessionKnownAuthed = false;
 type PriceOp = "lt" | "gt";
 const PAGE = 30; // عدد بطاقات الموردين المعروضة قبل زر «عرض المزيد»
 
@@ -33,7 +41,9 @@ const parsePrice = (v: string): number | null => {
 };
 
 export default function SuppliersPage() {
-  const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(() =>
+    sessionKnownAuthed ? "authenticated" : "checking"
+  );
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [priceOp, setPriceOp] = useState<PriceOp>("lt");
@@ -59,14 +69,32 @@ export default function SuppliersPage() {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const { toasts, show, dismiss } = useToast();
 
-  // ── Auth check ─────────────────────────────────────────────
+  // ── Auth check: once per app session ───────────────────────
   useEffect(() => {
+    if (sessionKnownAuthed) return; // already verified this app session
+    let knownAuthed = false;
+    try {
+      knownAuthed = sessionStorage.getItem(AUTH_FLAG_KEY) === "1";
+    } catch {
+      // ignore
+    }
+    if (knownAuthed) sessionKnownAuthed = true;
     (async () => {
       try {
         const res = await fetch("/api/suppliers/session");
-        setAuthStatus(res.status === 401 || res.status === 403 ? "unauthenticated" : "authenticated");
+        if (res.status === 401 || res.status === 403) {
+          try { sessionStorage.removeItem(AUTH_FLAG_KEY); } catch { /* ignore */ }
+          sessionKnownAuthed = false;
+          clearSuppliersCache();
+          setAuthStatus("unauthenticated");
+        } else {
+          try { sessionStorage.setItem(AUTH_FLAG_KEY, "1"); } catch { /* ignore */ }
+          sessionKnownAuthed = true;
+          setAuthStatus("authenticated");
+        }
       } catch {
-        setAuthStatus("unauthenticated");
+        // Offline: keep the cached view if the session was known.
+        setAuthStatus(knownAuthed ? "authenticated" : "unauthenticated");
       }
     })();
   }, []);
@@ -321,7 +349,11 @@ export default function SuppliersPage() {
   if (authStatus === "unauthenticated") {
     return (
       <AppShell>
-        <LoginModal onSuccess={() => setAuthStatus("authenticated")} />
+        <LoginModal onSuccess={() => {
+            sessionKnownAuthed = true;
+            try { sessionStorage.setItem(AUTH_FLAG_KEY, "1"); } catch { /* ignore */ }
+            setAuthStatus("authenticated");
+          }} />
       </AppShell>
     );
   }

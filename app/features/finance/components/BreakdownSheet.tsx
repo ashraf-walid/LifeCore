@@ -2,6 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatMoney, formatMonthLabel, shiftMonthKey } from "../utils";
 import Portal from "./Portal";
+import {
+  fetchFinanceVersion,
+  isCachedViewFresh,
+  readCachedView,
+  writeCachedView,
+} from "../hooks/useFinanceData";
 
 type Op = "+" | "-" | "=";
 interface FormulaRow { label: string; value: number; op: Op }
@@ -69,9 +75,22 @@ export default function BreakdownSheet({
 
   // ── Fetch (lazy, per tapped metric) ───────────────────────
   const load = useCallback(async (m: string, signal?: AbortSignal) => {
-    setLoading(true);
     setError(null);
-    setData(null);
+    // Persistent, version-gated cache: a previously opened breakdown renders
+    // instantly; the skeleton shows only on its first-ever open.
+    const cacheKey = `breakdown_${m}_${scope}_${month ?? "current"}`;
+    const cached = readCachedView<Breakdown>(cacheKey);
+    if (cached?.data) {
+      setData(cached.data);
+      setLoading(false);
+    } else {
+      setLoading(true);
+      setData(null);
+    }
+    const version = await fetchFinanceVersion();
+    if (signal?.aborted) return;
+    if (isCachedViewFresh(cached, version)) return; // unchanged — no download
+    if (!version && cached?.data) return; // offline — cached view stays
     try {
       const q = new URLSearchParams({ metric: m, scope });
       if (month) q.set("month", month);
@@ -81,10 +100,12 @@ export default function BreakdownSheet({
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.error || "تعذّر تحميل التفاصيل");
-      setData(json?.data ?? json);
+      const fresh = (json?.data ?? json) as Breakdown;
+      setData(fresh);
+      writeCachedView(cacheKey, fresh, version);
     } catch (e: unknown) {
       if ((e as Error)?.name === "AbortError") return;
-      setError((e as Error)?.message || "تعذّر تحميل التفاصيل");
+      if (!cached?.data) setError((e as Error)?.message || "تعذّر تحميل التفاصيل");
     } finally {
       setLoading(false);
     }

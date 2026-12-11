@@ -4,6 +4,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import { useLinksStore } from "@/features/links/store/links.store";
+import { markLinksPageOpened } from "@/features/links/db/links.repo";
 import AppShell from "@/components/layout/AppShell";
 import { Link, LinkCategory } from "@/features/links/types";
 import SearchBar from "@/components/ui/SearchBar";
@@ -85,12 +86,26 @@ function EmptyState() {
 
 // ─── Link Card ────────────────────────────────────────────────────────────────
 
+/** "آخر فتح" wording: how many days since this link was last opened. */
+function lastOpenedLabel(link: Link): string {
+  const since = link.lastOpenedAt ?? link.createdAt;
+  const days = Math.floor((Date.now() - since) / 86400000);
+  if (!link.lastOpenedAt) {
+    return days <= 0 ? "لم يُفتح بعد" : `لم يُفتح منذ ${days} ${days === 1 ? "يوم" : "أيام"}`;
+  }
+  if (days <= 0) return "آخر فتح: اليوم";
+  if (days === 1) return "آخر فتح: من يوم";
+  if (days === 2) return "آخر فتح: من يومين";
+  return `آخر فتح: من ${days} أيام`;
+}
+
 interface LinkCardProps {
   link: Link;
   onDelete: (id: string) => void;
+  onOpen: (id: string) => void;
 }
 
-function LinkCard({ link, onDelete }: LinkCardProps) {
+function LinkCard({ link, onDelete, onOpen }: LinkCardProps) {
   const [confirming, setConfirming] = useState(false);
   const [faviconError, setFaviconError] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -149,6 +164,7 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
             href={finalUrl}
             target={finalUrl.startsWith("youtube://") ? undefined : "_blank"}
             rel="noopener noreferrer"
+            onClick={() => onOpen(link.id)}
             className="font-bold text-sm leading-snug line-clamp-2 hover:text-primary transition-colors"
           >
             {link.title}
@@ -186,12 +202,16 @@ function LinkCard({ link, onDelete }: LinkCardProps) {
           <span className="text-[11px] text-text-muted/50">
             {formatDate(link.createdAt)}
           </span>
+          <span className="inline-flex items-center gap-1 text-[11px] bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full text-amber-600 dark:text-amber-400 font-bold">
+            🕐 {lastOpenedLabel(link)}
+          </span>
         </div>
 
         <a
           href={finalUrl}
           target={finalUrl.startsWith("youtube://") ? undefined : "_blank"}
           rel="noopener noreferrer"
+          onClick={() => onOpen(link.id)}
           aria-label="فتح الرابط"
           className="text-primary text-[11px] font-semibold hover:underline flex items-center gap-1"
         >
@@ -424,7 +444,7 @@ function FilterBar({ active, onChange, counts }: FilterBarProps) {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function LinksPage() {
-  const { links, loadLinks, addLink, removeLink } = useLinksStore();
+  const { links, loadLinks, addLink, removeLink, markOpened } = useLinksStore();
   const { loadSettings } = useSettingsStore();
   const [isAdding, setIsAdding] = useState(false);
   const [filter, setFilter] = useState<LinkCategory | "all">("all");
@@ -433,6 +453,9 @@ export default function LinksPage() {
   useEffect(() => {
     loadLinks();
     loadSettings();
+    // Opening the page clears the home-tile badge and restarts its
+    // 20-hour clock (stored in IndexedDB).
+    void markLinksPageOpened();
   }, [loadLinks, loadSettings]);
 
   const filtered = links.filter((l) => {
@@ -514,7 +537,7 @@ export default function LinksPage() {
         ) : (
           <div className="space-y-3 pb-4">
             {filtered.map((link) => (
-              <LinkCard key={link.id} link={link} onDelete={removeLink} />
+              <LinkCard key={link.id} link={link} onDelete={removeLink} onOpen={markOpened} />
             ))}
           </div>
         )}

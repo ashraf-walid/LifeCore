@@ -70,6 +70,12 @@ const TX_KEY_PREFIX = "finance_tx_v3_";
 const VERSION_KEY = "finance_version_v3";
 /** Dues cache (see hooks/useDues.ts) — purged together with the buckets. */
 export const DUES_KEY = "finance_dues_v3";
+/** Per-person statement cache (PersonDrawer) — purged with the buckets. */
+export const PERSON_KEY_PREFIX = "finance_person_v3_";
+/** Per-product statement cache (ProductDrawer) — purged with the buckets. */
+export const PRODUCT_KEY_PREFIX = "finance_product_v3_";
+/** Derived-view caches (breakdown / category / expense-total) — purged too. */
+export const VIEW_KEY_PREFIX = "finance_view_v3_";
 const LEGACY_SESSION_PREFIXES = ["finance_core_v2", "finance_summary_v2_", "finance_tx_v2_", "finance_data_v1"];
 
 /** Today's calendar date in Cairo as YYYY-MM-DD (insights/dues are date-sensitive). */
@@ -114,6 +120,44 @@ export async function fetchFinanceVersion(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// ── Derived-view cache (breakdown sheet, category expenses, expense total) ─
+// Same contract as the buckets: render the cached view instantly, ask the
+// tiny version endpoint whether the dataset moved, and only then refetch.
+// A new Cairo day also refetches (relative-date figures move with the day).
+export interface CachedView<T> {
+  version: string | null;
+  date: string;
+  data: T;
+}
+
+export function readCachedView<T>(key: string): CachedView<T> | null {
+  try {
+    const raw = localStorage.getItem(`${VIEW_KEY_PREFIX}${key}`);
+    return raw ? (JSON.parse(raw) as CachedView<T>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedView<T>(key: string, data: T, version: string | null) {
+  try {
+    localStorage.setItem(
+      `${VIEW_KEY_PREFIX}${key}`,
+      JSON.stringify({ version, date: cairoToday(), data } satisfies CachedView<T>)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+/** True when the cached view is current: same dataset version, same day. */
+export function isCachedViewFresh<T>(
+  cached: CachedView<T> | null,
+  version: string | null
+): boolean {
+  return !!cached && !!version && cached.version === version && cached.date === cairoToday();
 }
 
 interface CoreCache {
@@ -201,6 +245,9 @@ export function clearFinanceCache() {
         (key.startsWith(CORE_KEY) ||
           key.startsWith(SUMMARY_KEY_PREFIX) ||
           key.startsWith(TX_KEY_PREFIX) ||
+          key.startsWith(PERSON_KEY_PREFIX) ||
+          key.startsWith(PRODUCT_KEY_PREFIX) ||
+          key.startsWith(VIEW_KEY_PREFIX) ||
           key === VERSION_KEY ||
           key === DUES_KEY)
       ) {

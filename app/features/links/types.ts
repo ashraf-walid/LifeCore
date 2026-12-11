@@ -23,4 +23,6 @@ export interface Link {
 
   createdAt: number;
   updatedAt: number;
+  /** Last time the user actually opened this link (IndexedDB, local only). */
+  lastOpenedAt?: number;
 }

@@ -5,6 +5,11 @@ import { useState, useEffect, useCallback } from "react";
 import { formatMoney, formatNumber, TRANSACTION_TYPE_CONFIG } from "../utils";
 import Portal from "./Portal";
 import type { ClientTransaction, ClientWallet, AccountType } from "../client-types";
+import {
+  PERSON_KEY_PREFIX,
+  fetchFinanceVersion,
+  readVersionStamp,
+} from "../hooks/useFinanceData";
 
 interface PersonDetail {
   _id: string;
@@ -153,11 +158,43 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
   const [txEditSaving, setTxEditSaving] = useState(false);
   const [txEditError, setTxEditError] = useState<string | null>(null);
 
-  // ── Fetch ──────────────────────────────────────────────
+  // ── Fetch (persistent, version-gated cache) ────────────
+  // The statement renders instantly from localStorage; the tiny version
+  // check decides whether a refetch is needed at all. "جاري التحميل..."
+  // shows only on the first-ever open of this person.
+  const applyPerson = useCallback((data: PersonDetail) => {
+    setPerson(data);
+    setEditName(data.name);
+    setEditPhone(data.phone ?? "");
+    setEditNotes(data.notes ?? "");
+    setEditAccountType(data.accountType ?? "personal");
+    if (data.installment) {
+      setHasInstallment(true);
+      setInstAmount(String(data.installment.amount));
+      setInstDueDay(String(data.installment.dueDay));
+      setInstStartDate(new Date(data.installment.startDate).toISOString().slice(0, 10));
+    } else {
+      setHasInstallment(false);
+      setInstAmount("");
+      setInstDueDay("1");
+      setInstStartDate(new Date().toISOString().slice(0, 10));
+    }
+  }, []);
+
+  const writePersonCache = useCallback(async (data: PersonDetail) => {
+    const version = (await fetchFinanceVersion()) ?? readVersionStamp()?.version ?? null;
+    try {
+      localStorage.setItem(
+        `${PERSON_KEY_PREFIX}${data._id}`,
+        JSON.stringify({ version, data })
+      );
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const fetchPerson = useCallback(async (id: string) => {
-    setFetching(true);
     setFetchError(null);
-    setPerson(null);
     setEditing(false);
     setConfirmDelete(false);
     setDeleteError(null);
@@ -165,6 +202,26 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
     setConfirmDeleteTxId(null);
     setTxDeleteErrors({});
     setDrawerTab("transactions");
+
+    let cached: { version: string | null; data: PersonDetail } | null = null;
+    try {
+      const raw = localStorage.getItem(`${PERSON_KEY_PREFIX}${id}`);
+      cached = raw ? JSON.parse(raw) : null;
+    } catch {
+      cached = null;
+    }
+
+    if (cached?.data) {
+      applyPerson(cached.data);
+      setFetching(false);
+      const version = await fetchFinanceVersion();
+      if (version && cached.version === version) return; // unchanged — no download
+      if (!version) return; // offline — cached statement stays
+    } else {
+      setFetching(true);
+      setPerson(null);
+    }
+
     try {
       const res = await fetch(`/api/finance/persons/${id}`);
       if (!res.ok) {
@@ -172,28 +229,16 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
         throw new Error(d.error || "فشل تحميل بيانات الشخص.");
       }
       const data = await res.json();
-      setPerson(data);
-      setEditName(data.name);
-      setEditPhone(data.phone ?? "");
-      setEditNotes(data.notes ?? "");
-      setEditAccountType(data.accountType ?? "personal");
-      if (data.installment) {
-        setHasInstallment(true);
-        setInstAmount(String(data.installment.amount));
-        setInstDueDay(String(data.installment.dueDay));
-        setInstStartDate(new Date(data.installment.startDate).toISOString().slice(0, 10));
-      } else {
-        setHasInstallment(false);
-        setInstAmount("");
-        setInstDueDay("1");
-        setInstStartDate(new Date().toISOString().slice(0, 10));
-      }
+      applyPerson(data);
+      void writePersonCache(data);
     } catch (err) {
-      setFetchError(err instanceof Error ? err.message : String(err));
+      if (!cached?.data) {
+        setFetchError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setFetching(false);
     }
-  }, []);
+  }, [applyPerson, writePersonCache]);
 
   // Refresh transactions list without closing the drawer
   const refreshPerson = useCallback(async () => {
@@ -212,8 +257,9 @@ export default function PersonDrawer({ personId, onClose, onMutated, wallets }: 
           installmentStatus: data.installmentStatus,
         } : p
       );
+      void writePersonCache(data);
     } catch {/* silent */ }
-  }, [personId]);
+  }, [personId, writePersonCache]);
 
   // Load next page of transactions and append
   const loadMorePersonTxs = useCallback(async () => {

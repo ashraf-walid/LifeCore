@@ -4,37 +4,47 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { ClientSupplier } from "../client-types";
 
-const CACHE_KEY = "suppliers_data_v2"; // v2: أُضيفت المنتجات للاستجابة
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+// Persistent (localStorage), version-gated cache — same contract as finance:
+// render instantly on every open, ask /api/suppliers/version (~100 bytes)
+// whether anything changed, and only then download the list. The old
+// sessionStorage cache died on every app close, so each open refetched all
+// suppliers and products.
+const CACHE_KEY = "suppliers_data_v3";
 
 interface SuppliersCache {
-  ts: number;
+  version: string | null;
   suppliers: ClientSupplier[];
 }
 
 function readCache(): SuppliersCache | null {
   try {
-    const raw = sessionStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed: SuppliersCache = JSON.parse(raw);
-    if (Date.now() - parsed.ts > CACHE_TTL_MS) {
-      sessionStorage.removeItem(CACHE_KEY);
-      return null;
-    }
-    return parsed;
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? (JSON.parse(raw) as SuppliersCache) : null;
   } catch {
     return null;
   }
 }
 
-function writeCache(suppliers: ClientSupplier[]) {
+function writeCache(suppliers: ClientSupplier[], version: string | null) {
   try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ suppliers, ts: Date.now() }));
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ suppliers, version }));
   } catch { /* silent */ }
 }
 
 export function clearSuppliersCache() {
-  try { sessionStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+  try { sessionStorage.removeItem("suppliers_data_v2"); } catch { /* ignore */ }
+}
+
+async function fetchSuppliersVersion(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/suppliers/version");
+    if (!res.ok) return null;
+    const json = await res.json();
+    return typeof json?.version === "string" ? json.version : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface UseSuppliersDataReturn {
@@ -50,7 +60,7 @@ export function useSuppliersData(enabled: boolean): UseSuppliersDataReturn {
   const [refreshing, setRefreshing] = useState(false);
   const hasFetched = useRef(false);
 
-  const fetchAll = useCallback(async (background = false) => {
+  const fetchAll = useCallback(async (background = false, knownVersion?: string | null) => {
     if (background) setRefreshing(true);
     else setLoading(true);
     try {
@@ -58,7 +68,7 @@ export function useSuppliersData(enabled: boolean): UseSuppliersDataReturn {
       if (res.ok) {
         const data: ClientSupplier[] = await res.json();
         setSuppliers(data);
-        writeCache(data);
+        writeCache(data, knownVersion ?? (await fetchSuppliersVersion()));
       }
     } catch (err) {
       console.error("[useSuppliersData] fetch error:", err);
@@ -75,7 +85,11 @@ export function useSuppliersData(enabled: boolean): UseSuppliersDataReturn {
     if (cached) {
       setSuppliers(cached.suppliers);
       setLoading(false);
-      if (Date.now() - cached.ts > 60_000) fetchAll(true);
+      void (async () => {
+        const version = await fetchSuppliersVersion();
+        if (!version || cached.version === version) return; // unchanged/offline
+        fetchAll(true, version);
+      })();
     } else {
       fetchAll(false);
     }
