@@ -115,8 +115,19 @@ function clearUnlockAt() {
 // API uses (resolveMonth), so the label on screen and the fetched figures can
 // never disagree. The navigator itself lives inside BreakdownSheet, so the
 // main screen stays uncluttered.
+/** Tab-session flag: finance already authenticated once in this app session. */
+const AUTH_FLAG_KEY = "finance_authed_v1";
+/**
+ * Module-level mirror so switching pages inside the app mounts finance
+ * already-authenticated (no "جاري التحقق..." flash), while the first load
+ * still renders "checking" exactly like the server (no hydration mismatch).
+ */
+let sessionKnownAuthed = false;
+
 export default function FinancePage() {
-  const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(
+    sessionKnownAuthed ? "authenticated" : "checking"
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>("transactions");
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
@@ -169,14 +180,51 @@ export default function FinancePage() {
     }
   }, [scope]);
 
-  // ── Auth check on mount ────────────────────────────────────
+  // ── Auth check: once per app session ───────────────────────
+  // Navigating away unmounts this page and coming back remounts it, but
+  // that is not a new session — verification runs only on the first
+  // finance open after the app itself (re)opens. Later page switches do
+  // no verification at all and render straight from cache. Only an
+  // explicit 401/403 ends the session; a network failure keeps the
+  // cached view usable offline.
   useEffect(() => {
+    if (sessionKnownAuthed) return; // already verified this app session
+    let knownAuthed = false;
+    try {
+      knownAuthed = sessionStorage.getItem(AUTH_FLAG_KEY) === "1";
+    } catch {
+      // ignore
+    }
+    // Page switches mount already-authenticated via the module mirror in
+    // the useState initializer; here we only seed that mirror for the next
+    // mount and remember the flag for the offline fallback below.
+    if (knownAuthed) sessionKnownAuthed = true;
+
     (async () => {
       try {
         const res = await fetch("/api/finance/session");
-        setAuthStatus(res.status === 401 || res.status === 403 ? "unauthenticated" : "authenticated");
+        if (res.status === 401 || res.status === 403) {
+          try {
+            sessionStorage.removeItem(AUTH_FLAG_KEY);
+          } catch {
+            // ignore
+          }
+          sessionKnownAuthed = false;
+          clearFinanceCache();
+          setAuthStatus("unauthenticated");
+        } else {
+          try {
+            sessionStorage.setItem(AUTH_FLAG_KEY, "1");
+          } catch {
+            // ignore
+          }
+          sessionKnownAuthed = true;
+          setAuthStatus("authenticated");
+        }
       } catch {
-        setAuthStatus("unauthenticated");
+        // Offline: if we already knew the session, keep the cached view;
+        // otherwise fall back to the login gate.
+        setAuthStatus(knownAuthed ? "authenticated" : "unauthenticated");
       }
     })();
   }, []);
@@ -239,6 +287,12 @@ export default function FinancePage() {
   }, [isSensitiveRevealed, lockSensitive]);
 
   const handleLogout = async () => {
+    sessionKnownAuthed = false;
+    try {
+      sessionStorage.removeItem(AUTH_FLAG_KEY);
+    } catch {
+      // ignore
+    }
     clearFinanceCache();
     lockSensitive();
     await fetch("/api/auth/logout", { method: "POST" });
@@ -392,7 +446,17 @@ export default function FinancePage() {
   if (authStatus === "unauthenticated") {
     return (
       <AppShell>
-        <LoginModal onSuccess={() => setAuthStatus("authenticated")} />
+        <LoginModal
+          onSuccess={() => {
+            sessionKnownAuthed = true;
+            try {
+              sessionStorage.setItem(AUTH_FLAG_KEY, "1");
+            } catch {
+              // ignore
+            }
+            setAuthStatus("authenticated");
+          }}
+        />
       </AppShell>
     );
   }
