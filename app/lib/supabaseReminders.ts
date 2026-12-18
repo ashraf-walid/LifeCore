@@ -17,7 +17,7 @@ interface ScheduledReminderUpsert {
   id: string; // generated uniquely per reminder target and trigger day
   client_id: string;
   target_id: string;
-  type: "birthday" | "event" | "mission" | "installment";
+  type: "birthday" | "event" | "mission" | "installment" | "adhkar";
   title: string;
   body: string;
   notify_at: string; // ISO timestamp
@@ -253,6 +253,47 @@ export async function syncRemindersToSupabase(): Promise<void> {
     console.warn("syncRemindersToSupabase: mission processing failed", err);
   }
 
+  // ── D. Adhkar (morning after Fajr, evening after Asr — Damietta) ──
+  // Generated 14 days ahead on every sync; date-anchored ids make
+  // regeneration idempotent and the prune step drops stale rows.
+  try {
+    const { upcomingPrayerTimes } = await import(
+      "@/features/adhkar/prayerTimes"
+    );
+    const nowMs = Date.now();
+    for (const day of upcomingPrayerTimes(14)) {
+      const specs = [
+        {
+          period: "morning",
+          at: day.fajr,
+          title: "🌅 أذكار الصباح",
+          body: "حان وقت أذكار الصباح — ابدأ يومك بذكر الله",
+        },
+        {
+          period: "evening",
+          at: day.asr,
+          title: "🌙 أذكار المساء",
+          body: "حان وقت أذكار المساء — اختم يومك بذكر الله",
+        },
+      ] as const;
+      for (const spec of specs) {
+        if (spec.at.getTime() <= nowMs) continue;
+        remindersToUpsert.push({
+          id: `adhkar-${clientId}-${day.dateKey}-${spec.period}`,
+          client_id: clientId,
+          target_id: `adhkar-${spec.period}`,
+          type: "adhkar",
+          title: spec.title,
+          body: spec.body,
+          notify_at: spec.at.toISOString(),
+          url: "/adhkar",
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("syncRemindersToSupabase: adhkar processing failed", err);
+  }
+
   // 3. Write reminders to Supabase
   if (remindersToUpsert.length === 0) {
     return;
@@ -291,9 +332,16 @@ export async function syncRemindersToSupabase(): Promise<void> {
     );
 
     const idsToDelete: string[] = [];
+    const todayKey = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Africa/Cairo",
+    }).format(new Date());
     cloudMetadata?.forEach((item) => {
       if (item.type === "mission" && !activeMissionIds.has(item.target_id)) {
         idsToDelete.push(item.id);
+      }
+      if (item.type === "adhkar") {
+        const match = item.id.match(/-(\d{4}-\d{2}-\d{2})-(?:morning|evening)$/);
+        if (match && match[1] < todayKey) idsToDelete.push(item.id);
       }
     });
 

@@ -5,6 +5,7 @@ import { Note } from "@/features/notes/types";
 import { Person, PersonEvent } from "@/features/people/types";
 import { Link } from "@/features/links/types";
 import { Mission } from "@/features/missions/types";
+import { AttendanceDay } from "@/features/attendance/types";
 
 export interface LifeCoreDB extends DBSchema {
   notes: {
@@ -47,6 +48,10 @@ export interface LifeCoreDB extends DBSchema {
   settings: {
     key: string;
     value: { key: string; value: any };
+  };
+  attendance: {
+    key: string;
+    value: AttendanceDay;
   };
   person_events: {
     key: string;

@@ -52,6 +52,32 @@ export default function HomePage() {
     };
   }, []);
 
+  // Adhkar badge: red dot when the current period's adhkar (morning from
+  // Fajr, evening from Asr — Damietta) have not been opened yet.
+  const [showAdhkarBadge, setShowAdhkarBadge] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const [{ currentAdhkarPeriod }, { wasAdhkarOpened }] = await Promise.all([
+          import("@/features/adhkar/prayerTimes"),
+          import("@/features/adhkar/adhkar.repo"),
+        ]);
+        const { period, dateKey } = currentAdhkarPeriod();
+        const opened = await wasAdhkarOpened(dateKey, period);
+        if (!cancelled) setShowAdhkarBadge(!opened);
+      } catch {
+        // silent — no badge
+      }
+    };
+    void check();
+    const timer = window.setInterval(check, 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   // The single oldest unfinished mission (1+ days old), if any.
   const [nowMs] = useState(() => Date.now());
   const staleMission = missions
@@ -193,6 +219,21 @@ export default function HomePage() {
           <h2 className="font-semibold mb-2 px-1">⚡ إضافة سريعة</h2>
           <div className="grid grid-cols-3 gap-1.5">
             <Link
+              href="/adhkar"
+              className="relative bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
+            >
+              📿 الأذكار
+              {showAdhkarBadge && (
+                <span
+                  className="absolute -top-1.5 flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white text-[11px] font-black shadow-sm"
+                  style={{ insetInlineEnd: "-6px" }}
+                  aria-label="أذكار هذا الوقت لم تُفتح بعد"
+                >
+                  !
+                </span>
+              )}
+            </Link>
+            <Link
               href="/missions"
               className="relative bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
             >
@@ -233,6 +274,12 @@ export default function HomePage() {
                   !
                 </span>
               )}
+            </Link>
+            <Link
+              href="/attendance"
+              className="bg-surface border border-border px-2 py-2 rounded-xl text-xs leading-tight text-center active:scale-95 transition-transform font-bold"
+            >
+              📅 الحضور
             </Link>
             <Link
               href="/settings"

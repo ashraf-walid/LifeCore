@@ -4,7 +4,7 @@ import { openDB, IDBPDatabase } from "idb";
 import { LifeCoreDB } from "./db.types";
 
 export const DB_NAME = "life_core_db";
-export const DB_VERSION = 6;
+export const DB_VERSION = 7;
 
 export const dbPromise: Promise<IDBPDatabase<LifeCoreDB> | null> =
   typeof window !== "undefined"
@@ -51,6 +51,12 @@ export const dbPromise: Promise<IDBPDatabase<LifeCoreDB> | null> =
           if (!db.objectStoreNames.contains("settings")) {
             db.createObjectStore("settings", {
               keyPath: "key",
+            });
+          }
+
+          if (!db.objectStoreNames.contains("attendance")) {
+            db.createObjectStore("attendance", {
+              keyPath: "date",
             });
           }
 
