@@ -7,7 +7,7 @@
 // holiday unless marked otherwise. Everything saves instantly to
 // IndexedDB; the editor chips can be hidden with the eye toggle.
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import AppShell from "@/components/layout/AppShell";
 import {
   deleteAttendanceDay,
@@ -41,6 +41,8 @@ export default function AttendancePage() {
   const [year, setYear] = useState(today.year);
   const [month, setMonth] = useState(today.month);
   const [records, setRecords] = useState<Record<string, AttendanceDay>>({});
+  const [view, setView] = useState<"calendar" | "stats">("calendar");
+  const swipeRef = useRef<{ x: number; y: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(
     dateKeyOf(today.year, today.month, today.day)
   );
@@ -264,6 +266,31 @@ export default function AttendancePage() {
           </p>
         </div>
 
+        {/* Module tabs */}
+        <div className="grid grid-cols-2 gap-1.5 bg-surface border border-border rounded-2xl p-1.5">
+          {(
+            [
+              ["calendar", "📅 التقويم"],
+              ["stats", "📊 إحصائيات الفترة"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setView(key)}
+              className={`py-2 rounded-xl text-sm font-black transition-all active:scale-[0.98] ${
+                view === key
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-text-muted"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {view === "calendar" && (
+          <>
         {/* Month navigation */}
         <div className="flex items-center justify-between bg-surface border border-border rounded-2xl px-2 py-1.5">
           <button
@@ -300,8 +327,24 @@ export default function AttendancePage() {
           </p>
         )}
 
-        {/* Calendar */}
-        <div className="bg-surface border border-border rounded-2xl p-2.5">
+        {/* Calendar — swipe left/right to move between months */}
+        <div
+          className="bg-surface border border-border rounded-2xl p-2.5 touch-pan-y"
+          onTouchStart={(e) => {
+            const t = e.touches[0];
+            swipeRef.current = { x: t.clientX, y: t.clientY };
+          }}
+          onTouchEnd={(e) => {
+            const start = swipeRef.current;
+            swipeRef.current = null;
+            if (!start) return;
+            const t = e.changedTouches[0];
+            const dx = t.clientX - start.x;
+            const dy = t.clientY - start.y;
+            if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+            moveMonth(dx < 0 ? 1 : -1);
+          }}
+        >
           <div className="grid grid-cols-7 gap-1 text-center">
             {WEEKDAYS.map((d, i) => (
               <p
@@ -367,11 +410,6 @@ export default function AttendancePage() {
               );
             })}
           </div>
-          <p className="mt-2 text-[10px] font-bold text-text-muted text-center leading-relaxed">
-            ☀️ صباحية · 🌙 مسائية · ⭐ مكافأة · 🏖️ إجازة مقدمة · 🎉 أجازة رسمية · 💰 قبض
-            <br />
-            الجمعة مظللة بالأحمر كعطلة أسبوعية ما لم تُعلَّم بغير ذلك
-          </p>
         </div>
 
         {/* Official holidays this month */}
@@ -499,8 +537,11 @@ export default function AttendancePage() {
           </div>
         )}
 
-        {/* Period statistics */}
-        {(
+          </>
+        )}
+
+        {/* Period statistics — separate module */}
+        {view === "stats" && (
           <div className="bg-surface border border-border rounded-2xl p-3.5 space-y-3">
             <p className="font-black text-sm">📊 إحصائيات فترة</p>
             <div className="flex items-center gap-2 text-[11px] font-black text-text-muted">
