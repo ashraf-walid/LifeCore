@@ -1,20 +1,25 @@
 "use client";
 
 // app/attendance/page.tsx
-// جدول حضور العمل — one calendar per month; tap a day to mark it
-// morning/evening shift and whether it earned a مكافأة. Everything saves
-// instantly to IndexedDB, no save buttons, no big controls.
+// جدول حضور العمل — one calendar per month; tap a day and mark it with
+// small chips: shift (morning/evening), مكافأة, إجازة مقدمة, أجازة رسمية
+// (+ occasion), يوم استلام القبض. Fridays are shaded as the usual weekly
+// holiday unless marked otherwise. Everything saves instantly to
+// IndexedDB; the editor chips can be hidden with the eye toggle.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import AppShell from "@/components/layout/AppShell";
 import {
   deleteAttendanceDay,
   getMonthAttendance,
-  setAttendanceDay,
+  getRangeAttendance,
+  saveAttendanceDay,
 } from "@/features/attendance/attendance.repo";
-import type { AttendanceDay, Shift } from "@/features/attendance/types";
+import type { AttendanceDay } from "@/features/attendance/types";
 
 const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const CONTROLS_KEY = "attendance_controls_visible";
+const RANGE_KEY = "attendance_stats_range";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const monthKeyOf = (y: number, m: number) => `${y}-${pad(m)}`;
@@ -39,8 +44,32 @@ export default function AttendancePage() {
   const [selected, setSelected] = useState<string | null>(
     dateKeyOf(today.year, today.month, today.day)
   );
+  const [occasionDraft, setOccasionDraft] = useState<{ date: string; text: string } | null>(null);
+  const controlsVisible = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("attendance-controls", onChange);
+      return () => window.removeEventListener("attendance-controls", onChange);
+    },
+    () => {
+      try {
+        return localStorage.getItem(CONTROLS_KEY) !== "0";
+      } catch {
+        return true;
+      }
+    },
+    () => true
+  );
 
   const monthKey = monthKeyOf(year, month);
+
+  const toggleControls = () => {
+    try {
+      localStorage.setItem(CONTROLS_KEY, controlsVisible ? "0" : "1");
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event("attendance-controls"));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +81,74 @@ export default function AttendancePage() {
       cancelled = true;
     };
   }, [monthKey]);
+
+  // ── Period statistics (from month → to month, remembered) ──
+  const defaultRange = useMemo(
+    () => ({
+      from: monthKeyOf(today.year, today.month),
+      to: monthKeyOf(today.year, today.month),
+    }),
+    [today]
+  );
+  const rangeRaw = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("attendance-range", onChange);
+      return () => window.removeEventListener("attendance-range", onChange);
+    },
+    () => {
+      try {
+        return localStorage.getItem(RANGE_KEY);
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
+  const range = useMemo(() => {
+    try {
+      const parsed = rangeRaw ? JSON.parse(rangeRaw) : null;
+      if (typeof parsed?.from === "string" && typeof parsed?.to === "string") {
+        return parsed as { from: string; to: string };
+      }
+    } catch {
+      // ignore
+    }
+    return defaultRange;
+  }, [rangeRaw, defaultRange]);
+  const [rangeRecords, setRangeRecords] = useState<AttendanceDay[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const rows = await getRangeAttendance(range.from, range.to);
+      if (!cancelled) setRangeRecords(rows);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [range, records]);
+
+  const updateRange = (next: { from: string; to: string }) => {
+    try {
+      localStorage.setItem(RANGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event("attendance-range"));
+  };
+
+  const rangeStats = useMemo(
+    () => ({
+      total: rangeRecords.filter((r) => r.shift).length,
+      morning: rangeRecords.filter((r) => r.shift === "morning").length,
+      evening: rangeRecords.filter((r) => r.shift === "evening").length,
+      bonuses: rangeRecords.filter((r) => r.bonus).length,
+      advanceLeave: rangeRecords.filter((r) => r.advanceLeave).length,
+      holidays: rangeRecords.filter((r) => r.officialHoliday !== undefined),
+      paydays: rangeRecords.filter((r) => r.payday).length,
+    }),
+    [rangeRecords]
+  );
 
   const moveMonth = (delta: number) => {
     const d = new Date(Date.UTC(year, month - 1 + delta, 1));
@@ -66,25 +163,52 @@ export default function AttendancePage() {
   const stats = useMemo(() => {
     const list = Object.values(records);
     return {
-      total: list.length,
+      total: list.filter((r) => r.shift).length,
       morning: list.filter((r) => r.shift === "morning").length,
       evening: list.filter((r) => r.shift === "evening").length,
       bonuses: list.filter((r) => r.bonus).length,
+      advanceLeave: list.filter((r) => r.advanceLeave).length,
+      holidays: list.filter((r) => r.officialHoliday !== undefined).length,
     };
   }, [records]);
 
+  const holidaysThisMonth = useMemo(
+    () =>
+      Object.values(records)
+        .filter((r) => r.officialHoliday !== undefined)
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [records]
+  );
+
   const selectedRecord = selected ? records[selected] : undefined;
 
-  const save = async (date: string, shift: Shift, bonus: boolean) => {
-    const record = await setAttendanceDay(date, shift, bonus);
-    setRecords((prev) => ({ ...prev, [date]: record }));
-  };
+  const occasionText =
+    occasionDraft?.date === selected
+      ? occasionDraft.text
+      : (selectedRecord?.officialHoliday ?? "");
 
-  const remove = async (date: string) => {
-    await deleteAttendanceDay(date);
+  const apply = async (patch: Partial<AttendanceDay>) => {
+    if (!selected) return;
+    const base: AttendanceDay = selectedRecord ?? {
+      date: selected,
+      bonus: false,
+      updatedAt: 0,
+    };
+    const saved = await saveAttendanceDay({ ...base, ...patch, date: selected });
     setRecords((prev) => {
       const next = { ...prev };
-      delete next[date];
+      if (saved) next[selected] = saved;
+      else delete next[selected];
+      return next;
+    });
+  };
+
+  const remove = async () => {
+    if (!selected) return;
+    await deleteAttendanceDay(selected);
+    setRecords((prev) => {
+      const next = { ...prev };
+      delete next[selected];
       return next;
     });
   };
@@ -111,13 +235,32 @@ export default function AttendancePage() {
     </div>
   );
 
+  const chip = (
+    label: string,
+    active: boolean,
+    activeClass: string,
+    onClick: () => void,
+    disabled = false
+  ) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`px-2.5 py-1.5 rounded-full text-[11px] font-black transition-all active:scale-95 disabled:opacity-40 ${
+        active ? `${activeClass} text-white shadow-sm` : "bg-border/40 text-text-muted"
+      }`}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <AppShell>
       <div className="p-4 space-y-4 max-w-lg mx-auto">
         <div className="pt-1">
           <h1 className="text-xl font-bold">📅 حضور العمل</h1>
           <p className="text-sm text-text-muted mt-0.5">
-            دوس على أي يوم لتحديد ورديته ومكافأته
+            دوس على أي يوم لتحديد ورديته ومكافأته وإجازاته
           </p>
         </div>
 
@@ -149,12 +292,24 @@ export default function AttendancePage() {
           {statBox("مسائية", stats.evening, "🌙")}
           {statBox("مكافآت", stats.bonuses, "⭐")}
         </div>
+        {(stats.advanceLeave > 0 || stats.holidays > 0) && (
+          <p className="text-[11px] font-bold text-text-muted text-center -mt-2">
+            {stats.advanceLeave > 0 && `🏖️ إجازة مقدمة: ${stats.advanceLeave}`}
+            {stats.advanceLeave > 0 && stats.holidays > 0 && " · "}
+            {stats.holidays > 0 && `🎉 أجازات رسمية: ${stats.holidays}`}
+          </p>
+        )}
 
         {/* Calendar */}
         <div className="bg-surface border border-border rounded-2xl p-2.5">
           <div className="grid grid-cols-7 gap-1 text-center">
-            {WEEKDAYS.map((d) => (
-              <p key={d} className="text-[10px] font-black text-text-muted py-1">
+            {WEEKDAYS.map((d, i) => (
+              <p
+                key={d}
+                className={`text-[10px] font-black py-1 ${
+                  i === 5 ? "text-rose-500" : "text-text-muted"
+                }`}
+              >
                 {d}
               </p>
             ))}
@@ -164,9 +319,20 @@ export default function AttendancePage() {
             {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
               const date = dateKeyOf(year, month, day);
               const record = records[date];
+              const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+              const isFriday = weekday === 5;
               const isToday =
                 year === today.year && month === today.month && day === today.day;
               const isSelected = selected === date;
+              const icons = [
+                record?.shift === "morning" ? "☀️" : record?.shift === "evening" ? "🌙" : "",
+                record?.advanceLeave ? "🏖️" : "",
+                record?.officialHoliday !== undefined ? "🎉" : "",
+                record?.bonus ? "⭐" : "",
+                record?.payday ? "💰" : "",
+              ]
+                .filter(Boolean)
+                .join("");
               return (
                 <button
                   key={date}
@@ -176,86 +342,220 @@ export default function AttendancePage() {
                   className={`relative aspect-square rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
                     isSelected
                       ? "bg-primary text-white shadow-sm"
-                      : record
-                        ? record.shift === "morning"
-                          ? "bg-amber-500/10"
-                          : "bg-indigo-500/10"
-                        : "hover:bg-border/40"
+                      : record?.shift === "morning"
+                        ? "bg-amber-500/10"
+                        : record?.shift === "evening"
+                          ? "bg-indigo-500/10"
+                          : record?.officialHoliday !== undefined
+                            ? "bg-emerald-500/10"
+                            : record?.advanceLeave
+                              ? "bg-sky-500/10"
+                              : isFriday
+                                ? "bg-rose-500/10"
+                                : "hover:bg-border/40"
                   } ${isToday && !isSelected ? "ring-2 ring-primary/50" : ""}`}
                 >
-                  <span className="text-sm font-black leading-none">{day}</span>
-                  <span className="text-[10px] leading-none h-3">
-                    {record ? (record.shift === "morning" ? "☀️" : "🌙") : ""}
-                    {record?.bonus ? "⭐" : ""}
+                  <span
+                    className={`text-sm font-black leading-none ${
+                      isFriday && !isSelected && !record?.shift ? "text-rose-500" : ""
+                    }`}
+                  >
+                    {day}
                   </span>
+                  <span className="text-[9px] leading-none h-3">{icons}</span>
                 </button>
               );
             })}
           </div>
-          <p className="mt-2 text-[10px] font-bold text-text-muted text-center">
-            ☀️ وردية صباحية · 🌙 وردية مسائية · ⭐ مكافأة
+          <p className="mt-2 text-[10px] font-bold text-text-muted text-center leading-relaxed">
+            ☀️ صباحية · 🌙 مسائية · ⭐ مكافأة · 🏖️ إجازة مقدمة · 🎉 أجازة رسمية · 💰 قبض
+            <br />
+            الجمعة مظللة بالأحمر كعطلة أسبوعية ما لم تُعلَّم بغير ذلك
           </p>
         </div>
 
-        {/* Selected day editor */}
-        {selected && (
-          <div className="bg-surface border border-border rounded-2xl p-3.5 space-y-3">
-            <p className="font-black text-sm">{selectedLabel}</p>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  { id: "morning", label: "☀️ وردية صباحية" },
-                  { id: "evening", label: "🌙 وردية مسائية" },
-                ] as const
-              ).map((opt) => (
+        {/* Official holidays this month */}
+        {holidaysThisMonth.length > 0 && (
+          <div className="bg-surface border border-border rounded-2xl p-3.5">
+            <p className="font-black text-sm mb-1.5">🎉 الأجازات الرسمية هذا الشهر</p>
+            <div className="space-y-1">
+              {holidaysThisMonth.map((r) => (
                 <button
-                  key={opt.id}
+                  key={r.date}
                   type="button"
-                  onClick={() =>
-                    void save(selected, opt.id, selectedRecord?.bonus ?? false)
-                  }
-                  className={`py-2.5 rounded-xl text-sm font-black transition-all active:scale-[0.98] ${
-                    selectedRecord?.shift === opt.id
-                      ? opt.id === "morning"
-                        ? "bg-amber-500 text-white shadow-sm"
-                        : "bg-indigo-500 text-white shadow-sm"
-                      : "bg-border/40 text-text-muted"
-                  }`}
+                  onClick={() => setSelected(r.date)}
+                  className="w-full flex items-center justify-between text-sm py-1 text-right active:opacity-70"
                 >
-                  {opt.label}
+                  <span className="font-bold">{r.officialHoliday || "أجازة رسمية"}</span>
+                  <span className="text-text-muted text-xs">
+                    {new Date(`${r.date}T12:00:00Z`).toLocaleDateString("ar-EG", {
+                      weekday: "long",
+                      day: "numeric",
+                      month: "long",
+                      timeZone: "UTC",
+                    })}
+                  </span>
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Selected day editor — compact chips, hideable */}
+        {selected && (
+          <div className="bg-surface border border-border rounded-2xl p-3.5">
             <div className="flex items-center justify-between gap-2">
+              <p className="font-black text-sm">{selectedLabel}</p>
               <button
                 type="button"
-                disabled={!selectedRecord}
-                onClick={() =>
-                  selectedRecord &&
-                  void save(selected, selectedRecord.shift, !selectedRecord.bonus)
-                }
-                className={`flex-1 py-2.5 rounded-xl text-sm font-black transition-all active:scale-[0.98] disabled:opacity-40 ${
-                  selectedRecord?.bonus
-                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/40"
-                    : "bg-border/40 text-text-muted"
-                }`}
+                onClick={toggleControls}
+                aria-label={controlsVisible ? "إخفاء الاختيارات" : "إظهار الاختيارات"}
+                title={controlsVisible ? "إخفاء الاختيارات" : "إظهار الاختيارات"}
+                className="w-8 h-8 flex items-center justify-center rounded-lg bg-border/40 text-sm active:scale-95 transition-transform"
               >
-                ⭐ {selectedRecord?.bonus ? "فيه مكافأة" : "مفيش مكافأة"}
+                {controlsVisible ? "🙈" : "👁️"}
               </button>
-              {selectedRecord && (
-                <button
-                  type="button"
-                  onClick={() => void remove(selected)}
-                  className="px-4 py-2.5 rounded-xl text-sm font-bold text-rose-500 bg-rose-500/10 active:scale-[0.98] transition-transform"
-                >
-                  حذف الحضور
-                </button>
-              )}
             </div>
-            {!selectedRecord && (
-              <p className="text-[11px] text-text-muted">
-                اختر الوردية الأول عشان اليوم يتسجل حضور، وبعدها فعّل المكافأة لو فيه.
-              </p>
+
+            {controlsVisible && (
+              <div className="mt-2.5 space-y-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {chip(
+                    "☀️ صباحية",
+                    selectedRecord?.shift === "morning",
+                    "bg-amber-500",
+                    () =>
+                      void apply({
+                        shift:
+                          selectedRecord?.shift === "morning" ? undefined : "morning",
+                      })
+                  )}
+                  {chip(
+                    "🌙 مسائية",
+                    selectedRecord?.shift === "evening",
+                    "bg-indigo-500",
+                    () =>
+                      void apply({
+                        shift:
+                          selectedRecord?.shift === "evening" ? undefined : "evening",
+                      })
+                  )}
+                  {chip(
+                    "⭐ مكافأة",
+                    !!selectedRecord?.bonus,
+                    "bg-amber-500",
+                    () => void apply({ bonus: !selectedRecord?.bonus }),
+                    !selectedRecord?.shift
+                  )}
+                  {chip(
+                    "🏖️ إجازة مقدمة",
+                    !!selectedRecord?.advanceLeave,
+                    "bg-sky-500",
+                    () =>
+                      void apply({ advanceLeave: !selectedRecord?.advanceLeave })
+                  )}
+                  {chip(
+                    "🎉 أجازة رسمية",
+                    selectedRecord?.officialHoliday !== undefined,
+                    "bg-emerald-500",
+                    () =>
+                      void apply({
+                        officialHoliday:
+                          selectedRecord?.officialHoliday !== undefined
+                            ? undefined
+                            : occasionText,
+                      })
+                  )}
+                  {chip(
+                    "💰 يوم القبض",
+                    !!selectedRecord?.payday,
+                    "bg-teal-500",
+                    () => void apply({ payday: !selectedRecord?.payday })
+                  )}
+                  {selectedRecord && (
+                    <button
+                      type="button"
+                      onClick={() => void remove()}
+                      className="px-2.5 py-1.5 rounded-full text-[11px] font-black bg-rose-500/10 text-rose-500 active:scale-95 transition-transform"
+                    >
+                      حذف الكل
+                    </button>
+                  )}
+                </div>
+
+                {selectedRecord?.officialHoliday !== undefined && (
+                  <input
+                    value={occasionText}
+                    onChange={(e) =>
+                      selected && setOccasionDraft({ date: selected, text: e.target.value })
+                    }
+                    onBlur={() => void apply({ officialHoliday: occasionText.trim() })}
+                    placeholder="مناسبة الأجازة… مثال: عيد الفطر"
+                    className="w-full bg-border/30 border border-border rounded-xl px-3 py-2 text-sm font-bold outline-none placeholder:text-text-muted placeholder:font-normal"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Period statistics */}
+        {(
+          <div className="bg-surface border border-border rounded-2xl p-3.5 space-y-3">
+            <p className="font-black text-sm">📊 إحصائيات فترة</p>
+            <div className="flex items-center gap-2 text-[11px] font-black text-text-muted">
+              <span>من</span>
+              <input
+                type="month"
+                value={range.from}
+                onChange={(e) =>
+                  e.target.value && updateRange({ ...range, from: e.target.value })
+                }
+                className="flex-1 min-w-0 bg-border/30 border border-border rounded-lg px-2 py-1.5 text-xs font-bold outline-none"
+                aria-label="من شهر"
+              />
+              <span>إلى</span>
+              <input
+                type="month"
+                value={range.to}
+                onChange={(e) =>
+                  e.target.value && updateRange({ ...range, to: e.target.value })
+                }
+                className="flex-1 min-w-0 bg-border/30 border border-border rounded-lg px-2 py-1.5 text-xs font-bold outline-none"
+                aria-label="إلى شهر"
+              />
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {statBox("أيام الحضور", rangeStats.total, "✅")}
+              {statBox("صباحية", rangeStats.morning, "☀️")}
+              {statBox("مسائية", rangeStats.evening, "🌙")}
+              {statBox("مكافآت", rangeStats.bonuses, "⭐")}
+            </div>
+            <p className="text-[11px] font-bold text-text-muted text-center">
+              🏖️ إجازة مقدمة: {rangeStats.advanceLeave} · 🎉 أجازات رسمية:{" "}
+              {rangeStats.holidays.length} · 💰 أيام قبض: {rangeStats.paydays}
+            </p>
+            {rangeStats.holidays.length > 0 && (
+              <div className="space-y-1 border-t border-border pt-2">
+                {rangeStats.holidays.map((r) => (
+                  <div
+                    key={r.date}
+                    className="flex items-center justify-between text-sm py-0.5"
+                  >
+                    <span className="font-bold">
+                      🎉 {r.officialHoliday || "أجازة رسمية"}
+                    </span>
+                    <span className="text-text-muted text-xs">
+                      {new Date(`${r.date}T12:00:00Z`).toLocaleDateString("ar-EG", {
+                        day: "numeric",
+                        month: "long",
+                        year: "numeric",
+                        timeZone: "UTC",
+                      })}
+                    </span>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
