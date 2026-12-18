@@ -9,8 +9,29 @@ import { useMissionsStore } from "@/features/missions/store/missions.store";
 import { useDues } from "@/features/finance/hooks/useDues";
 import SearchSheet from "@/components/SearchSheet";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 export default function HomePage() {
+  const router = useRouter();
+
+  // Warm the offline cache: prefetch every section while idle on home, so
+  // each one opens instantly and works without internet afterwards.
+  useEffect(() => {
+    const sections = [
+      "/adhkar",
+      "/missions",
+      "/notes",
+      "/suppliers",
+      "/links",
+      "/attendance",
+      "/settings",
+      "/finance",
+      "/people",
+    ];
+    const warm = () => sections.forEach((path) => router.prefetch(path));
+    const timer = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(timer);
+  }, [router]);
   const { people, loadPeople } = usePeopleStore();
   const { settings, loadSettings } = useSettingsStore();
   const { upcomingEvents, loadUpcomingEvents } = usePeopleEventsStore();
