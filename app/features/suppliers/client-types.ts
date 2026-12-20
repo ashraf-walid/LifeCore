@@ -179,7 +179,7 @@ export interface ClientSupplierProduct {
   condition?: ProductCondition;
   specs?: string;
   price: number;
-  /** غير مُرسَل في قائمة الموردين (‎/api/suppliers‎) لأسباب أداء؛ متوفّر في تفاصيل المورد. */
+  /** Not sent in the suppliers list (/api/suppliers) for performance; available in supplier details. */
   priceHistory?: ClientPriceEntry[];
   isAvailable: boolean;
   notes?: string;
@@ -199,7 +199,7 @@ export interface ClientSupplier {
   notes?: string;
   isActive: boolean;
   productsCount: number;
-  /** تُرفَق من /api/suppliers لدعم البحث في الأصناف */
+  /** Attached by /api/suppliers to support searching products */
   products?: ClientSupplierProduct[];
   createdAt: string;
   updatedAt: string;

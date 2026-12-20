@@ -391,17 +391,17 @@ export default function FinancePage() {
         return groupA - groupB;
       }
 
-      // Group 1: bal > 0 (يدين لي) -> from highest to lowest
+      // Group 1: bal > 0 (owes me) -> from highest to lowest
       if (groupA === 1) {
         return balB - balA;
       }
 
-      // Group 2: bal < 0 (أدين له) -> from highest absolute debt to lowest
+      // Group 2: bal < 0 (I owe them) -> from highest absolute debt to lowest
       if (groupA === 2) {
         return Math.abs(balB) - Math.abs(balA);
       }
 
-      // Group 3: bal === 0 (مسوَّى) -> sort alphabetically by name
+      // Group 3: bal === 0 (settled) -> sort alphabetically by name
       return (a.name || "").localeCompare(b.name || "", "ar");
     });
   }, [scopedPersons]);
@@ -422,7 +422,7 @@ export default function FinancePage() {
   const openBreakdown = useCallback(
     (metric: string) => {
       if (!isSensitiveRevealed) {
-        // الأرقام مخفية → اطلب كلمة المرور ثم افتح التفاصيل بعد الفك
+        // Numbers hidden → ask for the password, then open details after unlocking
         setPendingMetric(metric);
         setIsUnlockModalOpen(true);
         return;

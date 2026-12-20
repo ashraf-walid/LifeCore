@@ -51,6 +51,18 @@ async function handleCron() {
       installmentSync = { error: err instanceof Error ? err.message : String(err) };
     }
 
+    // 0b. Daily server-data backup to private Supabase Storage, so the
+    //     MongoDB finance/suppliers data survives losing the database.
+    //     Isolated like the step above; uploads at most once per day.
+    let dailyBackup: unknown = null;
+    try {
+      const { storeDailyBackup } = await import("@/lib/finance-backup");
+      dailyBackup = await storeDailyBackup(supabaseAdmin);
+    } catch (err) {
+      console.warn("Daily backup failed (continuing):", err);
+      dailyBackup = { error: err instanceof Error ? err.message : String(err) };
+    }
+
     // 1. Fetch pending reminders whose trigger time has passed
     const { data: reminders, error: reminderErr } = await supabaseAdmin
       .from("scheduled_reminders")
@@ -63,7 +75,7 @@ async function handleCron() {
     }
 
     if (!reminders || reminders.length === 0) {
-      return NextResponse.json({ success: true, message: "No notifications due.", installmentSync });
+      return NextResponse.json({ success: true, message: "No notifications due.", installmentSync, dailyBackup });
     }
 
     // 2. Group reminders by client_id to fetch subscriptions efficiently
@@ -159,6 +171,7 @@ async function handleCron() {
       failedIds: failedReminderIds,
       errors: sendErrors,
       installmentSync,
+      dailyBackup,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

@@ -20,28 +20,28 @@ const TransactionSchema = new Schema<ITransaction>(
     type: {
       type: String,
       enum: [
-        "deposit",         // إيداع نقد فيزيائي (من خارج النظام) — gifts, found money
-        "withdrawal",      // سحب نقد فيزيائي (خارج النظام) — personal pocket money
-        "income",          // دخل — salary, fees, business revenue
-        "expense",         // مصروف استهلاكي مباشر — bills, groceries
-        "transfer",        // تحويل بين محافظ — internal wallet movement
-        "purchase",        // شراء منتج/أصل — inventory acquisition
-        "sale",            // بيع نقدي — immediate cash sale
-        "credit_sale",     // بيع آجل — deferred payment sale
-        "lending",         // إقراض شخص — loan given
-        "borrowing",       // اقتراض من شخص — loan received
-        "collection",      // تحصيل دين — debt payment collected
-        "repayment",       // سداد دين — debt payment made
-        "sale_return",     // مرتجع بيع — customer return
-        "purchase_return", // مرتجع شراء — supplier return
-        "product_cost",    // تكلفة إضافية على منتج — extra cost (e.g. repair) capitalized into product cost, no quantity change
-        "commission",      // عمولة بيع — broker commission: wallet inflow OR receivable on a person
+        "deposit",         // Physical cash deposit (from outside the system) — gifts, found money
+        "withdrawal",      // Physical cash withdrawal (outside the system) — personal pocket money
+        "income",          // Income — salary, fees, business revenue
+        "expense",         // Direct consumable expense — bills, groceries
+        "transfer",        // Transfer between wallets — internal wallet movement
+        "purchase",        // Purchase of a product/asset — inventory acquisition
+        "sale",            // Cash sale — immediate cash sale
+        "credit_sale",     // Credit sale — deferred payment sale
+        "lending",         // Lending to a person — loan given
+        "borrowing",       // Borrowing from a person — loan received
+        "collection",      // Debt collection — debt payment collected
+        "repayment",       // Debt repayment — debt payment made
+        "sale_return",     // Sale return — customer return
+        "purchase_return", // Purchase return — supplier return
+        "product_cost",    // Extra cost on a product — extra cost (e.g. repair) capitalized into product cost, no quantity change
+        "commission",      // Sale commission — broker commission: wallet inflow OR receivable on a person
         "write_off",       // شطب دين معدوم — bad debt write-off
       ],
       required: [true, "Transaction type is required"],
     },
 
-    // Primary wallet — required for most types, optional for credit sales (بيع آجل)
+    // Primary wallet — required for most types, optional for credit sales
     walletId: {
       type: Schema.Types.ObjectId,
       ref: "Wallet",
@@ -87,7 +87,7 @@ const TransactionSchema = new Schema<ITransaction>(
       min: [0, "Refund amount must be non-negative"],
     },
 
-    // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+    // Cash amount paid from the wallet in a partial/credit purchase. amount = total cost.
     paidAmount: {
       type: Number,
       min: [0, "Paid amount must be non-negative"],

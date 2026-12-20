@@ -1,7 +1,7 @@
 "use client";
 
 // app/adhkar/page.tsx
-// أذكار الصباح والمساء — selected adhkar with a tap counter per dhikr.
+// Morning/evening adhkar — selected adhkar with a tap counter per dhikr.
 // Counters and the opened-stamp live in IndexedDB; opening the page clears
 // the home-tile badge for the current period (morning from Fajr, evening
 // from Asr, Damietta times).

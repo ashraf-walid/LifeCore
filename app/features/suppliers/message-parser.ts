@@ -1,8 +1,8 @@
 ﻿// app/features/suppliers/message-parser.ts
-// «اللصق الذكي»: يحوّل رسالة مورد مُلصقة (واتساب / تيليجرام / نوت باد) إلى
-// { supplier, items } جاهزة للمراجعة ثم الحفظ.
-// دوال نقية بلا أي تبعيات وقت تشغيل، تُستورد من العميل مباشرة.
-// ⚠️ لا تستورد utils.ts هنا لأنه يعتمد على next/server وموديلات mongoose.
+// "اللصق الذكي" (smart paste): converts a pasted supplier message (WhatsApp / Telegram / Notepad) into
+// { supplier, items } ready for review then saving.
+// Pure functions with no runtime dependencies, imported directly by the client.
+// ⚠️ Do not import utils.ts here because it depends on next/server and mongoose models.
 
 import { parsePrice, type ImportItem } from "./csv-import";
 import { normalizeProductFields, stripTrailingLabels } from "./normalize";
@@ -17,7 +17,7 @@ export type ParseFlag =
   | "priceRange"
   | "sameSpecs";
 
-/** نص مختصر لكل علامة لعرضه في واجهة المراجعة. */
+/** Short text per flag to display in the review UI. */
 export const FLAG_LABELS: Record<ParseFlag, string> = {
   multiPrice: "أسعار متعددة",
   shortPrice: "سعر مختصر",
@@ -30,9 +30,9 @@ export const FLAG_LABELS: Record<ParseFlag, string> = {
 
 export interface ParsedRow extends ImportItem {
   flags: ParseFlag[];
-  /** بقية الأسعار المرشّحة عند تعدّدها أو عند وجود نطاق. */
+  /** Remaining candidate prices when there are several or a range exists. */
   altPrices?: number[];
-  /** مُحدَّد افتراضياً للحفظ؛ يبدأ false للأسعار المفقودة/المكررة. */
+  /** Selected for saving by default; starts false for missing/duplicate prices. */
   selected: boolean;
 }
 
@@ -49,16 +49,16 @@ export interface ParsedMessage {
   items: ParsedRow[];
 }
 
-// ── أنماط مساعدة ────────────────────────────────────────────────────────────
+// ── Helper patterns ──────────────────────────────────────────────────
 
 const NUM_RE_SRC = String.raw`\d[\d.,٬٫]*`;
 
-/** علامة بادئة تبدأ بها بنود المنتجات (نقطة/شرطة/رقم/إيموجي...). */
-// الرقم لا يُعدّ علامة إلا إذا تبعه فاصل ثم مسافة (نمنع "15.6 full hd" من أن تصير بداية بند)
+/** Prefix marker that product items start with (dot/dash/number/emoji...). */
+// A number only counts as a marker if followed by a separator then a space (preventing "15.6 full hd" from becoming an item start)
 const MARKER_RE =
   /^\s*(?:[•‣⁃∙·▪▫◾◽■□◆◇❖➤▶►→➜✓✔✅⭐✨💠🔶🔷🔹🔸🔺🔻🔴🟢🟡🟠🔵🟣*\-–—]|\d{1,2}(?:[)\-–—]|\.(?!\d))\s+|[①-⑳])\s*/u;
 
-/** سطر «الاسم - السعر» في بند واحد. */
+/** A «name - price» line in a single item. */
 const NAME_PRICE_LINE = new RegExp(`^(.+?)\\s*[-–—:|]\\s*(${NUM_RE_SRC})\\s*(?:ج\\S*|جنيه|egp|le|ك|ألف)?\\s*$`, "i");
 
 const PHONE_LABEL_RE = /^\s*(?:☎|📞|📱|هاتف|تليفون|تلفون|موبايل|جوال|واتس|واتساب|واتس\s?أب|tel|phone|mobile|whatsapp)\s*[:：\-]?\s*(.+)$/i;
@@ -72,11 +72,11 @@ const FACEBOOK_WORD_RE = /فيسبوك|فيس\s?بوك/i;
 
 const PHONE_TOKEN_RE = /\+?\d[\d\s\-()]{6,}\d/g;
 
-// ── استخراج بيانات المورد ───────────────────────────────────────────────────
+// ── Extracting supplier data ─────────────────────────────────────────
 
 function extractPhones(s: string): string[] {
   const out: string[] = [];
-  // نفصل الأرقام المتجاورة (مفصولة بشرطة/فاصلة/خط مائل) حتى لا تُدمج في رمز واحد
+  // Split adjacent numbers (separated by dash/comma/slash) so they are not merged into one token
   const parts = s.split(/\s*[،,/\n]\s*|\s+[-–—]\s+/);
   for (const part of parts) {
     for (const m of part.match(PHONE_TOKEN_RE) ?? []) {
@@ -109,7 +109,7 @@ function matchesSupplierPattern(ln: string): boolean {
 }
 
 function applySupplierLine(supplier: ParsedSupplierInfo, seen: Set<string>, ln: string): void {
-  // الهواتف تُلتقط من أي سطر ترويسة
+  // Phones are picked up from any header line
   for (const p of extractPhones(ln)) {
     if (!seen.has(p)) { seen.add(p); supplier.phones.push(p); }
   }
@@ -133,23 +133,23 @@ function applySupplierLine(supplier: ParsedSupplierInfo, seen: Set<string>, ln: 
   const nm = ln.match(NAME_LABEL_RE);
   if (nm) { if (!supplier.name) supplier.name = nm[1].trim(); return; }
 
-  // سطر هاتف موسوم: استُخرجت أرقامه أعلاه، ولا يصلح كاسم مورد
+  // Labeled phone line: its numbers were extracted above, and it cannot serve as a supplier name
   if (PHONE_LABEL_RE.test(ln)) return;
 
-  // سطر يحمل رقماً فقط بعد إزالة الهواتف → ليس اسماً
+  // Line holding only a number after removing phones → not a name
   const remainder = ln.replace(PHONE_TOKEN_RE, "").replace(/[:：\-()\s]/g, "");
   if (remainder === "") return;
 
   if (!supplier.name) supplier.name = ln.replace(MARKER_RE, "").trim();
 }
 
-// ── استخراج السعر ───────────────────────────────────────────────────────────
+// ── Extracting the price ─────────────────────────────────────────────
 
 interface PriceInfo {
   main: number | null;
   all: number[];
   range: boolean;
-  /** true عند وجود سعر موسوم/ملازم لعملة (أقوى من مجرد رقم داخل الاسم). */
+  /** true when a labeled/currency-adjacent price exists (stronger than a mere number inside the name). */
   strong: boolean;
 }
 
@@ -167,7 +167,7 @@ function numberCandidates(flat: string): number[] {
     let v = parsePrice(m[1]);
     if (!Number.isFinite(v)) continue;
     if (m[2] && /ك|ألف|الف|k/i.test(m[2])) v *= 1000;
-    if (String(Math.trunc(v)).length < 3) continue; // تجاهل الأرقام القصيرة (موديلات)
+    if (String(Math.trunc(v)).length < 3) continue; // Ignore short numbers (models)
     out.push(v);
   }
   return out;
@@ -188,7 +188,7 @@ function extractPriceInfo(flat: string, name: string): PriceInfo {
     if (Number.isFinite(v) && !strong.includes(v)) strong.push(v);
   };
 
-  // 1) سعر موسوم صراحةً: «السعر: 45000»
+  // 1) Explicitly labeled price: «السعر: 45000»
   const lm = flat.match(new RegExp(`(?:السعر|سعر|بسعر|price)\\s*[:：]?\\s*(${NUM_RE_SRC})\\s*(ك|ألف|الف|k)?`, "i"));
   if (lm) {
     let v = parsePrice(lm[1]);
@@ -196,7 +196,7 @@ function extractPriceInfo(flat: string, name: string): PriceInfo {
     pushStrong(v);
   }
 
-  // 2) سعر ملازم لعملة: «45000 جنيه» · «45 ك» · «30k»
+  // 2) Currency-adjacent price: «45000 جنيه» · «45 ك» · «30k»
   const curRe = /(\d[\d.,٬٫]*)\s*(ج\.?م|جنيه|egp|le(?![a-z])|ك(?![a-z])|ألف|الف)/gi;
   let cm: RegExpExecArray | null;
   while ((cm = curRe.exec(flat))) {
@@ -206,7 +206,7 @@ function extractPriceInfo(flat: string, name: string): PriceInfo {
     pushStrong(v);
   }
 
-  // 3) نطاق سعر: «من 12000 إلى 15000» · «10000-12000 جنيه» · «السعر: 9500 - 10000»
+  // 3) Price range: «من 12000 إلى 15000» · «10000-12000 جنيه» · «السعر: 9500 - 10000»
   const explicitRange = flat.match(new RegExp(`(${NUM_RE_SRC})\\s*(?:~|إلى|الى|حتى|لحد)\\s*(${NUM_RE_SRC})`));
   if (explicitRange) {
     const a = parsePrice(explicitRange[1]);
@@ -236,7 +236,7 @@ function extractPriceInfo(flat: string, name: string): PriceInfo {
     return { main: strong[0], all: strong, range: false, strong: true };
   }
 
-  // 4) أرقام عامة: نستبعد أرقام الموديل الظاهرة في اسم المنتج لتقليل الإنذارات الكاذبة
+  // 4) General numbers: exclude model numbers appearing in the product name to reduce false alarms
   let weak = numberCandidates(flat);
   if (name) {
     const inName = numbersIn(name);
@@ -247,7 +247,7 @@ function extractPriceInfo(flat: string, name: string): PriceInfo {
   return { main: weak[weak.length - 1], all: weak, range: false, strong: false };
 }
 
-// ── استخراج المواصفات والتصنيف والحالة ──────────────────────────────────────
+// ── Extracting specs, category and status ────────────────────────────
 
 const SPEC_LABELS = {
   cpu: ["المعالج", "معالج", "cpu", "processor"],
@@ -257,19 +257,19 @@ const SPEC_LABELS = {
   gpu: ["كارت الشاشة", "كرت الشاشة", "كارت الرسوميات", "gpu", "vga", "الجرافيك"],
 };
 
-/** «كارت الشاشة» تحتوي كلمة «الشاشة» — نحيّدها قبل قراءة مقاس الشاشة. */
+/** «كارت الشاشة» (graphics card) contains the word «الشاشة» (screen) — neutralize it before reading screen size. */
 const GPU_SCREEN_LABEL_RE = /(?:كارت|كرت)\s+ال?شاشة\s*[:：]/g;
 
-/** كل التسميات المعروفة — لإيقاف قراءة القيمة عند بداية تسمية تالية. */
+/** All known labels — to stop reading a value at the start of a following label. */
 const ALL_SPEC_LABELS = [...new Set(Object.values(SPEC_LABELS).flat())];
 
-/** نهاية القيمة: تسمية أخرى، أو تسمية حالة/سعر، أو فاصل، أو نهاية السطر. */
+/** End of value: another label, a status/price label, a separator, or end of line. */
 const VALUE_END = `(?=(?:${ALL_SPEC_LABELS.join("|")}|الحالة|السعر|سعر|الماركة|الموديل|اللون|الضمان)\\s*[:：]|[,،|\\n]|$)`;
 
 /**
- * يستخرج قيمة موسومة «التسمية: القيمة».
- * - يُمرَّر النص بفواصل أسطره الأصلية، فلا تتجاوز القيمة نهاية السطر.
- * - وتتوقف عند أول تسمية تالية على السطر نفسه (لصق أسطر بلا فواصل).
+ * Extracts a labeled value «label: value».
+ * - Text is passed with its original line breaks, so the value never crosses the line end.
+ * - And it stops at the first following label on the same line (lines pasted without separators).
  */
 function labeledValue(text: string, labels: string[]): string | undefined {
   const m = text.match(new RegExp(`(?:${labels.join("|")})\\s*[:：]\\s*(.+?)${VALUE_END}`, "i"));
@@ -277,8 +277,8 @@ function labeledValue(text: string, labels: string[]): string | undefined {
 }
 
 function extractSpecs(block: string): Pick<ImportItem, "cpu" | "ram" | "storage" | "screenSize" | "gpu"> {
-  // القيم الموسومة تُقرأ من النص بفواصل أسطره الأصلية (سطر لكل مواصفة)،
-  // أما الأنماط الاحتياطية فتعمل على نسخة مسطّحة من الكتلة.
+  // Labeled values are read from the text with its original line breaks (one line per spec),
+  // while fallback patterns work on a flattened copy of the block.
   const flat = block.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
   const out: Pick<ImportItem, "cpu" | "ram" | "storage" | "screenSize" | "gpu"> = {};
 
@@ -337,7 +337,7 @@ function detectCategory(name: string): ProductCategory | undefined {
   return undefined;
 }
 
-// ── استخراج الاسم ───────────────────────────────────────────────────────────
+// ── Extracting the name ──────────────────────────────────────────────
 
 const NAME_SPEC_CUT_RE = /\s+(?=(?:\d+(?:\.\d+)?\s?(?:GB|TB|MB)\b)|(?:DDR\s?\d)|(?:i[3579][\s-]?\d)|(?:\d+(?:\.\d+)?\s*(?:"|″|بوصة|انش|إنش)))/i;
 
@@ -348,11 +348,11 @@ function extractName(block: string, flat: string): string {
   const m = name.match(NAME_PRICE_LINE);
   if (m) name = m[1];
 
-  // إزالة الاسم من أي ذيل سعر ملتصق
+  // Remove any price tail stuck to the name
   name = name.replace(new RegExp(`\\s*[-–—:|]?\\s*(?:السعر|سعر)\\s*[:：]?\\s*${NUM_RE_SRC}\\s*.*$`, "i"), "");
   name = name.replace(new RegExp(`\\s*[-–—:|]\\s*${NUM_RE_SRC}\\s*(?:ج\\.?م|جنيه|egp|le|ك|ألف|الف)?\\s*$`, "i"), "");
 
-  // قصّ المواصفات المتصلة بالاسم في البند أحادي السطر
+  // Trim specs attached to the name in a single-line item
   if (lines.length === 1) {
     const parts = name.split(NAME_SPEC_CUT_RE);
     if (parts[0] && parts[0].trim().length >= 2) name = parts[0];
@@ -361,16 +361,16 @@ function extractName(block: string, flat: string): string {
   return name.replace(MARKER_RE, "").replace(/^[\s\-–—:|*]+|[\s\-–—:|*]+$/g, "").trim();
 }
 
-// ── كلمات نوع المنتج العربية (للحذف من بداية الاسم بعد كشف التصنيف) ──────────
+// ── Arabic product-type words (removed from the name start after category detection) ──
 
 const TYPE_WORD_RE =
   /^(لابتوب|لاب\s+توب|تابلت|شاشة|ديسكتوب|ديسك\s+توب|كمبيوتر\s+مكتبي|كمبيوتر|راوتر|طابعة|ماوس|كيبورد|سماعة|ميكروفون|كاميرا|بروجيكتور|اكسسوار)\s+/iu;
 
-// ── تقسيم الرسالة إلى كتل ───────────────────────────────────────────────────
+// ── Splitting the message into blocks ────────────────────────────────
 
 const isSingleItemLine = (l: string) => NAME_PRICE_LINE.test(l);
 
-/** سطر يبدو بداية بند منتج (يحمل سعراً مع الاسم أو تسمية سعر) — لا يشمل أسطر بيانات المورد. */
+/** Line that looks like the start of a product item (has a price with the name or a price label) — excludes supplier-data lines. */
 const isItemLikeLine = (l: string): boolean => {
   if (matchesSupplierPattern(l)) return false;
   if (/(?:السعر|سعر)\s*[:：]/i.test(l)) return true;
@@ -413,11 +413,11 @@ function splitBlocks(rawLines: string[], bodyStart: number, useMarkers: boolean)
   return blocks;
 }
 
-// ── تحليل كتلة واحدة إلى صف ─────────────────────────────────────────────────
+// ── Parsing one block into a row ─────────────────────────────────────
 
 function parseBlock(block: string): ParsedRow {
-  // استخراج سطر "ملاحظات: ..." (ما بعد النقطتين حتى نهاية السطر) وإزالته من الكتلة
-  // حتى لا يُعامَل كمواصفة غير معروفة ولا يُلتقطه استخراج السعر/الاسم.
+  // Extract the "ملاحظات: ..." (notes) line (after the colon to line end) and remove it from the block
+  // so it is not treated as an unknown spec nor picked up by price/name extraction.
   const notesMatch = block.match(/^[ \t]*(?:ملاحظات|ملاحظة)\s*[:：]\s*(.+)$/mu);
   const notes = notesMatch ? notesMatch[1].trim() : undefined;
   const blockNoNotes = block.replace(/^[ \t]*(?:ملاحظات|ملاحظة)\s*[:：].*$/gmu, "");
@@ -445,21 +445,21 @@ function parseBlock(block: string): ParsedRow {
   }
   if (pi.main === null) flags.push("noPrice");
 
-  // السعر الصريح 0 (الذكاء الاصطناعي كتب «السعر: 0») → noPrice
+  // Explicit price 0 (the AI wrote «السعر: 0») → noPrice
   if (pi.main === 0) {
     if (!flags.includes("noPrice")) flags.push("noPrice");
   }
 
   if (name.length < 3) flags.push("shortName");
 
-  // كشف التصنيف أولاً، ثم حذف كلمة النوع من بداية الاسم إن وُجدت
+  // Detect the category first, then remove the type word from the name start if present
   const category = detectCategory(name);
   if (category) {
     const stripped = name.replace(TYPE_WORD_RE, "").trim();
     if (stripped.length > 0) name = stripped;
   }
 
-  // shortPrice: price > 0 && price < 1000 فقط
+  // shortPrice: price > 0 && price < 1000 only
   const price = pi.main ?? 0;
   if (price > 0 && price < 1000) {
     flags.push("shortPrice");
@@ -470,12 +470,12 @@ function parseBlock(block: string): ParsedRow {
     price,
     ...extractSpecs(blockNoNotes),
     flags,
-    // selected = true فقط عند غياب أي علامة
+    // selected = true only when no flag is present
     selected: flags.length === 0,
   };
   if (altPrices && altPrices.length) item.altPrices = altPrices;
   if (notes) item.notes = notes;
-  // الاحتفاظ بالنص الأصلي لهذا المنتج (الكتلة الخام من رسالة المورد)
+  // Keep the original text of this product (the raw block from the supplier message)
   item.rawText = block.trim();
 
   const condition = detectCondition(flat);
@@ -485,14 +485,14 @@ function parseBlock(block: string): ParsedRow {
   return normalizeProductFields(item) as ParsedRow;
 }
 
-// ── الدالة العامة ───────────────────────────────────────────────────────────
+// ── Public function ──────────────────────────────────────────────────
 
 /**
- * يحلّل رسالة مورد كاملة إلى { supplier, items }.
- * - تُستخرج بيانات المورد من ترويسة الرسالة (قبل أول بند).
- * - تُقسَّم بقية الرسالة إلى بنود بالعلامة البادئة، أو بالفقرات عند غيابها.
- * - تُوسم كل صف بالعلامات (أسعار متعددة، بلا سعر، ...) ويبدأ مُحدَّداً للحفظ
- *   باستثناء الصفوف بلا سعر.
+ * Parses a full supplier message into { supplier, items }.
+ * - Supplier data is extracted from the message header (before the first item).
+ * - The rest of the message is split into items by prefix marker, or by paragraphs if absent.
+ * - Each row is tagged with flags (multiple prices, no price, ...) and starts selected
+ *   for saving except rows with no price.
  */
 export function parseSupplierMessage(text: string): ParsedMessage {
   const src = (text ?? "")
@@ -504,13 +504,13 @@ export function parseSupplierMessage(text: string): ParsedMessage {
   const supplier: ParsedSupplierInfo = { phones: [] };
   const seenPhones = new Set<string>();
 
-  // أول سطر بند (يبدأ بعلامة بادئة)
+  // First item line (starts with a prefix marker)
   let firstItem = -1;
   for (let i = 0; i < rawLines.length; i++) {
     if (rawLines[i].trim() && MARKER_RE.test(rawLines[i])) { firstItem = i; break; }
   }
 
-  // في غياب العلامات: أول سطر يبدو بند منتج («اسم - سعر» أو تسمية سعر)
+  // With no markers: first line that looks like a product item («name - price» or a price label)
   let firstItemLike = -1;
   if (firstItem < 0) {
     for (let i = 0; i < rawLines.length; i++) {
@@ -519,13 +519,13 @@ export function parseSupplierMessage(text: string): ParsedMessage {
     }
   }
 
-  // في غياب العلامات: حدّ منطقة الترويسة = بداية فقرة أول بند منتج
+  // With no markers: header region boundary = start of the first product item's paragraph
   let headerEnd = -1;
   if (firstItem < 0 && firstItemLike >= 0) {
     let s = firstItemLike;
     while (s > 0 && rawLines[s - 1].trim()) s--;
     if (s === 0) {
-      // بلا فواصل أسطر: نعتبر الأسطر الأولى بيانات مورد ما دامت تطابق أنماطها
+      // With no line breaks: treat the first lines as supplier data as long as they match its patterns
       const head0 = rawLines[0].trim();
       if (/\p{L}/u.test(head0) && !matchesSupplierPattern(head0) && !isItemLikeLine(head0)) {
         let k = 1;
@@ -536,15 +536,15 @@ export function parseSupplierMessage(text: string): ParsedMessage {
     headerEnd = s;
   }
 
-  // ── بيانات المورد ──
+  // ── Supplier data ──
   if (firstItem > 0) {
     for (let i = 0; i < firstItem; i++) {
       const ln = rawLines[i].trim();
       if (ln) applySupplierLine(supplier, seenPhones, ln);
     }
   } else if (firstItem < 0) {
-    // بلا علامات: اسم المورد = أول سطر ذي حروف، بشرط أن تليه بيانات مورد واضحة
-    // (هاتف/عنوان/رابط)؛ ثم نلتقط بقية أسطر بيانات المورد.
+    // With no markers: supplier name = first line with letters, provided clear supplier data follows it
+    // (phone/address/link); then pick up the remaining supplier-data lines.
     const limit = headerEnd >= 0 ? headerEnd : rawLines.length;
     const firstNonEmpty = rawLines.findIndex((l) => l.trim());
     if (firstNonEmpty >= 0) {
@@ -562,7 +562,7 @@ export function parseSupplierMessage(text: string): ParsedMessage {
     }
   }
 
-  // هل نستخدم العلامة البادئة لتقسيم البنود؟
+  // Do we use the prefix marker to split items?
   let markerCount = 0;
   for (let i = Math.max(firstItem, 0); i < rawLines.length; i++) {
     if (rawLines[i].trim() && MARKER_RE.test(rawLines[i])) markerCount++;
@@ -578,7 +578,7 @@ export function parseSupplierMessage(text: string): ParsedMessage {
   for (const block of blocks) {
     if (!block.trim()) continue;
 
-    // استبعد الكتل التي ليس فيها سعر وليس فيها أي مواصفة (أسطر الترويسة)
+    // Exclude blocks with no price and no spec at all (header lines)
     const blockFlat = block.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
     const hasPrice =
       /(?:السعر|سعر|بسعر|price)\s*[:：]/i.test(blockFlat) ||
@@ -591,7 +591,7 @@ export function parseSupplierMessage(text: string): ParsedMessage {
 
     const row = parseBlock(block);
 
-    // منع التكرار داخل الرسالة نفسها
+    // Prevent duplicates within the same message
     const key = row.name.trim().replace(/\s+/g, " ").toLowerCase();
     if (key && seenKeys.has(key)) {
       if (!row.flags.includes("duplicate")) row.flags.push("duplicate");
@@ -599,15 +599,15 @@ export function parseSupplierMessage(text: string): ParsedMessage {
     }
     if (key) seenKeys.add(key);
 
-    // selected = true فقط للصفوف بلا علامات
+    // selected = true only for rows with no flags
     if (row.flags.length > 0) row.selected = false;
 
     items.push(row);
   }
 
-  // تجميع الصفوف ذات الاسم الأساسي نفسه (النص قبل " — " بحروف صغيرة): إن تعدّدت
-  // وتطابقت قيم (cpu/ram/storage/screenSize/gpu) في كل صفوفها فأضِف لكل منها علامة
-  // sameSpecs واجعلها غير محددة افتراضياً (مواصفات متطابقة بين خيارات — تحتاج تمييزاً).
+  // Group rows with the same base name (text before " — ", lowercased): if several
+  // and the (cpu/ram/storage/screenSize/gpu) values match across all their rows, add a
+  // sameSpecs flag to each and make them unselected by default (identical specs among options — needs distinguishing).
   const sameBaseGroups = new Map<string, ParsedRow[]>();
   for (const row of items) {
     const base = (row.name.split(/\s+[—–]\s+/)[0] || row.name).replace(/\s+/g, " ").trim().toLowerCase();

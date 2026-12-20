@@ -1,5 +1,5 @@
 // app/features/suppliers/components/ProductDetailModal.tsx
-// نافذة منبثقة تعرض تفاصيل المنتج بوضوح (من تبويب المنتجات) بدون فتح المورد.
+// Modal showing product details clearly (from the products tab) without opening the supplier.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -21,9 +21,9 @@ interface ProductDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   product: ClientSupplierProduct | null;
-  /** المورد المالك للمنتج — لعرض اسمه وأزرار التواصل. */
+  /** The supplier owning the product — to show its name and contact buttons. */
   supplier?: ClientSupplier | null;
-  /** جميع خيارات المجموعة؛ المحدد ابتداءً = product */
+  /** All options in the group; initially selected = product */
   variants?: ClientSupplierProduct[];
 }
 
@@ -38,9 +38,9 @@ const SPEC_ROWS: { key: SpecKey; fallback: string }[] = [
 ];
 
 export default function ProductDetailModal({ isOpen, onClose, product, supplier, variants }: ProductDetailModalProps) {
-  // يجب أن يكون الـ useState قبل أي return مشروط
+  // useState must come before any conditional return
   const [selectedProduct, setSelectedProduct] = useState<ClientSupplierProduct | null>(null);
-  // نتابع المنتج الأساسي لإعادة ضبط الاختيار عند تغيّره (نمط React لضبط الحالة أثناء الرسم بدل effect)
+  // Track the base product to reset the selection when it changes (React pattern of adjusting state during render instead of an effect)
   const [prevProduct, setPrevProduct] = useState<ClientSupplierProduct | null>(product);
   const [copied, setCopied] = useState(false);
 
@@ -51,7 +51,7 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
     return () => document.removeEventListener("keydown", onKey);
   }, [isOpen, onClose]);
 
-  // إعادة ضبط الاختيار عند تغيّر المنتج الأساسي
+  // Reset the selection when the base product changes
   if (product !== prevProduct) {
     setPrevProduct(product);
     setSelectedProduct(null);
@@ -59,10 +59,10 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
 
   if (!isOpen || !product) return null;
 
-  // المنتج المعروض = المختار أو الأساسي
+  // Displayed product = selected or base
   const p = selectedProduct ?? product;
 
-  // بناء صفوف اصطناعية لاستخدامها مع diffFields/variantLabel
+  // Build synthetic rows for use with diffFields/variantLabel
   const supplierStub: ClientSupplier = supplier ?? {
     _id: "",
     code: "",
@@ -82,7 +82,7 @@ export default function ProductDetailModal({ isOpen, onClose, product, supplier,
   const updatedIso = priceUpdatedAt(p) ?? p.updatedAt;
   const phone = supplier?.phones[0];
 
-  // يبني نصاً مرتّباً ومنظّماً لكل مواصفات المنتج وينسخه إلى الحافظة.
+  // Builds neat, organized text of all product specs and copies it to the clipboard.
   const handleCopySpecs = async () => {
     const lines: string[] = [p.name, ""];
     const meta: string[] = [];

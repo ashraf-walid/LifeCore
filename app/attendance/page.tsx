@@ -1,9 +1,9 @@
 "use client";
 
 // app/attendance/page.tsx
-// جدول حضور العمل — one calendar per month; tap a day and mark it with
-// small chips: shift (morning/evening), مكافأة, إجازة مقدمة, أجازة رسمية
-// (+ occasion), يوم استلام القبض. Fridays are shaded as the usual weekly
+// Work attendance table — one calendar per month; tap a day and mark it with
+// small chips: shift (morning/evening), bonus, advance leave, official holiday
+// (+ occasion), payday. Fridays are shaded as the usual weekly
 // holiday unless marked otherwise. Everything saves instantly to
 // IndexedDB; the editor chips can be hidden with the eye toggle.
 

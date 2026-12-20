@@ -28,6 +28,9 @@ export default function HomePage() {
       "/finance",
       "/people",
     ];
+    // Ask the browser to keep our local data (IndexedDB) from being
+    // evicted under storage pressure.
+    void navigator.storage?.persist?.().catch(() => false);
     const warm = () => sections.forEach((path) => router.prefetch(path));
     const timer = window.setTimeout(warm, 2000);
     return () => window.clearTimeout(timer);
@@ -45,7 +48,7 @@ export default function HomePage() {
   const overdueDues = dues.filter((d) => d.state === "overdue").length;
   const duesTotal = dues.reduce((sum, d) => sum + (d.balance || 0), 0);
 
-  // Ongoing (unfinished) missions — shown as a red badge on the المهام tile.
+  // Ongoing (unfinished) missions — shown as a red badge on the "المهام" tile.
   const pendingMissionsCount = missions.filter((m) => !m.completedAt).length;
 
   // Links-page badge: appears when the page has not been opened for

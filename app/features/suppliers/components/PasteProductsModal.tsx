@@ -1,5 +1,5 @@
 // app/features/suppliers/components/PasteProductsModal.tsx
-// «اللصق الذكي»: لصق رسالة مورد كاملة ← مراجعة ببطاقات ← حفظ وتقرير.
+// "اللصق الذكي" (smart paste): paste a whole supplier message ← review as cards ← save and report.
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
@@ -19,9 +19,9 @@ interface PasteProductsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  /** عند تمريره يُثبَّت المورد (يُستخدم من الدرج) */
+  /** When passed, the supplier is fixed (used from the drawer) */
   supplierId?: string;
-  /** خيارات الموردين للاختيار المباشر (تُستخدم عند غياب supplierId) */
+  /** Supplier options for direct selection (used when supplierId is absent) */
   suppliers?: Pick<ClientSupplier, "_id" | "name" | "code" | "phones">[];
 }
 
@@ -51,10 +51,10 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [priceDraft, setPriceDraft] = useState<Record<number, string>>({});
 
-  // وجهة الحفظ
+  // Save destination
   const [supplierMode, setSupplierMode] = useState<"existing" | "new">("existing");
   const [existingId, setExistingId] = useState("");
-  const [createdId, setCreatedId] = useState<string | null>(null); // مورد أُنشئ في هذه الجلسة (لمنع التكرار عند إعادة المحاولة)
+  const [createdId, setCreatedId] = useState<string | null>(null); // Supplier created in this session (to prevent duplicates on retry)
   const [newSupplier, setNewSupplier] = useState({ name: "", phones: "", address: "", website: "", facebook: "" });
 
   const [saving, setSaving] = useState(false);
@@ -65,7 +65,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
 
   useEffect(() => {
     if (!isOpen) return;
-    // إعادة ضبط الحالة عند كل فتح (نفس نمط مودالات الموردين الأخرى)
+    // Reset state on every open (same pattern as the other supplier modals)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setStep(1); setText(""); setRows([]); setPriceDraft({});
     setError(null); setResult(null); setSaving(false);
@@ -94,7 +94,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
     }
   };
 
-  // ── الخطوة 1 → 2 ────────────────────────────────────────────────────────
+  // ── Step 1 → 2 ───────────────────────────────────────────────────────
   const goToReview = () => {
     setError(null);
     if (parsed.items.length === 0) { setError("لم نتعرّف على أي منتج في النص. تأكد من لصق الرسالة كاملة."); return; }
@@ -110,7 +110,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
     });
     if (!supplierId && !createdId) {
       setPhoneMatchBadge(false);
-      // مطابقة بالهاتف أولاً
+      // Match by phone first
       let phoneMatched = false;
       if (s.phones.length > 0 && (suppliers ?? []).length > 0) {
         const last9 = (p: string) => p.replace(/\D/g, "").slice(-9);
@@ -152,7 +152,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
     }
   };
 
-  // ── تعديل الصفوف ────────────────────────────────────────────────────────
+  // ── Editing rows ─────────────────────────────────────────────────────
   const patchRow = (i: number, patch: Partial<ParsedRow>) =>
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
 
@@ -166,7 +166,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
 
   const setAll = (sel: boolean) => setRows((rs) => rs.map((r) => ({ ...r, selected: sel })));
 
-  // ── حفظ ─────────────────────────────────────────────────────────────────
+  // ── Save ─────────────────────────────────────────────────────────────
   const handleSave = async () => {
     setError(null);
     const chosen = rows.filter((r) => r.selected);

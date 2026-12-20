@@ -149,7 +149,7 @@ export type TransactionType =
   | "borrowing"        // اقتراض — borrow money from someone: wallet +, person debt - (you owe them)
   | "collection"       // تحصيل — collect debt payment: wallet +, person debt - (receivable reduced)
   | "repayment"        // سداد — repay your debt: wallet -, person debt + (payable reduced)
-  | "write_off";       // شطب دين معدوم — write off bad debt: person debt -, wallet unchanged (loss recorded)
+  | "write_off";       // Write off bad debt — write off bad debt: person debt -, wallet unchanged (loss recorded)
 
 export interface ITransaction {
   _id: Types.ObjectId;
@@ -160,7 +160,7 @@ export interface ITransaction {
   // Always required: the primary wallet affected
   walletId: Types.ObjectId;
 
-  // Only for transfers (تحويل)
+  // Only for transfers
   toWalletId?: Types.ObjectId;
 
   // For sales, lending, borrowing, collection
@@ -180,7 +180,7 @@ export interface ITransaction {
   // Allows proper handling of partial refunds when customer made down payment on credit sale
   refundAmount?: number;
 
-  // المبلغ المدفوع نقداً من المحفظة في الشراء الجزئي/الآجل. amount = إجمالي التكلفة.
+  // Cash amount paid from the wallet in a partial/credit purchase. amount = total cost.
   paidAmount?: number;
 
   // For expenses, deposits, and income (user-defined categories)

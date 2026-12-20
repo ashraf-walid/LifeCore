@@ -1,7 +1,7 @@
 // app/features/suppliers/cpu.ts
-// تصنيف المعالجات للفلترة: عائلة (i3/i5/i7/i9/Ultra/Ryzen/Xeon) + جيل، من نص حر مثل "ci7-4605u" أو "ci5 11th".
+// CPU classification for filtering: family (i3/i5/i7/i9/Ultra/Ryzen/Xeon) + generation, from free text like "ci7-4605u" or "ci5 11th".
 
-/** عائلات المعالج في النص (قد تتعدد: "ci5 / i7 12th Gen" ← ["i5","i7"]). */
+/** CPU families in the text (may be several: "ci5 / i7 12th Gen" ← ["i5","i7"]). */
 export function cpuFamilies(cpu?: string): string[] {
     const s = (cpu ?? "").toLowerCase();
     const out = new Set<string>();
@@ -14,7 +14,7 @@ export function cpuFamilies(cpu?: string): string[] {
     return [...out];
 }
 
-/** جيل المعالج: من "11th" أو من رقم الموديل (4605u ← 4، 10510u ← 10). null إن تعذّر. */
+/** CPU generation: from "11th" or from the model number (4605u ← 4, 10510u ← 10). null if undetermined. */
 export function cpuGeneration(cpu?: string): number | null {
     const s = (cpu ?? "").toLowerCase();
     const th = s.match(/(\d{1,2})\s*(?:st|nd|rd|th)\b/);
@@ -24,7 +24,7 @@ export function cpuGeneration(cpu?: string): number | null {
     return null;
 }
 
-/** هل يطابق المنتج فلتر العائلة والحد الأدنى للجيل؟ (فلتر فارغ = يطابق الكل) */
+/** Does the product match the family filter and minimum generation? (empty filter = matches all) */
 export function matchesCpu(cpu: string | undefined, family: string, minGen: number): boolean {
     if (!family && !minGen) return true;
     if (family && !cpuFamilies(cpu).includes(family)) return false;

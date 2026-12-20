@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       const address = String(raw.address ?? "").trim();
       const notes = String(raw.notes ?? "").trim();
 
-      // رابط الموقع / فيسبوك: غير صالح → تنبيه ومتابعة بدونه
+      // Website/Facebook link: invalid → warn and continue without it
       let website: string | undefined;
       const rawSite = String(raw.website ?? "").trim();
       if (rawSite) {
@@ -47,12 +47,12 @@ export async function POST(req: NextRequest) {
       }
 
       try {
-        // ── المطابقة: الكود أولاً ثم الاسم (بعد التطبيع) ──────────────────
+        // ── Matching: code first, then name (after normalization) ─────────────
         let existing = code ? await Supplier.findOne({ code }) : null;
         if (!existing) existing = await Supplier.findOne({ nameKey: makeNameKey(name) });
 
         if (existing) {
-          // تحديث دون المساس بالحقول التي لم تُذكر في الملف
+          // Update without touching fields not mentioned in the file
           if (name !== existing.name) {
             const newKey = makeNameKey(name);
             const clash = await Supplier.findOne({ nameKey: newKey, _id: { $ne: existing._id } });
@@ -64,14 +64,14 @@ export async function POST(req: NextRequest) {
           if (website) existing.website = website;
           if (facebook) existing.facebook = facebook;
           if (notes) existing.notes = notes;
-          // المورد المؤرشف الذي يظهر في الملف يُعاد تنشيطه وإلا بقي مخفياً بعد التحديث
+          // An archived supplier appearing in the file is reactivated, otherwise it would stay hidden after the update
           if (!existing.isActive) existing.isActive = true;
           await existing.save();
           results.updated++;
           continue;
         }
 
-        // ── إنشاء جديد (الكود يُولَّد تلقائياً) ─────────────────────────────
+        // ── Create new (code is generated automatically) ──────────────────────
         let created = null;
         for (let attempt = 0; attempt < 3 && !created; attempt++) {
           try {
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
               results.errors.push(`صف ${rowNo}: يوجد مورد بهذا الاسم بالفعل`);
               break;
             }
-            if (d.code === 11000 && d.keyPattern?.code) continue; // سباق على الكود، أعد التوليد
+            if (d.code === 11000 && d.keyPattern?.code) continue; // Code race, regenerate
             throw e;
           }
         }

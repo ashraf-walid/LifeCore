@@ -9,52 +9,14 @@
 // casts them back automatically when re-inserting through the models).
 
 import { NextRequest, NextResponse } from "next/server";
-import { connectDB } from "@/lib/mongodb";
-import {
-  Wallet,
-  Category,
-  FinancePerson,
-  Product,
-  Transaction,
-} from "@/features/finance/models";
-import { getWalletBalance } from "@/features/finance/services/finance-calculator";
 import { requireAdmin, AuthError, ForbiddenError } from "@/lib/auth";
+import { buildFinanceBackup } from "@/lib/finance-backup";
 
 export async function GET(req: NextRequest) {
   try {
     requireAdmin(req);
-    await connectDB();
-
-    const [walletsRaw, categories, persons, products, transactions] = await Promise.all([
-      Wallet.find().lean(),
-      Category.find().lean(),
-      FinancePerson.find().lean(),
-      Product.find().lean(),
-      Transaction.find().sort({ date: 1, createdAt: 1 }).lean(),
-    ]);
-
-    const wallets = await Promise.all(
-      walletsRaw.map(async ({ balance: _legacy, ...w }: any) => ({
-        ...w,
-        computedBalance: await getWalletBalance(w._id),
-      }))
-    );
-
+    const payload = await buildFinanceBackup();
     const now = new Date();
-    const payload = {
-      app: "lifecore",
-      format: "finance-backup",
-      version: 1,
-      exportedAt: now.toISOString(),
-      counts: {
-        wallets: wallets.length,
-        categories: categories.length,
-        persons: persons.length,
-        products: products.length,
-        transactions: transactions.length,
-      },
-      collections: { wallets, categories, persons, products, transactions },
-    };
 
     return new NextResponse(JSON.stringify(payload), {
       headers: {

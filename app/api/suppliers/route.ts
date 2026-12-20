@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
         const d = e as DupError;
         if (d.code === 11000 && d.keyPattern?.nameKey)
           return NextResponse.json({ error: "يوجد مورد بهذا الاسم بالفعل." }, { status: 409 });
-        if (d.code === 11000 && d.keyPattern?.code) continue; // سباق على الكود، أعد التوليد
+        if (d.code === 11000 && d.keyPattern?.code) continue; // Code race, regenerate
         throw e;
       }
     }

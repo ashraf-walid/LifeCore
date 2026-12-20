@@ -31,10 +31,10 @@ type AuthStatus = "checking" | "authenticated" | "unauthenticated";
 const AUTH_FLAG_KEY = "suppliers_authed_v1";
 let sessionKnownAuthed = false;
 type PriceOp = "lt" | "gt";
-const PAGE = 30; // عدد بطاقات الموردين المعروضة قبل زر «عرض المزيد»
+const PAGE = 30; // Number of supplier cards shown before the «عرض المزيد» button
 
-/** يحوّل قيمة حقل السعر إلى رقم صالح، أو null إن كانت فارغة/غير صالحة.
- * يستخدم نفس منطق parsePrice الخاص بالاستيراد ليدعم الأرقام العربية وفواصل الآلاف. */
+/** Converts a price field value to a valid number, or null if empty/invalid.
+ * Uses the same parsePrice logic as import to support Arabic digits and thousands separators. */
 const parsePrice = (v: string): number | null => {
   const n = parseCsvPrice(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
@@ -49,10 +49,10 @@ export default function SuppliersPage() {
   const [priceOp, setPriceOp] = useState<PriceOp>("lt");
   const [priceValue, setPriceValue] = useState("");
   const [debouncedPrice, setDebouncedPrice] = useState("");
-  const [cpuFilter, setCpuFilter] = useState(""); // اسم العائلة مثل "i7"
+  const [cpuFilter, setCpuFilter] = useState(""); // Family name like "i7"
   const [minGen, setMinGen] = useState(0);
-  const [catFilter, setCatFilter] = useState<ProductCategory[]>([]); // فلتر نوع المنتج
-  const [condFilter, setCondFilter] = useState<ProductCondition[]>([]); // فلتر حالة المنتج
+  const [catFilter, setCatFilter] = useState<ProductCategory[]>([]); // Product type filter
+  const [condFilter, setCondFilter] = useState<ProductCondition[]>([]); // Product status filter
   const [visible, setVisible] = useState(PAGE);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<ClientSupplier | null>(null);
@@ -117,7 +117,7 @@ export default function SuppliersPage() {
     };
   }, [overflowOpen]);
 
-  // ── تأخير تطبيق البحث/فلتر السعر حتى يتوقف المستخدم عن الكتابة ──
+  // ── Delay applying search/price filter until the user stops typing ──
   useEffect(() => {
     const t = setTimeout(() => {
       setDebouncedSearch(search);
@@ -126,12 +126,12 @@ export default function SuppliersPage() {
     return () => clearTimeout(t);
   }, [search, priceValue]);
 
-  // إعادة ضبط عدد البطاقات المعروضة عند تغيّر أي عامل تصفية/بحث
+  // Reset the number of displayed cards when any filter/search factor changes
   useEffect(() => setVisible(PAGE), [debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, catFilter, condFilter, view, sortDir]);
 
   const { suppliers, loading, refreshing, invalidate } = useSuppliersData(authStatus === "authenticated");
 
-  // عائلات المعالج المتاحة فعلاً في المنتجات مع عدد المنتجات لكل عائلة
+  // CPU families actually available in the products, with a product count per family
   const cpuFamilyOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const s of suppliers) for (const p of s.products ?? [])
@@ -139,7 +139,7 @@ export default function SuppliersPage() {
     return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
   }, [suppliers]);
 
-  // أنواع المنتجات وحالاتها الموجودة فعلاً، مرتّبة بالأكثر عدداً — لبناء شرائح الفلترة
+  // Product types and statuses actually present, sorted by most numerous — to build the filter chips
   const [categoryOptions, conditionOptions] = useMemo(() => {
     const cats = new Map<ProductCategory, number>();
     const conds = new Map<ProductCondition, number>();
@@ -151,11 +151,11 @@ export default function SuppliersPage() {
     return [byCount(cats), byCount(conds)] as const;
   }, [suppliers]);
 
-  /** يفعّل/يلغي قيمة داخل فلتر متعدد القيم. */
+  /** Toggles a value inside a multi-value filter. */
   const toggleIn = <T,>(list: T[], v: T, set: (next: T[]) => void) =>
     set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-  // قيم cpu/ram/storage السابقة لاقتراحها في نموذج المنتج (datalist)
+  // Previous cpu/ram/storage values to suggest in the product form (datalist)
   const specSuggestions = useMemo(() => {
     const uniq = (vals: (string | undefined)[]) =>
       [...new Set(vals.map((v) => (v ?? "").trim()).filter(Boolean))]
@@ -164,7 +164,7 @@ export default function SuppliersPage() {
     return { cpu: uniq(prods.map((p) => p.cpu)), ram: uniq(prods.map((p) => p.ram)), storage: uniq(prods.map((p) => p.storage)) };
   }, [suppliers]);
 
-  // البحث + فلتر السعر + فلتر المعالج يغطون بيانات المورد وكل حقول منتجاته
+  // Search + price filter + CPU filter cover supplier data and all product fields
   const [matchedMap, filtered] = useMemo(() => {
     const q = normalizeQuery(debouncedSearch);
     const pv = parsePrice(debouncedPrice);
@@ -187,7 +187,7 @@ export default function SuppliersPage() {
           (!condOn || (p.condition !== undefined && condFilter.includes(p.condition)))
       );
       if (matched.length > 0) map.set(s._id, matched);
-      // عند تفعيل فلتر منتجات لا نُظهر موردًا بلا منتجات مطابقة
+      // When a product filter is active, do not show a supplier with no matching products
       if (matched.length > 0 || (!productFilterOn && matchesSupplierFields(s, q))) list.push(s);
     }
     return [map, list] as const;
@@ -198,7 +198,7 @@ export default function SuppliersPage() {
   const activeFilterCount =
     (activePrice !== null ? 1 : 0) + (cpuFilter !== "" ? 1 : 0) + (minGen > 0 ? 1 : 0) + catFilter.length + condFilter.length;
 
-  /** يمسح كل الفلاتر دفعة واحدة (يبقي البحث كما هو). */
+  /** Clears all filters at once (keeps the search as-is). */
   const clearFilters = () => {
     setPriceValue("");
     setPriceOp("lt");
@@ -213,7 +213,7 @@ export default function SuppliersPage() {
     [filtered, matchedMap]
   );
 
-  // قائمة المنتجات المسطّحة: نفس البحث والفلاتر، الأرخص أولاً وغير المتوفر في الآخر
+  // Flat product list: same search and filters, cheapest first and unavailable last
   const productRows = useMemo(() => {
     const q = normalizeQuery(debouncedSearch);
     const pv = parsePrice(debouncedPrice);
@@ -222,7 +222,7 @@ export default function SuppliersPage() {
       const supplierHit = q !== "" && normalizeQuery(s.name).includes(q);
       for (const p of s.products ?? []) {
         if (q && !supplierHit && !matchesProduct(p, q)) continue;
-        // السعر 0 يعني "غير محدد": لا يدخل في فلتر السعر
+        // Price 0 means "unspecified": it does not enter the price filter
         if (pv !== null && p.price !== 0 && (priceOp === "lt" ? p.price > pv : p.price < pv)) continue;
         if (!matchesCpu(p.cpu, cpuFilter, minGen)) continue;
         if (catFilter.length > 0 && !(p.category !== undefined && catFilter.includes(p.category))) continue;
@@ -234,7 +234,7 @@ export default function SuppliersPage() {
     rows.sort((a, b) => {
       const avail = Number(!a.p.isAvailable) - Number(!b.p.isAvailable);
       if (avail) return avail;
-      // السعر 0 (غير محدد) يوضع آخراً دائماً
+      // Price 0 (unspecified) is always placed last
       const az = a.p.price === 0, bz = b.p.price === 0;
       if (az !== bz) return az ? 1 : -1;
       return (a.p.price - b.p.price) * dir;
@@ -242,7 +242,7 @@ export default function SuppliersPage() {
     return rows;
   }, [suppliers, debouncedSearch, debouncedPrice, priceOp, cpuFilter, minGen, catFilter, condFilter, sortDir]);
 
-  // مجموعات المنتجات: تجميع productRows حسب الاسم الأساسي ثم ترتيب بالسعر
+  // Product groups: group productRows by base name, then sort by price
   const productGroups = useMemo((): GroupEntry[] => {
     const groups = buildGroups(productRows);
     const dir = sortDir === "asc" ? 1 : -1;
@@ -257,7 +257,7 @@ export default function SuppliersPage() {
     });
   }, [productRows, sortDir]);
 
-  // ما يُصدَّر عند الضغط على "تصدير النتائج الحالية": ما تراه الآن في أي من العرضين
+  // What is exported when tapping "تصدير النتائج الحالية": what you see now in either view
   const resultPairs = useMemo(
     () => view === "products"
       ? productRows
@@ -769,7 +769,7 @@ export default function SuppliersPage() {
               const stale = days !== null && days >= STALE_DAYS;
               const phone = s.phones[0];
               const fields = diffFields(group.variants);
-              // المواصفات المشتركة = التي لا تختلف بين الخيارات
+              // Shared specs = those that do not differ between options
               const sharedSpecFields = (["cpu", "ram", "storage", "screenSize", "gpu"] as const).filter(
                 (f) => !(fields as string[]).includes(f)
               );

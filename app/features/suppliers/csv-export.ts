@@ -1,11 +1,11 @@
 // app/features/suppliers/csv-export.ts
-// أدوات بناء وتنزيل ملفات CSV متاحة للعميل والخادم معاً
-// (لا تستورد next/server، ولا تلمس document إلا داخل الدوال).
+// CSV file building/downloading tools available to both client and server
+// (does not import next/server, and touches document only inside functions).
 
 /**
- * صياغة خلية CSV آمنة: تهرّب علامات الاقتباس، وتمنع تنفيذ الحقول التي تبدأ
- * بـ = أو @ أو +/− (غير رقمية) كصيغ عند فتح الملف في Excel. الأرقام والهواتف
- * التي تبدأ بـ ‎+20‎ لا تتأثر.
+ * Safe CSV cell formatting: escapes quotes and prevents fields starting with
+ * =, @ or +/− (non-numeric) from executing as formulas when opened in Excel.
+ * Numbers and phones starting with +20 are unaffected.
  */
 export const csvCell = (v: unknown): string => {
     let s = String(v ?? "");
@@ -13,7 +13,7 @@ export const csvCell = (v: unknown): string => {
     return `"${s.replace(/"/g, '""')}"`;
 };
 
-/** يبني نص CSV كامل بترميز UTF-8 مع BOM (ليدعم Excel اللغة العربية). */
+/** Builds full CSV text in UTF-8 with BOM (so Excel supports Arabic). */
 export const toCsv = (header: readonly unknown[], rows: readonly (readonly unknown[])[]): string =>
     "\uFEFF" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
 
@@ -21,24 +21,24 @@ const triggerDownload = (href: string, filename?: string) => {
     const a = document.createElement("a");
     a.href = href;
     if (filename !== undefined) a.download = filename;
-    else a.setAttribute("download", ""); // اسم الملف من ترويسة الخادم
+    else a.setAttribute("download", ""); // File name from the server header
     a.style.display = "none";
     document.body.appendChild(a);
     a.click();
     a.remove();
 };
 
-/** ينزّل نصاً كملف (CSV/JSON...) بالاسم المطلوب. */
+/** Downloads text as a file (CSV/JSON...) with the requested name. */
 export const downloadText = (text: string, filename: string, type = "text/csv;charset=utf-8;"): void => {
     const url = URL.createObjectURL(new Blob([text], { type }));
     triggerDownload(url, filename);
     setTimeout(() => URL.revokeObjectURL(url), 1000); // الإلغاء الفوري قد يقطع التنزيل على الهاتف
 };
 
-/** ينزّل ملفاً من رابط (مثل مسار API للتصدير) بدل فتحه في تبويب جديد. */
+/** Downloads a file from a URL (e.g. an export API path) instead of opening it in a new tab. */
 export const downloadUrl = (url: string, filename?: string): void => triggerDownload(url, filename);
 
-/** ينظّف نصاً ليصلح اسم ملف على Windows/macOS، ويعيد `fallback` إن صار فارغاً. */
+/** Cleans text to be a valid file name on Windows/macOS, returns `fallback` if it becomes empty. */
 export const safeFilename = (name: string, fallback = "file"): string =>
     name
         .replace(/[\\/:*?"<>|]/g, "-")   // محارف ممنوعة في أسماء الملفات

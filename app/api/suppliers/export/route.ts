@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
 
     const suppliers = await Supplier.find({}).sort({ code: 1 }).lean();
 
-    // تصدير الموردين فقط — ملف مستقل قابل لإعادة الاستيراد
+    // Export suppliers only — a standalone file that can be re-imported
     if (format === "suppliers" || format === "suppliers-csv") {
       const header = ["كود المورد", "اسم المورد", "الهواتف", "العنوان", "الموقع", "فيسبوك", "ملاحظات", "الحالة"];
       const rows = suppliers.map((s) => [

@@ -173,7 +173,7 @@ export async function deriveTransactionScope(
 // }
 
 /**
- * Perpetual Moving Average (المتوسط المرجح المتحرك)
+ * Perpetual Moving Average
  * Chronologically replays transactions (ordered by date ASC, createdAt ASC):
  * - purchase: adds quantity and total cost; updates moving averageCost.
  * - product_cost: adds total cost only (no quantity) — raises moving averageCost.
@@ -428,16 +428,16 @@ export async function getWalletBalance(
 /**
  * Compute net balance for a financial contact (person):
  *
- * Positive (+) = person owes YOU money (يدين لك):
- *   Sources: lending (أقرضته), credit_sale (بعت له بالآجل), commission (عمولة مستحقة عند شخص)
+ * Positive (+) = person owes YOU money:
+ *   Sources: lending, credit_sale, commission (commission receivable on a person)
  *   Note: purchase / product_cost contribute 0 here — their unpaid part is
  *   carried by the auto-created linked borrowing transaction.
- *   Reduced by: collection (تحصّلت منه), write_off (شطبت دينه)
- *   Also reduced by: sale_return debt reduction (إرجاع بضاعة آجلة)
+ *   Reduced by: collection, write_off
+ *   Also reduced by: sale_return debt reduction (returning credit goods)
  *
- * Negative (−) = YOU owe this person money (تدين له):
- *   Sources: borrowing (اقترضت منه)
- *   Reduced by: repayment (سددت له)
+ * Negative (−) = YOU owe this person money:
+ *   Sources: borrowing
+ *   Reduced by: repayment
  *
  * NEW: sale_return uses (amount - refundAmount) for debt reduction:
  *   - amount = total goods value (for inventory calculation)

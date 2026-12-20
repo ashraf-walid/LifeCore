@@ -1,5 +1,5 @@
 ﻿// app/features/suppliers/ai-prompt.ts
-// الأمر المحدَّث للذكاء الاصطناعي — يُصدَّر ثابتاً ليُنسخ من داخل التطبيق.
+// The updated prompt for the AI — exported as a constant so it can be copied from inside the app.
 
 export const SUPPLIER_AI_PROMPT = `الأمر المحدّث للذكاء الاصطناعي
 

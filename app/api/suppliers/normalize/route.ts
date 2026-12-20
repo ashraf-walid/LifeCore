@@ -27,9 +27,10 @@ interface CleanProduct {
 
 /**
  * POST /api/suppliers/normalize?dryRun=1
- * يوحّد صيغة مواصفات كل منتج في مكانه دون إنشاء أي منتج جديد، ويحدّث بالـ _id
- * الحقول التي تغيّرت فقط (لا يمس الاسم ولا السعر ولا priceHistory).
- * dryRun=1 لا يكتب شيئاً ويعيد تقريراً بالأمثلة والمفاتيح المتطابقة.
+ * Normalizes the spec format of every product in place without creating any
+ * new product, updating by _id only the fields that changed (name, price and
+ * priceHistory are untouched).
+ * dryRun=1 writes nothing and returns a report with examples and matching keys.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -41,9 +42,9 @@ export async function POST(req: NextRequest) {
       .lean<CleanProduct[]>();
 
     const updates: { id: Types.ObjectId; changes: Partial<Record<NormalizedField, string>> }[] = [];
-    // أمثلة لكل حقل (حتى 4 لكل حقل) لعرض "قبل ← بعد" في التنظيف الجاف
+    // Examples per field (up to 4 each) to show "before ← after" in the dry run
     const examplesByField = new Map<NormalizedField, string[]>();
-    // عدد المنتجات التي سيتطابق مفتاحها (makeProductKey) مع منتج آخر لنفس المورد بعد التوحيد
+    // Number of products whose key (makeProductKey) would match another product of the same supplier after normalization
     const keyCounts = new Map<string, number>();
 
     for (const p of products) {
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
       }
       if (Object.keys(changes).length) updates.push({ id: p._id, changes });
 
-      // المفتاح بعد التوحيد: يكشف التطابقات التي ستنتج دون دمجها
+      // Key after normalization: reveals the matches that would result, without merging them
       const key = `${String(p.supplierId)}|${makeProductKey({
         name: p.name,
         category: p.category,
@@ -79,7 +80,7 @@ export async function POST(req: NextRequest) {
       keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
     }
 
-    // مثال واحد على الأقل لكل حقل تغيّر، ثم إكمال البقية حتى 15 مثالاً
+    // At least one example per changed field, then fill the rest up to 15 examples
     const examples: string[] = [];
     for (const field of NORMALIZED_FIELDS) {
       const list = examplesByField.get(field);

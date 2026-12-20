@@ -1,5 +1,5 @@
 // app/features/suppliers/csv-import.ts
-// تحليل ملف CSV (المصدَّر من Excel) إلى مصفوفة منتجات جاهزة للإرسال إلى الـ API.
+// Parse a CSV file (exported from Excel) into an array of products ready to send to the API.
 
 import { CATEGORY_LABELS, CONDITION_LABELS, type ProductCategory, type ProductCondition } from "./client-types";
 
@@ -24,7 +24,7 @@ export interface ParsedImport {
   errors: string[];
 }
 
-/** أسماء الأعمدة المقبولة لكل حقل (عربي/إنجليزي). */
+/** Accepted column names per field (Arabic/English). */
 const HEADER_ALIASES: Record<keyof ImportItem, string[]> = {
   name: ["اسم المنتج", "المنتج", "اسم الصنف", "name", "product", "product name"],
   price: ["السعر", "سعر", "price"],
@@ -56,8 +56,8 @@ const CONDITION_BY_LABEL = new Map<string, ProductCondition>(
 );
 
 /**
- * يقرأ عامود CSV الفعلي من رأس الجدول: Excel بإعدادات عربية/أوروبية قد يحفظ
- * الملف بفاصلة منقوطة ; أو تاب \t بدل الفاصلة .
+ * Reads the actual CSV delimiter from the header row: Excel with Arabic/European
+ * settings may save the file with a semicolon ; or tab \t instead of a comma.
  */
 function detectDelimiter(src: string): string {
   const first = src.split(/\r?\n/, 1)[0] ?? "";
@@ -67,8 +67,8 @@ function detectDelimiter(src: string): string {
 }
 
 /**
- * يحوّل نص سعر إلى رقم، ويتحمّل للأرقام العربية (٠-٩) وفواصل الآلاف
- * ورموز العملة، مثل «25,000» أو «٢٥٠٠٠» أو «25000 ج.م».
+ * Converts price text to a number, tolerating Arabic-Indic digits (٠-٩), thousands
+ * separators and currency symbols, e.g. «25,000», «٢٥٠٠٠» or «25000 ج.م».
  */
 export function parsePrice(raw: string): number {
   const s = raw
@@ -80,8 +80,8 @@ export function parsePrice(raw: string): number {
 }
 
 /**
- * محلّل CSV متوافق مع RFC-4180: يدعم الحقول المُقتبسة، علامات الاقتباس المهرَّبة ("")
- * وأسطر CRLF/LF، ويتجاهل BOM في بداية الملف.
+ * RFC-4180-compatible CSV parser: supports quoted fields, escaped quotes ("")
+ * and CRLF/LF lines, and ignores a BOM at the start of the file.
  */
 export function parseCsv(text: string): string[][] {
   const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -134,7 +134,7 @@ const resolveBool = (raw: string): boolean | undefined => {
   return undefined;
 };
 
-/** يحوّل نص CSV إلى قائمة منتجات مع أخطاء لكل صف غير صالح. */
+/** Converts CSV text to a product list with errors for each invalid row. */
 export function parseProductsCsv(text: string): ParsedImport {
   const rows = parseCsv(text).filter((r) => r.some((c) => c.trim() !== ""));
   if (rows.length === 0) return { items: [], errors: ["الملف فارغ."] };
@@ -163,7 +163,7 @@ export function parseProductsCsv(text: string): ParsedImport {
 
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
-    const rowNo = i + 1; // رقم السطر كما يظهر في Excel (بما فيه رأس الجدول)
+    const rowNo = i + 1; // Line number as shown in Excel (including the header row)
     const name = cellAt(row, "name");
     if (!name) { errors.push(`سطر ${rowNo}: اسم المنتج مطلوب`); continue; }
 
@@ -189,12 +189,12 @@ export function parseProductsCsv(text: string): ParsedImport {
   return { items, errors };
 }
 
-/** يطابق سطراً بصيغة «الاسم - السعر» (يُفصل بشرطة/شرطة طويلة/نقطتين/خط عمودي)، مع عملة اختيارية. */
+/** Matches a line in «name - price» form (split by hyphen/long dash/colon/pipe), with optional currency. */
 const NAME_PRICE_LINE = /^(.+?)\s*[-–—:|]\s*([\d٠-٩][\d٠-٩.,٬٫]*)\s*(?:ج\S*|جنيه|egp|le)?\s*$/i;
 
 /**
- * يحلّل نصاً مُلصقاً من الواتساب/Notepad. يستخدم محلل CSV أولاً (إن وُجد رأس جدول)
- * وإلا يقرأ أسطر «الاسم - السعر» أو «الاسم\tالسعر».
+ * Parses text pasted from WhatsApp/Notepad. Uses the CSV parser first (if a header
+ * row exists), otherwise reads «name - price» or «name\tprice» lines.
  */
 export function parsePastedProducts(text: string): ParsedImport {
   const byHeader = parseProductsCsv(text);
@@ -214,7 +214,7 @@ export function parsePastedProducts(text: string): ParsedImport {
   return { items, errors };
 }
 
-// ── استيراد الموردين ────────────────────────────────────────────────────────
+// ── Supplier import ──────────────────────────────────────────────────
 
 export interface SupplierImportItem {
   name: string;
@@ -231,7 +231,7 @@ export interface ParsedSupplierImport {
   errors: string[];
 }
 
-/** أسماء الأعمدة المقبولة لكل حقل مورد (عربي/إنجليزي). */
+/** Accepted column names per supplier field (Arabic/English). */
 const SUPPLIER_HEADER_ALIASES: Record<keyof SupplierImportItem, string[]> = {
   name: ["اسم المورد", "المورد", "اسم الشركة", "اسم التاجر", "supplier", "supplier name", "name"],
   code: ["كود المورد", "الكود", "كود", "code", "supplier code"],
@@ -247,7 +247,7 @@ for (const [field, aliases] of Object.entries(SUPPLIER_HEADER_ALIASES) as [keyof
   for (const a of aliases) SUPPLIER_FIELD_BY_ALIAS.set(normalizeHeader(a), field);
 }
 
-/** يحوّل نص CSV (ملف موردين مستقل) إلى قائمة موردين مع أخطاء لكل صف غير صالح. */
+/** Converts CSV text (standalone suppliers file) to a supplier list with errors for each invalid row. */
 export function parseSuppliersCsv(text: string): ParsedSupplierImport {
   const rows = parseCsv(text).filter((r) => r.some((c) => c.trim() !== ""));
   if (rows.length === 0) return { items: [], errors: ["الملف فارغ."] };
@@ -273,7 +273,7 @@ export function parseSuppliersCsv(text: string): ParsedSupplierImport {
 
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
-    const rowNo = i + 1; // رقم السطر كما يظهر في Excel
+    const rowNo = i + 1; // Line number as shown in Excel
     const name = cellAt(row, "name");
     if (!name) { errors.push(`سطر ${rowNo}: اسم المورد مطلوب`); continue; }
 

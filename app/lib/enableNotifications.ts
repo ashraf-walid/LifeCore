@@ -6,7 +6,7 @@
 
 let isOperationInProgress = false;
 
-// دالة مساعدة: تحويل VAPID public key من Base64Url إلى Uint8Array
+// Helper: convert the VAPID public key from Base64Url to Uint8Array
 function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   if (!base64String) {
     throw new Error("مفتاح VAPID العام مفقود أو غير معرّف.");
@@ -44,7 +44,7 @@ export async function enableNotifications(): Promise<void> {
   try {
     isOperationInProgress = true;
 
-    // طلب الإذن من المستخدم
+    // Request permission from the user
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
       console.log("Notification permission not granted:", permission);
@@ -57,7 +57,7 @@ export async function enableNotifications(): Promise<void> {
       return;
     }
 
-    // التحقق من وجود اشتراك نشط مسبقاً
+    // Check for an already-active subscription
     let subscription = await registration.pushManager.getSubscription();
 
     if (!subscription) {
@@ -72,7 +72,7 @@ export async function enableNotifications(): Promise<void> {
       });
     }
 
-    // حفظ الاشتراك في IndexedDB بدلاً من الخادم
+    // Save the subscription in IndexedDB instead of the server
     const { savePushSubscription } = await import("@/lib/pushSubscription");
     await savePushSubscription(subscription.toJSON() as PushSubscriptionJSON);
 
@@ -136,7 +136,7 @@ export async function disableNotifications(): Promise<void> {
       await subscription.unsubscribe();
     }
 
-    // حذف الاشتراك من IndexedDB
+    // Delete the subscription from IndexedDB
     const { deletePushSubscription } = await import("@/lib/pushSubscription");
     await deletePushSubscription();
 

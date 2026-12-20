@@ -19,7 +19,7 @@ interface SupplierDrawerProps {
   onClose: () => void;
   onMutated: () => void;
   onEditSupplier: () => void;
-  /** بيانات المورد من القائمة لفتح فوري دون شاشة تحميل */
+  /** Supplier data from the list for instant opening without a loading screen */
   initialData?: ClientSupplier;
 }
 
@@ -42,7 +42,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
   const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
 
-  // حذف كل منتجات المورد دفعة واحدة
+  // Delete all of the supplier's products at once
   const [confirmClearProducts, setConfirmClearProducts] = useState(false);
   const [clearingProducts, setClearingProducts] = useState(false);
 
@@ -54,26 +54,26 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
   // Search/filter within products
   const [productSearch, setProductSearch] = useState("");
 
-  // لصق من Excel
+  // Paste from Excel
   const [isPasteOpen, setIsPasteOpen] = useState(false);
 
-  // قائمة الإجراءات الثانوية (⋯)
+  // Secondary actions menu (⋯)
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsRef = useRef<HTMLDivElement>(null);
 
-  // تحديث السعر السريع داخل الدرج
+  // Quick price update inside the drawer
   const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
   const [priceSavingId, setPriceSavingId] = useState<string | null>(null);
 
-  // حفظ أحدث بيانات قائمة لفتح فوري دون إعادة تشغيل الأثر عند كل تحديث
+  // Keep the latest list data for instant opening without re-running the effect on every update
   const initialDataRef = useRef<ClientSupplier | undefined>(undefined);
   useEffect(() => { initialDataRef.current = initialData; }, [initialData]);
 
-  // المعرّف المفتوح حالياً: لتجاهل الردود المتأخرة لمورد لم يعد مفتوحاً
+  // Currently open id: to ignore late responses for a supplier no longer open
   const activeIdRef = useRef<string | null>(null);
   useEffect(() => { activeIdRef.current = supplierId; }, [supplierId]);
 
-  // إغلاق قائمة الإجراءات عند النقر خارجها أو ضغط Escape
+  // Close the actions menu on outside click or Escape
   useEffect(() => {
     if (!actionsOpen) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -102,7 +102,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
     try {
       const res = await fetch(`/api/suppliers/${supplierId}`);
       const data = await res.json();
-      if (activeIdRef.current !== supplierId) return; // ردّ متأخر لمورد لم يعد مفتوحاً
+      if (activeIdRef.current !== supplierId) return; // Late response for a supplier no longer open
       if (!res.ok) throw new Error(data.error || "فشل تحميل بيانات المورد.");
       setSupplier(data);
     } catch (err) {
@@ -116,7 +116,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
     if (supplierId) {
       const seed = initialDataRef.current;
       if (seed && String(seed._id) === supplierId) {
-        // فتح فوري من بيانات القائمة، ثم مزامنة كاملة (تشمل سجل الأسعار) في الخلفية
+        // Instant open from list data, then full sync (including price history) in the background
         setSupplier({ ...seed, products: seed.products ?? [] } as ClientSupplierDetail);
         refresh(true);
       } else {
@@ -170,7 +170,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
     }
   };
 
-  // حذف كل منتجات المورد الحالي دفعة واحدة (مع تأكيد مسبق من الواجهة)
+  // Delete all products of the current supplier at once (with prior UI confirmation)
   const handleClearProducts = async () => {
     if (!supplier) return;
     setClearingProducts(true);
@@ -273,7 +273,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
   const productQuery = normalizeQuery(productSearch);
   const filteredProducts = supplier?.products.filter((p) => matchesProduct(p, productQuery)) ?? [];
 
-  // تجميع المنتجات المُصفَّاة في مجموعات
+  // Group the filtered products into groups
   const drawerRows: ProductRow[] = filteredProducts.map((p) => ({
     p,
     s: supplier as ClientSupplier,
@@ -604,7 +604,7 @@ export default function SupplierDrawer({ supplierId, onClose, onMutated, onEditS
                     );
                   }
 
-                  // ── مجموعة متعددة الخيارات ────────────────────────────────────
+                  // ── Multi-option group ───────────────────────────────────────
                   const fields = diffFields(group.variants);
                   const hasMultiplePrices =
                     new Set(group.variants.map((v) => v.p.price).filter((pr) => pr > 0)).size > 1;

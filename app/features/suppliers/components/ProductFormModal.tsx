@@ -19,13 +19,13 @@ interface ProductFormModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  /** عند تمريره يُثبّت المورد ولا يظهر اختيار المورد */
+  /** When passed, the supplier is fixed and supplier selection is not shown */
   supplierId?: string;
-  /** خيارات الموردين للإضافة المباشرة (تُستخدم عند غياب supplierId) */
+  /** Supplier options for direct adding (used when supplierId is absent) */
   suppliers?: Pick<ClientSupplier, "_id" | "name" | "code">[];
   /** If provided, edits this product */
   product?: ClientSupplierProduct | null;
-  /** قيم سابقة لاقتراحها في حقول cpu/ram/storage (datalist) */
+  /** Previous values to suggest in cpu/ram/storage fields (datalist) */
   specSuggestions?: { cpu: string[]; ram: string[]; storage: string[] };
 }
 
@@ -123,8 +123,8 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
 
     setLoading(true);
     try {
-      // عند التعديل نرسل النص كما هو (ولو فارغ) ليطبَّق المسح على السيرفر؛
-      // أما عند الإضافة فنتجاهل الحقول الفارغة.
+      // On edit we send the text as-is (even if empty) so clearing applies on the server;
+      // on add we ignore empty fields.
       const opt = (v: string) => (isEdit ? v.trim() : v.trim() || undefined);
       const body = {
         name: name.trim(),
@@ -150,10 +150,10 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "فشل الحفظ.");
 
-      onSuccess(); // تحديث القائمة/الدرج في الخلفية
+      onSuccess(); // Refresh the list/drawer in the background
 
       if (addAnother && !isEdit) {
-        // نُبقي المورد والتصنيف والحالة، ونُفرّغ الحقول الخاصة بالمنتج
+        // Keep supplier, category and status; clear the product-specific fields
         setName(""); setPrice(""); setCpu(""); setRam(""); setStorage("");
         setScreenSize(""); setGpu(""); setSpecs(""); setNotes(""); setIsAvailable(true);
         setFlash(data.deduped ? "تم تحديث منتج مطابق بدل تكراره — أكمل الإضافة." : "تم الحفظ. أضف المنتج التالي.");

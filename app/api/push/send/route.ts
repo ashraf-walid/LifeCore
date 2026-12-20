@@ -3,15 +3,15 @@
 // Server-side endpoint that sends a Web Push notification.
 //
 // POST body: {
-//   subscription: PushSubscriptionJSON,   ← الاشتراك المُرسَل من الـ client
+//   subscription: PushSubscriptionJSON,   ← the subscription sent by the client
 //   title: string,
 //   body: string,
-//   url?: string,           ← الصفحة التي تُفتح عند الضغط على الإشعار
+//   url?: string,           ← page opened when the notification is tapped
 //   icon?: string,
 // }
 //
 // Usage from client:
-//   const sub = await getPushSubscription();  // من IndexedDB
+//   const sub = await getPushSubscription();  // from IndexedDB
 //   await fetch('/api/push/send', {
 //     method: 'POST',
 //     headers: { 'Content-Type': 'application/json' },

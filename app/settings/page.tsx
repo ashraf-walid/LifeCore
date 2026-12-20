@@ -549,25 +549,64 @@ function BackupSection() {
   const [state, setState] = useState<BackupState>('idle');
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const lastBackupRaw = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener('last-backup', onChange);
+      return () => window.removeEventListener('last-backup', onChange);
+    },
+    () => {
+      try {
+        return localStorage.getItem('last_backup_at');
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
+  const lastBackupDays = lastBackupRaw
+    ? Math.floor((Date.now() - new Date(lastBackupRaw).getTime()) / 86400000)
+    : null;
+  const backupStale = lastBackupDays === null || lastBackupDays >= 7;
 
   const handleExport = async () => {
     setState('exporting');
     try {
-      const { exportBackup } = await import('@/lib/backup');
+      const { exportBackup, LAST_BACKUP_KEY } = await import('@/lib/backup');
       const payload = await exportBackup();
       const json = JSON.stringify(payload, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
       const date = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD
-      a.href = url;
-      a.download = `life-core-backup-${date}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const fileName = `life-core-backup-${date}.json`;
+      const file = new File([json], fileName, { type: 'application/json' });
+      // Share sheet first (send it to Drive/WhatsApp/yourself), download
+      // as fallback where sharing files is unavailable.
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'نسخة LifeCore الاحتياطية' });
+      } else {
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      try {
+        localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString());
+        window.dispatchEvent(new Event('last-backup'));
+      } catch {
+        // ignore
+      }
       setState('success');
-      setMessage('تم تصدير النسخة الاحتياطية بنجاح!');
-      setTimeout(() => setState('idle'), 3000);
+      setMessage(
+        payload.financeIncluded
+          ? 'تم تصدير نسخة شاملة (محلي + مالية وموردين) بنجاح!'
+          : 'تم تصدير البيانات المحلية فقط — المالية لم تُضمَّن (غير متصل أو غير مسجل).'
+      );
+      setTimeout(() => setState('idle'), 5000);
     } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        setState('idle');
+        return;
+      }
       setState('error');
       setMessage('حدث خطأ أثناء التصدير');
       setTimeout(() => setState('idle'), 3000);
@@ -585,7 +624,7 @@ function BackupSection() {
         const { importBackup } = await import('@/lib/backup');
         await importBackup(payload);
         setState('success');
-        setMessage('تمت استعادة البيانات بنجاح! جاري إعادة التشغيل...');
+        setMessage(payload.finance ? 'تمت استعادة بيانات الهاتف. جزء المالية في الملف نسخة أمان للاسترجاع اليدوي ولا يُستعاد تلقائيًا. جاري إعادة التشغيل...' : 'تمت استعادة البيانات بنجاح! جاري إعادة التشغيل...');
         setTimeout(() => { window.location.href = '/'; }, 2000);
       } catch (err) {
         setState('error');
@@ -610,10 +649,20 @@ function BackupSection() {
         </div>
       )}
 
+      <div className={`px-4 py-2.5 text-xs font-semibold ${backupStale ? 'bg-amber-500/10 text-amber-600' : 'text-text-muted'}`}>
+        {lastBackupDays === null
+          ? '⚠️ لم تعمل نسخة احتياطية من قبل — بياناتك المحلية على هذا الهاتف فقط.'
+          : lastBackupDays === 0
+            ? '✅ آخر نسخة احتياطية: اليوم.'
+            : backupStale
+              ? `⚠️ آخر نسخة احتياطية من ${lastBackupDays} يوم — اعمل واحدة جديدة.`
+              : `✅ آخر نسخة احتياطية من ${lastBackupDays} يوم.`}
+      </div>
+
       {/* Export */}
       <Row
         label="تصدير البيانات"
-        sublabel="تحميل نسخة احتياطية شاملة لجميع بياناتك بصيغة JSON"
+        sublabel="ملف واحد شامل: بيانات الهاتف + المالية والموردين — شاركه واحفظه بره الهاتف"
         onClick={state === 'idle' ? handleExport : undefined}
         right={
           state === 'exporting' ? (

@@ -22,8 +22,8 @@ export interface ProductKeyFields {
 }
 
 /**
- * توقيع المنتج للاستيراد: الاسم + المواصفات الهيكلية (تجاهل السعر/الملاحظات).
- * يمنع دمج منتجات متشابهة بالاسم لكن مختلفة المواصفات في منتج واحد.
+ * Product signature for import: name + structural specs (ignoring price/notes).
+ * Prevents merging products with similar names but different specs into one product.
  */
 export function makeProductKey(p: ProductKeyFields): string {
   return [
@@ -43,7 +43,7 @@ export function parsePhones(v: unknown): string[] {
   return [...new Set(arr.map((p) => String(p).trim()).filter(Boolean))];
 }
 
-/** يطبّع رابط الموقع: يضيف https:// عند غيابها، ويعيد "" للفراغ و null للرابط غير الصالح. */
+/** Normalizes a website URL: adds https:// if missing, returns "" for empty and null for an invalid URL. */
 export function normalizeWebsite(v: unknown): string | null {
   const raw = String(v ?? "").trim();
   if (!raw) return "";
@@ -77,7 +77,7 @@ export function pickProductFields(body: Record<string, unknown>): ProductInput {
   }
   if (body.isAvailable !== undefined) out.isAvailable = Boolean(body.isAvailable);
   if (body.price !== undefined) out.price = Number(body.price);
-  // توحيد المواصفات في كل مسارات الكتابة (النموذج، CSV، اللصق، PATCH)
+  // Normalize specs on all write paths (form, CSV, paste, PATCH)
   return normalizeProductFields(out);
 }
 

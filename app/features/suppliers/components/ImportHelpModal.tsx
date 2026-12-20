@@ -14,7 +14,7 @@ interface ImportHelpModalProps {
   onClose: () => void;
 }
 
-/** أعمدة ملف الاستيراد: التسمية المقترحة، الإلزامية، الحقل الداخلي، والأسماء البديلة */
+/** Import file columns: suggested label, required, internal field, and alternative names */
 const COLUMNS: { label: string; required: boolean; field: string; aliases: string }[] = [
   { label: "اسم المنتج", required: true, field: "name", aliases: "المنتج · اسم الصنف · product · name" },
   { label: "السعر", required: true, field: "price", aliases: "سعر · price" },

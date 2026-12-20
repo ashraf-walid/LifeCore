@@ -1,6 +1,6 @@
 // app/features/suppliers/product-groups.ts
-// دوال نقية لتجميع منتجات المورد في مجموعات حسب الاسم الأساسي.
-// لا توجد تبعيات React أو تبعيات وقت التشغيل.
+// Pure functions for grouping a supplier's products by base name.
+// No React or runtime dependencies.
 
 import type { ClientSupplier, ClientSupplierProduct } from "./client-types";
 
@@ -17,8 +17,8 @@ export interface GroupEntry {
 export type DiffField = "storage" | "ram" | "cpu" | "screenSize" | "gpu" | "condition";
 
 /**
- * يعيد الجزء قبل أول " — " أو " – " (بمسافات حول الشرطة).
- * يوحّد المسافات المتعددة أولاً.
+ * Returns the part before the first " — " or " – " (with spaces around the dash).
+ * Normalizes multiple spaces first.
  */
 export function groupBaseName(name: string): string {
   const normalized = name.replace(/\s+/g, " ").trim();
@@ -27,17 +27,17 @@ export function groupBaseName(name: string): string {
 }
 
 /**
- * مفتاح المجموعة = supplierId + "|" + الاسم الأساسي بحروف صغيرة.
+ * Group key = supplierId + "|" + base name lowercased.
  */
 export function buildGroupKey(supplierId: string, baseName: string): string {
   return supplierId + "|" + baseName.toLowerCase().trim();
 }
 
 /**
- * يجمع الصفوف في مجموعات بحسب المورد + الاسم الأساسي،
- * ويحافظ على ترتيب أول ظهور كل مجموعة.
- * داخل كل مجموعة: يرتب الخيارات تصاعدياً (السعر 0 آخراً).
- * lowest = أرخص خيار متاح وسعره > 0، وإلا أرخص متاح، وإلا أول خيار.
+ * Groups rows by supplier + base name,
+ * preserving the order of each group's first appearance.
+ * Inside each group: options sorted ascending (price 0 last).
+ * lowest = cheapest available option with price > 0, else cheapest available, else first option.
  */
 export function buildGroups(rows: ProductRow[]): GroupEntry[] {
   const map = new Map<string, GroupEntry>();
@@ -73,7 +73,7 @@ export function buildGroups(rows: ProductRow[]): GroupEntry[] {
 const DIFF_ORDER: DiffField[] = ["storage", "ram", "cpu", "screenSize", "gpu", "condition"];
 
 /**
- * يعيد الحقول التي تختلف قيمها بين الخيارات، بالترتيب المحدد.
+ * Returns the fields whose values differ between options, in the defined order.
  */
 export function diffFields(variants: ProductRow[]): DiffField[] {
   if (variants.length <= 1) return [];
@@ -84,10 +84,10 @@ export function diffFields(variants: ProductRow[]): DiffField[] {
 }
 
 /**
- * يعيد تسمية مختصرة للخيار:
- * 1. قيم أول حقلين مختلفين (من diffFields) مفصولة بـ " · ".
- * 2. النص بعد " — " أو " – " في اسم المنتج.
- * 3. "خيار {index+1}" كاحتياطي.
+ * Returns a short label for the option:
+ * 1. Values of the first two differing fields (from diffFields) joined by " · ".
+ * 2. Text after " — " or " – " in the product name.
+ * 3. "خيار {index+1}" as a fallback.
  */
 export function variantLabel(v: ProductRow, index: number, fields: DiffField[]): string {
   if (fields.length > 0) {

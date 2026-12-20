@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from "react";
 export type ToastTone = "info" | "success" | "error";
 export interface ToastItem { id: number; text: string; tone: ToastTone }
 
-/** خفيف وغير حاجب — بديل عن alert على شاشات الهاتف. */
+/** Lightweight and non-blocking — an alert alternative on phone screens. */
 export function useToast() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const idRef = useRef(0);

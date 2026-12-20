@@ -47,7 +47,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
         try {
           const existing = byKey.get(key);
           if (existing) {
-            // تحديث المكرر: نسجّل تغيّر السعر ثم نطبّق الحقول الجديدة
+            // Updating a duplicate: record the price change, then apply the new fields
             if (existing.price !== f.price) {
               results.priceChanges.push({ name: existing.name, from: existing.price, to: f.price });
               existing.priceHistory.push({ price: f.price, date: new Date() });
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     if (!f.name) return NextResponse.json({ error: "اسم المنتج مطلوب." }, { status: 400 });
     if (typeof f.price !== "number" || !(f.price >= 0)) return NextResponse.json({ error: "السعر غير صالح." }, { status: 400 });
 
-    // منع التكرار: نفس الاسم + المواصفات الهيكلية → تحديث الموجود بدل إنشاء نسخة جديدة
+    // Dedupe: same name + structural specs → update the existing one instead of creating a copy
     const key = makeProductKey(f);
     const existingDocs = await SupplierProduct.find({ supplierId: id });
     const match = existingDocs.find((d) => makeProductKey(d) === key);
@@ -96,7 +96,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
 /**
  * DELETE /api/suppliers/[id]/products
- * يحذف كل منتجات المورد دفعة واحدة. يعيد { deleted: number }.
+ * Deletes all of the supplier's products at once. Returns { deleted: number }.
  */
 export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
