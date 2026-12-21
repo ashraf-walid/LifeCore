@@ -117,3 +117,44 @@ export async function storeDailyBackup(supabaseAdmin: SupabaseClient) {
 
   return { stored: true, fileName, counts: payload.counts, pruned: stale.length };
 }
+
+/**
+ * Queues a push alert (due immediately, delivered by the cron's send step
+ * in the same run) when the daily backup fails, so a broken backup never
+ * fails silently. One row per subscribed device, id anchored to the Cairo
+ * date so repeated cron runs that day do not re-alert.
+ */
+export async function queueBackupFailureAlert(
+  supabaseAdmin: SupabaseClient,
+  error: unknown
+) {
+  const { data: subscriptions, error: subError } = await supabaseAdmin
+    .from("push_subscriptions")
+    .select("client_id");
+  if (subError) throw new Error(`backup alert lookup failed: ${subError.message}`);
+
+  const clientIds = [
+    ...new Set((subscriptions ?? []).map((s: { client_id: string }) => s.client_id)),
+  ];
+  if (clientIds.length === 0) return { queued: 0 };
+
+  const dateKey = cairoDateKey();
+  const message = error instanceof Error ? error.message : String(error);
+  const rows = clientIds.map((clientId) => ({
+    id: `backup-fail-${dateKey}-${clientId}`,
+    client_id: clientId,
+    target_id: "daily-backup",
+    type: "backup_alert",
+    title: "⚠️ النسخ الاحتياطي اليومي فشل",
+    body: `نسخة المالية والموردين بتاعة النهاردة ما اتحفظتش على Supabase. السبب: ${message}`,
+    notify_at: new Date().toISOString(),
+    url: "/settings",
+  }));
+
+  const { error: upsertError } = await supabaseAdmin
+    .from("scheduled_reminders")
+    .upsert(rows, { onConflict: "id" });
+  if (upsertError) throw new Error(`backup alert queue failed: ${upsertError.message}`);
+
+  return { queued: rows.length };
+}

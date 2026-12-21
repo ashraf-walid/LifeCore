@@ -60,7 +60,20 @@ async function handleCron() {
       dailyBackup = await storeDailyBackup(supabaseAdmin);
     } catch (err) {
       console.warn("Daily backup failed (continuing):", err);
-      dailyBackup = { error: err instanceof Error ? err.message : String(err) };
+      // Never fail silently: queue a push alert due now; the send step
+      // below delivers it in this same run.
+      let alert: unknown = null;
+      try {
+        const { queueBackupFailureAlert } = await import("@/lib/finance-backup");
+        alert = await queueBackupFailureAlert(supabaseAdmin, err);
+      } catch (alertErr) {
+        console.warn("Backup failure alert failed too:", alertErr);
+        alert = { error: alertErr instanceof Error ? alertErr.message : String(alertErr) };
+      }
+      dailyBackup = {
+        error: err instanceof Error ? err.message : String(err),
+        alert,
+      };
     }
 
     // 1. Fetch pending reminders whose trigger time has passed
