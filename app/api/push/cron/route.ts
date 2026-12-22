@@ -34,8 +34,6 @@ async function handleCron() {
       process.env.VAPID_PRIVATE_KEY!
     );
 
-    const nowStr = new Date().toISOString();
-
     // 0. Generate installment reminders server-side from MongoDB, so they
     //    exist even if the app has not been opened recently. Isolated: a
     //    generation failure must never block sending already-queued rows.
@@ -75,6 +73,12 @@ async function handleCron() {
         alert,
       };
     }
+
+    // Read the clock only now, after the steps above: a backup-failure
+    // alert queued moments ago carries notify_at = its queue time, and a
+    // timestamp captured at the start of the run would exclude it from
+    // this run's fetch, delaying it to the next cron.
+    const nowStr = new Date().toISOString();
 
     // 1. Fetch pending reminders whose trigger time has passed
     const { data: reminders, error: reminderErr } = await supabaseAdmin
