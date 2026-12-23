@@ -42,6 +42,10 @@ export default function AttendancePage() {
   const [month, setMonth] = useState(today.month);
   const [records, setRecords] = useState<Record<string, AttendanceDay>>({});
   const [view, setView] = useState<"calendar" | "stats">("calendar");
+  const [daysPopup, setDaysPopup] = useState<{
+    title: string;
+    records: AttendanceDay[];
+  } | null>(null);
   const swipeRef = useRef<{ x: number; y: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(
     dateKeyOf(today.year, today.month, today.day)
@@ -228,14 +232,34 @@ export default function AttendancePage() {
       })
     : null;
 
-  const statBox = (label: string, value: number, icon: string) => (
-    <div className="bg-surface border border-border rounded-2xl py-2.5 text-center">
+  const statBox = (
+    label: string,
+    value: number,
+    icon: string,
+    popupRecords?: AttendanceDay[]
+  ) => (
+    <button
+      type="button"
+      disabled={!popupRecords || value === 0}
+      onClick={() =>
+        popupRecords &&
+        setDaysPopup({
+          title: `${icon} ${label} (${value})`,
+          records: [...popupRecords].sort((a, b) => a.date.localeCompare(b.date)),
+        })
+      }
+      className="bg-surface border border-border rounded-2xl py-2.5 text-center active:scale-[0.97] transition-transform disabled:opacity-100"
+      aria-label={value > 0 ? `عرض أيام ${label}` : label}
+    >
       <p className="text-lg font-black leading-none">
         {icon} {value}
       </p>
       <p className="text-[10px] font-bold text-text-muted mt-1">{label}</p>
-    </div>
+    </button>
   );
+
+  const monthList = Object.values(records);
+  const rangeList = rangeRecords;
 
   const chip = (
     label: string,
@@ -314,17 +338,46 @@ export default function AttendancePage() {
 
         {/* Stats */}
         <div className="grid grid-cols-4 gap-1.5">
-          {statBox("أيام الحضور", stats.total, "✅")}
-          {statBox("صباحية", stats.morning, "☀️")}
-          {statBox("مسائية", stats.evening, "🌙")}
-          {statBox("مكافآت", stats.bonuses, "⭐")}
+          {statBox("أيام الحضور", stats.total, "✅", monthList.filter((r) => r.shift))}
+          {statBox("صباحية", stats.morning, "☀️", monthList.filter((r) => r.shift === "morning"))}
+          {statBox("مسائية", stats.evening, "🌙", monthList.filter((r) => r.shift === "evening"))}
+          {statBox("مكافآت", stats.bonuses, "⭐", monthList.filter((r) => r.bonus))}
         </div>
         {(stats.advanceLeave > 0 || stats.holidays > 0) && (
-          <p className="text-[11px] font-bold text-text-muted text-center -mt-2">
-            {stats.advanceLeave > 0 && `🏖️ إجازة مقدمة: ${stats.advanceLeave}`}
-            {stats.advanceLeave > 0 && stats.holidays > 0 && " · "}
-            {stats.holidays > 0 && `🎉 أجازات رسمية: ${stats.holidays}`}
-          </p>
+          <div className="flex items-center justify-center gap-1.5 -mt-2">
+            {stats.advanceLeave > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setDaysPopup({
+                    title: `🏖️ إجازة مقدمة (${stats.advanceLeave})`,
+                    records: monthList
+                      .filter((r) => r.advanceLeave)
+                      .sort((a, b) => a.date.localeCompare(b.date)),
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-full bg-surface border border-border text-[11px] font-black active:scale-95 transition-transform"
+              >
+                🏖️ إجازة مقدمة: {stats.advanceLeave}
+              </button>
+            )}
+            {stats.holidays > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setDaysPopup({
+                    title: `🎉 أجازات رسمية (${stats.holidays})`,
+                    records: monthList
+                      .filter((r) => r.officialHoliday !== undefined)
+                      .sort((a, b) => a.date.localeCompare(b.date)),
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-full bg-surface border border-border text-[11px] font-black active:scale-95 transition-transform"
+              >
+                🎉 أجازات رسمية: {stats.holidays}
+              </button>
+            )}
+          </div>
         )}
 
         {/* Calendar — swipe left/right to move between months */}
@@ -567,15 +620,35 @@ export default function AttendancePage() {
               />
             </div>
             <div className="grid grid-cols-4 gap-1.5">
-              {statBox("أيام الحضور", rangeStats.total, "✅")}
-              {statBox("صباحية", rangeStats.morning, "☀️")}
-              {statBox("مسائية", rangeStats.evening, "🌙")}
-              {statBox("مكافآت", rangeStats.bonuses, "⭐")}
+              {statBox("أيام الحضور", rangeStats.total, "✅", rangeList.filter((r) => r.shift))}
+              {statBox("صباحية", rangeStats.morning, "☀️", rangeList.filter((r) => r.shift === "morning"))}
+              {statBox("مسائية", rangeStats.evening, "🌙", rangeList.filter((r) => r.shift === "evening"))}
+              {statBox("مكافآت", rangeStats.bonuses, "⭐", rangeList.filter((r) => r.bonus))}
             </div>
-            <p className="text-[11px] font-bold text-text-muted text-center">
-              🏖️ إجازة مقدمة: {rangeStats.advanceLeave} · 🎉 أجازات رسمية:{" "}
-              {rangeStats.holidays.length} · 💰 أيام قبض: {rangeStats.paydays}
-            </p>
+            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+              {(
+                [
+                  ["🏖️ إجازة مقدمة", rangeStats.advanceLeave, rangeList.filter((r) => r.advanceLeave)],
+                  ["🎉 أجازات رسمية", rangeStats.holidays.length, rangeStats.holidays],
+                  ["💰 أيام قبض", rangeStats.paydays, rangeList.filter((r) => r.payday)],
+                ] as const
+              ).map(([label, value, list]) => (
+                <button
+                  key={label}
+                  type="button"
+                  disabled={value === 0}
+                  onClick={() =>
+                    setDaysPopup({
+                      title: `${label} (${value})`,
+                      records: [...list].sort((a, b) => a.date.localeCompare(b.date)),
+                    })
+                  }
+                  className="px-2.5 py-1.5 rounded-full bg-border/30 border border-border text-[11px] font-black active:scale-95 transition-transform disabled:opacity-60"
+                >
+                  {label}: {value}
+                </button>
+              ))}
+            </div>
             {rangeStats.holidays.length > 0 && (
               <div className="space-y-1 border-t border-border pt-2">
                 {rangeStats.holidays.map((r) => (
@@ -601,6 +674,78 @@ export default function AttendancePage() {
           </div>
         )}
       </div>
+
+      {/* Days popup — tapping any stat lists its days */}
+      {daysPopup && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-3"
+          onClick={() => setDaysPopup(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={daysPopup.title}
+        >
+          <div
+            className="bg-surface border border-border rounded-3xl w-full max-w-md max-h-[75vh] flex flex-col shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+              <p className="font-black">{daysPopup.title}</p>
+              <button
+                type="button"
+                onClick={() => setDaysPopup(null)}
+                className="w-8 h-8 flex items-center justify-center rounded-lg bg-border/40 active:scale-95 transition-transform"
+                aria-label="إغلاق"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="overflow-y-auto px-4 py-2 divide-y divide-border/60">
+              {daysPopup.records.map((r) => {
+                const icons = [
+                  r.shift === "morning" ? "☀️" : r.shift === "evening" ? "🌙" : "",
+                  r.advanceLeave ? "🏖️" : "",
+                  r.officialHoliday !== undefined ? "🎉" : "",
+                  r.bonus ? "⭐" : "",
+                  r.payday ? "💰" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <button
+                    key={r.date}
+                    type="button"
+                    onClick={() => {
+                      const [y, m] = r.date.split("-").map(Number);
+                      setYear(y);
+                      setMonth(m);
+                      setSelected(r.date);
+                      setView("calendar");
+                      setDaysPopup(null);
+                    }}
+                    className="w-full py-2.5 flex items-center justify-between gap-2 text-right active:opacity-70"
+                  >
+                    <span className="font-bold text-sm">
+                      {new Date(`${r.date}T12:00:00Z`).toLocaleDateString("ar-EG", {
+                        weekday: "long",
+                        day: "numeric",
+                        month: "long",
+                        year: "numeric",
+                        timeZone: "UTC",
+                      })}
+                      {r.officialHoliday ? (
+                        <span className="block text-[11px] font-bold text-text-muted">
+                          {r.officialHoliday}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="shrink-0 text-sm">{icons}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

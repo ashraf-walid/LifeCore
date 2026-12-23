@@ -15,9 +15,12 @@ import {
 } from "@/features/adhkar/prayerTimes";
 import {
   getAdhkarCounts,
+  getAdhkarHistory,
   markAdhkarOpened,
   saveAdhkarCounts,
   type AdhkarCounts,
+  type AdhkarDayHistory,
+  type PeriodStatus,
 } from "@/features/adhkar/adhkar.repo";
 
 const fmtTime = (d: Date) =>
@@ -33,6 +36,10 @@ export default function AdhkarPage() {
   const [period, setPeriod] = useState<AdhkarPeriod>(current.period);
   const [counts, setCounts] = useState<AdhkarCounts>({});
   const [loaded, setLoaded] = useState(false);
+  // Completed adhkar collapse automatically; this holds the ones the user
+  // manually re-opened (per period view).
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [history, setHistory] = useState<AdhkarDayHistory[]>([]);
 
   // Opening the page = this period's adhkar were seen: clear the badge.
   useEffect(() => {
@@ -81,6 +88,36 @@ export default function AdhkarPage() {
     }
   };
 
+  const completeOne = (id: string, target: number) => {
+    persist({ ...counts, [id]: target });
+    navigator.vibrate?.(60);
+  };
+
+  const completeAll = () => {
+    persist(Object.fromEntries(ADHKAR.map((d) => [d.id, d.target])));
+    navigator.vibrate?.(80);
+  };
+
+  const toggleExpanded = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  // Refresh the encouragement history whenever counters change.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const rows = await getAdhkarHistory(14);
+      if (!cancelled) setHistory(rows);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [counts]);
+
   const resetOne = (id: string) => {
     const next = { ...counts };
     delete next[id];
@@ -112,7 +149,7 @@ export default function AdhkarPage() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setPeriod(tab.id)}
+              onClick={() => { setPeriod(tab.id); setExpanded(new Set()); }}
               className={`py-2.5 rounded-xl text-sm font-black transition-all active:scale-[0.98] ${
                 period === tab.id
                   ? "bg-primary text-white shadow-sm"
@@ -141,6 +178,15 @@ export default function AdhkarPage() {
               style={{ width: `${(completed / ADHKAR.length) * 100}%` }}
             />
           </div>
+          {!allDone && loaded && (
+            <button
+              type="button"
+              onClick={completeAll}
+              className="mt-2.5 w-full py-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-sm font-black active:scale-[0.98] transition-transform"
+            >
+              ✓ تأكيد إتمام أذكار {period === "morning" ? "الصباح" : "المساء"} كلها
+            </button>
+          )}
           {completed > 0 && (
             <button
               type="button"
@@ -157,6 +203,22 @@ export default function AdhkarPage() {
           {ADHKAR.map((dhikr) => {
             const value = counts[dhikr.id] ?? 0;
             const done = value >= dhikr.target;
+            if (done && !expanded.has(dhikr.id)) {
+              return (
+                <button
+                  key={dhikr.id}
+                  type="button"
+                  onClick={() => toggleExpanded(dhikr.id)}
+                  className="w-full bg-surface border border-emerald-500/40 rounded-2xl px-4 py-3 flex items-center justify-between gap-2 active:scale-[0.99] transition-transform"
+                  aria-label={`فتح ${dhikr.title}`}
+                >
+                  <span className="font-black text-sm">✅ {dhikr.title}</span>
+                  <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                    تم {dhikr.target > 1 ? `${dhikr.target}/${dhikr.target}` : ""} ▾
+                  </span>
+                </button>
+              );
+            }
             return (
               <div
                 key={dhikr.id}
@@ -169,8 +231,20 @@ export default function AdhkarPage() {
                     {done ? "✅ " : ""}
                     {dhikr.title}
                   </h2>
-                  <span className="text-[11px] font-bold text-text-muted shrink-0">
-                    {dhikr.target === 1 ? "مرة واحدة" : `${dhikr.target} مرات`}
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] font-bold text-text-muted">
+                      {dhikr.target === 1 ? "مرة واحدة" : `${dhikr.target} مرات`}
+                    </span>
+                    {done && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(dhikr.id)}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-border/40 text-xs active:scale-95 transition-transform"
+                        aria-label={`طي ${dhikr.title}`}
+                      >
+                        ▴
+                      </button>
+                    )}
                   </span>
                 </div>
 
@@ -198,6 +272,17 @@ export default function AdhkarPage() {
                   >
                     {done ? "تم ✓" : `${value} / ${dhikr.target}`}
                   </button>
+                  {!done && dhikr.target > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => completeOne(dhikr.id, dhikr.target)}
+                      disabled={!loaded}
+                      className="shrink-0 px-3 h-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-black active:scale-95 transition-transform"
+                      aria-label={`تأكيد إتمام ${dhikr.title} كله`}
+                    >
+                      أتممته كله ✓
+                    </button>
+                  )}
                   {value > 0 && (
                     <button
                       type="button"
@@ -214,7 +299,65 @@ export default function AdhkarPage() {
             );
           })}
         </div>
+
+        {/* Encouragement history — last 14 days */}
+        <HistoryTable history={history} />
       </div>
     </AppShell>
+  );
+}
+
+const STATUS_LABEL: Record<PeriodStatus, string> = {
+  full: "✅ كاملة",
+  partial: "🟡 جزئيًا",
+  none: "—",
+};
+
+function HistoryTable({ history }: { history: AdhkarDayHistory[] }) {
+  if (history.length === 0) return null;
+  const fullDays = history.filter(
+    (d) => d.morning === "full" && d.evening === "full"
+  ).length;
+  let streak = 0;
+  for (const day of history) {
+    if (day.morning === "full" && day.evening === "full") streak++;
+    else if (streak === 0 && day === history[0]) continue; // today may still be in progress
+    else break;
+  }
+  return (
+    <div className="bg-surface border border-border rounded-2xl p-3.5 pb-2">
+      <div className="flex items-center justify-between">
+        <p className="font-black text-sm">🌿 سجل المداومة</p>
+        <p className="text-[11px] font-bold text-text-muted">
+          {streak > 0 ? `🔥 ${streak} ${streak === 1 ? "يوم كامل" : "أيام كاملة"} متتالية · ` : ""}
+          {fullDays} من آخر {history.length} يوم كاملة
+        </p>
+      </div>
+      <div className="mt-2 divide-y divide-border/60">
+        {history.map((day) => {
+          const label = new Date(`${day.dateKey}T12:00:00Z`).toLocaleDateString(
+            "ar-EG",
+            { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }
+          );
+          const both = day.morning === "full" && day.evening === "full";
+          return (
+            <div
+              key={day.dateKey}
+              className={`py-2 flex items-center justify-between gap-2 text-sm ${
+                both ? "font-black" : ""
+              }`}
+            >
+              <span className="min-w-0 truncate">
+                {both ? "🌟 " : ""}
+                {label}
+              </span>
+              <span className="shrink-0 text-[11px] font-bold text-text-muted">
+                🌅 {STATUS_LABEL[day.morning]} · 🌙 {STATUS_LABEL[day.evening]}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
