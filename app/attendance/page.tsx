@@ -678,7 +678,7 @@ export default function AttendancePage() {
       {/* Days popup — tapping any stat lists its days */}
       {daysPopup && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-3"
+          className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))]"
           onClick={() => setDaysPopup(null)}
           role="dialog"
           aria-modal="true"
