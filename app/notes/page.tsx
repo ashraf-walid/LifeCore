@@ -7,6 +7,7 @@ import { useNotesStore } from "@/features/notes/store/notes.store";
 import AppShell from "@/components/layout/AppShell";
 import { Note } from "@/features/notes/types";
 import SearchBar from "@/components/ui/SearchBar";
+import { useDictation } from "@/features/notes/useDictation";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -40,6 +41,38 @@ function EmptyState() {
     </div>
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Mic toggle + live interim words; appends final phrases via onText. */
+function DictationBar({ onText }: { onText: (text: string) => void }) {
+  const { supported, listening, interim, error, toggle } = useDictation(onText);
+  if (!supported) return null;
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={listening ? "إيقاف الإملاء الصوتي" : "بدء الإملاء الصوتي"}
+        className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-black transition-all active:scale-95 ${
+          listening
+            ? "bg-rose-500 text-white"
+            : "bg-primary/10 text-primary"
+        }`}
+      >
+        <span className={listening ? "animate-pulse" : ""}>🎙️</span>
+        {listening ? "بيسمعك… دوس للإيقاف" : "إملاء صوتي"}
+      </button>
+      {listening && interim && (
+        <p className="mt-1.5 text-xs text-text-muted leading-relaxed">{interim}…</p>
+      )}
+      {error && <p className="mt-1.5 text-xs font-bold text-rose-500">{error}</p>}
+    </div>
+  );
+}
+
+const appendDictated = (prev: string, text: string) =>
+  prev.trim() ? `${prev.trimEnd()} ${text}` : text;
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -118,6 +151,9 @@ function NoteCard({ note, onUpdate, onDelete }: NoteCardProps) {
           placeholder="اكتب ملاحظتك هنا..."
           rows={3}
           className="w-full bg-transparent text-sm text-text-muted outline-none resize-none leading-relaxed"
+        />
+        <DictationBar
+          onText={(text) => setContent((prev) => appendDictated(prev, text))}
         />
         <div className="flex gap-2 pt-2">
           <button
@@ -219,13 +255,16 @@ function AddNoteForm({ onAdd }: AddNoteFormProps) {
   const [saving, setSaving] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
-  const canSave = title.trim().length > 0;
+  const canSave = title.trim().length > 0 || content.trim().length > 0;
 
   const handleSave = async () => {
     if (!canSave || saving) return;
+    // Voice notes may have no typed title: derive one from the first words.
+    const finalTitle =
+      title.trim() || content.trim().split(/\s+/).slice(0, 6).join(" ");
     setSaving(true);
     try {
-      await onAdd(title.trim(), content.trim());
+      await onAdd(finalTitle, content.trim());
       setTitle("");
       setContent("");
       titleRef.current?.focus();
@@ -266,6 +305,10 @@ function AddNoteForm({ onAdd }: AddNoteFormProps) {
         placeholder="اكتب ملاحظتك هنا..."
         rows={4}
         className="w-full bg-transparent text-sm text-text-muted placeholder:text-text-muted/60 outline-none resize-none leading-relaxed"
+      />
+
+      <DictationBar
+        onText={(text) => setContent((prev) => appendDictated(prev, text))}
       />
 
       {/* Save button */}

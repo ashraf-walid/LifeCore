@@ -170,7 +170,7 @@ export default function ProductFormModal({ isOpen, onClose, onSuccess, supplierI
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs" onClick={onClose}>
+    <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs" onClick={onClose}>
       <div
         className="w-full max-w-sm bg-surface border border-border rounded-t-2xl sm:rounded-2xl shadow-2xl p-4 space-y-2.5 max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}

@@ -233,7 +233,7 @@ export default function PasteProductsModal({ isOpen, onClose, onSuccess, supplie
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs"
+        className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs"
         onClick={() => { if (!saving) onClose(); }}
       >
         <div
